@@ -358,6 +358,33 @@ bool Show(AActor* Gate, FGate& State)
     State.bShown = true;
     return true;
 }
+
+AActor* GateOf(UObject* Object)
+{
+    AActor* Actor = Cast<AActor>(Object);
+    if (UActorComponent* Component = Cast<UActorComponent>(Object))
+        Actor = Component->GetOwner();
+    return P4IsGateWall(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
+}
+
+void TakeOut(UObject* Object)
+{
+    if (AActor* Gate = GateOf(Object))
+        if (FGate* State = Gates().Find(TWeakObjectPtr<AActor>(Gate)))
+            if (State->bShown && !P4NativePreviewsSuspended())
+                Restore(Gate, *State);
+}
+
+void PutBack(UObject* Object)
+{
+    AActor* Gate = GateOf(Object);
+    if (!Gate)
+        return;
+    if (Object == Gate)
+        P4ApplyGateWallPreview(Gate);
+    else
+        P4QueueWallPreview(Gate);
+}
 } // namespace
 
 void FGateUndo::Again()
@@ -419,47 +446,20 @@ TArray<UStaticMeshComponent*> P4GateWallPreviewPieces(AActor* Gate)
 
 void P4StartGateWallPreviews()
 {
-    const auto GateOf = [](UObject* Object) -> AActor*
-    {
-        AActor* Actor = Cast<AActor>(Object);
-        return P4IsGateWall(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
-    };
     // Before an option changes, the gate has the map's values, so the construction that follows and the undo
     // record see the map; after it, the wall is drawn again for the new values.
     if (!PreChangeHandle.IsValid())
         PreChangeHandle = FCoreUObjectDelegates::OnPreObjectPropertyChanged.AddLambda(
-            [GateOf](UObject* Object, const FEditPropertyChain&)
-            {
-                if (AActor* Gate = GateOf(Object))
-                    if (FGate* State = Gates().Find(TWeakObjectPtr<AActor>(Gate)))
-                        if (State->bShown && !P4NativePreviewsSuspended())
-                            Restore(Gate, *State);
-            });
+            [](UObject* Object, const FEditPropertyChain&) { TakeOut(Object); });
     if (!ChangedHandle.IsValid())
         ChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda(
-            [GateOf](UObject* Object, FPropertyChangedEvent&)
-            {
-                if (AActor* Gate = GateOf(Object))
-                    P4ApplyGateWallPreview(Gate);
-            });
+            [](UObject* Object, FPropertyChangedEvent&) { PutBack(Object); });
     if (!GEditor)
         return;
     if (!BeginMoveHandle.IsValid())
-        BeginMoveHandle = GEditor->OnBeginObjectMovement().AddLambda(
-            [GateOf](UObject& Object)
-            {
-                if (AActor* Gate = GateOf(&Object))
-                    if (FGate* State = Gates().Find(TWeakObjectPtr<AActor>(Gate)))
-                        if (State->bShown && !P4NativePreviewsSuspended())
-                            Restore(Gate, *State);
-            });
+        BeginMoveHandle = GEditor->OnBeginObjectMovement().AddLambda([](UObject& Object) { TakeOut(&Object); });
     if (!EndMoveHandle.IsValid())
-        EndMoveHandle = GEditor->OnEndObjectMovement().AddLambda(
-            [GateOf](UObject& Object)
-            {
-                if (AActor* Gate = GateOf(&Object))
-                    P4ApplyGateWallPreview(Gate);
-            });
+        EndMoveHandle = GEditor->OnEndObjectMovement().AddLambda([](UObject& Object) { PutBack(&Object); });
     if (!MovedHandle.IsValid())
         MovedHandle = GEditor->OnActorMoved().AddLambda([](AActor* Actor) { P4ApplyGateWallPreview(Actor); });
     if (!AddedHandle.IsValid() && GEngine)

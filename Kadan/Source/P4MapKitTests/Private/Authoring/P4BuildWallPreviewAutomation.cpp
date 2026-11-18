@@ -42,6 +42,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         Settings.GamePaks = Request.GamePaksDirectory;
         Settings.Retoc = Request.Tools.Retoc;
         Settings.Repak = Request.Tools.Repak;
+        Settings.AllowGameBackedLevels = true;
         const FP4KadanImportResult Import = P4KadanImportMap(Settings, Cave033, true);
         for (const FString& Problem : Import.Problems)
             AddInfo(TEXT("Not imported. ") + Problem);
@@ -124,7 +125,8 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
                         Seen.Add(TPair<UStaticMeshComponent*, int32>(Source, Column));
                         Found = true;
                     }
-            Found = Found && Piece->IsVisible() && Piece->HasAnyFlags(RF_Transient);
+            Found = Found && Piece->IsVisible() && Piece->IsRegistered() && Piece->IsRenderStateCreated() &&
+                Piece->HasAnyFlags(RF_Transient);
             if (!Found)
                 AddInfo(FString::Printf(TEXT("a preview piece at %s is no template piece a column up"),
                     *Piece->GetComponentLocation().ToString()));
@@ -133,6 +135,8 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         AddInfo(FString::Printf(TEXT("%d template pieces, %d preview pieces"), Below.Num(), Pieces.Num()));
         return Placed;
     };
+
+    TestTrue(TEXT("the map opens with both columns drawn"), Columns(2));
 
     // The map's own values, with the previews out.
     FVector TopAt, BoxAt, ClimbScale;
@@ -157,7 +161,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
 
     // Drawn as the game builds it: a second column of eight, the top and its box where the level has them (the
     // game's editor saved them for two columns), the climbing collision three units tall.
-    TestTrue(TEXT("the map opened with the wall drawn"), Columns(2));
+    TestTrue(TEXT("both columns are drawn again after suspension"), Columns(2));
     TestTrue(TEXT("the top is where the level has it"), Tagged(TEXT("WallTo"))->GetRelativeLocation().Equals(TopAt, 0.01f));
     TestTrue(TEXT("the navigation box is where the level has it"),
         Tagged(TEXT("NavBoxTo"))->GetRelativeLocation().Equals(BoxAt, 0.01f));

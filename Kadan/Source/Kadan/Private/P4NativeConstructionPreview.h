@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+class AActor;
 class UWorld;
 class UMaterial;
 class FProperty;
@@ -9,6 +10,9 @@ class UObject;
 // to a map's actors on transient instances, which a save leaves out as the game's own editor leaves its instances out.
 // Returns how many steps were applied. Steps already applied are not applied again.
 KADAN_API int32 P4ApplyNativeConstructionPreviews(UWorld*);
+// Component edits can reconstruct their owner after the property-changed notification.
+void P4QueueWallPreview(AActor* Actor);
+void P4CancelQueuedWallPreviews();
 // The editor's drawing of a decal master in the game's water box decal mode (DBM_DBuffer_C4_WaterBox): a transient
 // copy of the master whose outputs carry the game's wet look as a stock color decal. The master itself when it has
 // another mode; null when the copy cannot be built.

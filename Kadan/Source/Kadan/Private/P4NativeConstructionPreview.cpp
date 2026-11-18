@@ -5,6 +5,7 @@
 #include "P4MaterialGraph.h"
 #include "P4OriginalBuiltLighting.h"
 #include "Components/DecalComponent.h"
+#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "GameFramework/Actor.h"
@@ -25,6 +26,9 @@
 
 namespace
 {
+TSet<TWeakObjectPtr<AActor>> WallsToRedraw;
+FDelegateHandle WallRedrawHandle;
+
 // A decal component the class's construction gives a dynamic instance of a material the actor holds, with the
 // instance's height parameter set to a component's world height.
 struct FDecalStep
@@ -135,6 +139,34 @@ UMaterialInterface* PreviewOf(UMaterialInterface* Source, FString& Error)
     return Copy;
 }
 } // namespace
+
+void P4QueueWallPreview(AActor* Actor)
+{
+    WallsToRedraw.Add(Actor);
+    if (WallRedrawHandle.IsValid())
+        return;
+    WallRedrawHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+        [](float)
+        {
+            WallRedrawHandle.Reset();
+            const TSet<TWeakObjectPtr<AActor>> Walls = MoveTemp(WallsToRedraw);
+            WallsToRedraw.Reset();
+            for (const TWeakObjectPtr<AActor>& Wall : Walls)
+            {
+                P4ApplyGateWallPreview(Wall.Get());
+                P4ApplyBuildWallPreview(Wall.Get());
+            }
+            return false;
+        }));
+}
+
+void P4CancelQueuedWallPreviews()
+{
+    if (WallRedrawHandle.IsValid())
+        FTicker::GetCoreTicker().RemoveTicker(WallRedrawHandle);
+    WallRedrawHandle.Reset();
+    WallsToRedraw.Reset();
+}
 
 UMaterial* P4WaterBoxDecalPreview(UMaterial* Master, FString& Error)
 {

@@ -306,6 +306,7 @@ void FKadanModule::ShutdownModule()
     P4StopOriginalLandscapeColorPreviews();
     P4StopGateWallPreviews();
     P4StopBuildWallPreviews();
+    P4CancelQueuedWallPreviews();
     P4UnregisterKadanEditor();
     P4Kadan::ShutdownMutationGuards();
 #if P4_KADAN_TEST_SEAMS

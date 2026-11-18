@@ -12,7 +12,6 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "Containers/Ticker.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/UnrealType.h"
 
@@ -45,8 +44,6 @@ TMap<TWeakObjectPtr<AActor>, FWall>& Walls()
 }
 
 FDelegateHandle PreChangeHandle, ChangedHandle, BeginMoveHandle, EndMoveHandle, MovedHandle, AddedHandle;
-FDelegateHandle LaterHandle;
-TSet<TWeakObjectPtr<AActor>> Later;
 
 // An undo or redo puts the walls' components back as the transaction recorded them: they are drawn again after.
 class FWallUndo final : public FEditorUndoClient
@@ -318,31 +315,15 @@ void TakeOut(UObject* Object)
                 Restore(Wall, *State);
 }
 
-// A change of one of the wall's components (its AI's height among them) runs the wall's construction again after
-// the change is told (UActorComponent::ConsolidatedPostEditChange), which takes the preview's pieces away: the wall
-// is drawn on the next frame, after it. A change of the wall itself runs construction before it is told.
 void PutBack(UObject* Object)
 {
     AActor* Wall = WallOf(Object);
     if (!Wall)
         return;
     if (Object == Wall)
-    {
         P4ApplyBuildWallPreview(Wall);
-        return;
-    }
-    Later.Add(Wall);
-    if (!LaterHandle.IsValid())
-        LaterHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
-            [](float)
-            {
-                LaterHandle.Reset();
-                const TSet<TWeakObjectPtr<AActor>> Walls = MoveTemp(Later);
-                Later.Reset();
-                for (const TWeakObjectPtr<AActor>& Wall : Walls)
-                    P4ApplyBuildWallPreview(Wall.Get());
-                return false;
-            }));
+    else
+        P4QueueWallPreview(Wall);
 }
 } // namespace
 
@@ -432,10 +413,6 @@ void P4StartBuildWallPreviews()
 
 void P4StopBuildWallPreviews()
 {
-    if (LaterHandle.IsValid())
-        FTicker::GetCoreTicker().RemoveTicker(LaterHandle);
-    LaterHandle.Reset();
-    Later.Reset();
     FCoreUObjectDelegates::OnPreObjectPropertyChanged.Remove(PreChangeHandle);
     FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(ChangedHandle);
     PreChangeHandle.Reset();
