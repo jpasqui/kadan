@@ -1,5 +1,6 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4Common.h"
+#include "P4BuildWallPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4MaterialGraph.h"
 #include "P4OriginalBuiltLighting.h"
@@ -405,5 +406,5 @@ int32 P4ApplyNativeConstructionPreviews(UWorld* World)
                 }
     }
     return Applied + P4ApplyOriginalBuiltLightingPreviews(World) + P4ApplyNativeEnvironmentPreviews(World) +
-        P4ApplyGateWallPreviews(World);
+        P4ApplyGateWallPreviews(World) + P4ApplyBuildWallPreviews(World);
 }

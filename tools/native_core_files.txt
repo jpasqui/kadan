@@ -28,6 +28,7 @@ core/blueprint_reference_roles.h
 core/blueprint_reference_header.h
 core/blueprint_signature_unicode.h
 core/blueprint_values.h
+core/build_wall.h
 core/component_tail_relocation.h
 core/bulk_data.h
 core/custom_material_archive.h
