@@ -126,6 +126,7 @@ void Keep(FGate& State, USceneComponent* Component)
     FOwn& Own = State.Own.Add(Component->GetFName());
     Own.Location = Component->GetRelativeLocation();
     Own.Scale = Component->GetRelativeScale3D();
+    // Effective visibility also includes HiddenInGame and the visibility of the streaming level.
     Own.bVisible = Component->GetVisibleFlag();
     if (const UBoxComponent* Box = Cast<UBoxComponent>(Component))
         Own.Extent = Box->GetUnscaledBoxExtent();
@@ -383,7 +384,7 @@ void PutBack(UObject* Object)
     if (Object == Gate)
         P4ApplyGateWallPreview(Gate);
     else
-        P4QueueWallPreview(Gate);
+        P4QueueBuildPreview(Gate);
 }
 } // namespace
 

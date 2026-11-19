@@ -11,13 +11,13 @@ class UObject;
 // Returns how many steps were applied. Steps already applied are not applied again.
 KADAN_API int32 P4ApplyNativeConstructionPreviews(UWorld*);
 // Component edits can reconstruct their owner after the property-changed notification.
-void P4QueueWallPreview(AActor* Actor);
-void P4CancelQueuedWallPreviews();
+void P4QueueBuildPreview(AActor* Actor);
+void P4CancelQueuedBuildPreviews();
 // The editor's drawing of a decal master in the game's water box decal mode (DBM_DBuffer_C4_WaterBox): a transient
 // copy of the master whose outputs carry the game's wet look as a stock color decal. The master itself when it has
 // another mode; null when the copy cannot be built.
 KADAN_API UMaterial* P4WaterBoxDecalPreview(UMaterial* Master, FString& Error);
-// Gate walls (P4GateWallPreview.h) and walls Pikmin build (P4BuildWallPreview.h) are part of the call above too.
+// Gates and build objects (P4GateWallPreview.h and P4BuildObjectPreview.h) are included in the call above.
 // The environment controllers' step of the same (P4NativeEnvironmentRecord.inl); part of the call above.
 KADAN_API int32 P4ApplyNativeEnvironmentPreviews(UWorld*);
 // Before a preview changes a saved value: the map's own value is kept, once per object and property.

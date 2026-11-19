@@ -1,6 +1,6 @@
 #if P4_MAPKIT_TESTS
 #include "P4ExportDriverTestShared.h"
-#include "P4BuildWallPreview.h"
+#include "P4BuildObjectPreview.h"
 #include "P4NativeConstructionPreview.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -57,7 +57,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
     AActor* Wall = nullptr;
     for (ULevel* Level : World->GetLevels())
         for (AActor* Actor : Level ? Level->Actors : TArray<AActor*>())
-            if (P4IsBuildWall(Actor) && Actor->GetClass()->GetName().StartsWith(TEXT("GWallFlexibleCave")))
+            if (P4IsPreviewBuildObject(Actor) && Actor->GetClass()->GetName().StartsWith(TEXT("GWallFlexibleCave")))
                 Wall = Wall ? Wall : Actor;
     if (!TestNotNull(TEXT("the cave's climbing wall is in the map"), Wall))
         return false;
@@ -78,7 +78,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
     {
         TInlineComponentArray<USceneComponent*> Parts(Wall);
         for (USceneComponent* Part : Parts)
-            if (Part && Part->ComponentHasTag(FName(Tag)) && !P4BuildWallPreviewPieces(Wall).Contains(Part))
+            if (Part && Part->ComponentHasTag(FName(Tag)) && !P4BuildObjectPreviewPieces(Wall).Contains(Part))
                 return Part;
         return nullptr;
     };
@@ -109,7 +109,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
     // Each preview piece is a template piece one or more columns up, with its mesh.
     const auto Columns = [&](int32 Expected)
     {
-        const TArray<UStaticMeshComponent*> Pieces = P4BuildWallPreviewPieces(Wall);
+        const TArray<UStaticMeshComponent*> Pieces = P4BuildObjectPreviewPieces(Wall);
         const TArray<UStaticMeshComponent*> Below = Template();
         bool Placed = Pieces.Num() == Below.Num() * FMath::Max(Expected - 1, 0);
         // Every template piece once in every column above the template.
@@ -152,7 +152,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         BoxAt = Box->GetRelativeLocation();
         ClimbScale = Climb->GetRelativeScale3D();
         TemplatePieces = Template().Num();
-        TestEqual(TEXT("no preview piece while the previews are out"), P4BuildWallPreviewPieces(Wall).Num(), 0);
+        TestEqual(TEXT("no preview piece while the previews are out"), P4BuildObjectPreviewPieces(Wall).Num(), 0);
     }
     TestEqual(TEXT("the level's template column has eight pieces"), TemplatePieces, 8);
     for (UStaticMeshComponent* Piece : Template())
@@ -199,17 +199,17 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
     {
         // A save or an export sees the map's own values, and the preview's again after.
         FP4SuspendNativePreviews Out;
-        TestEqual(TEXT("no preview piece while the previews are out"), P4BuildWallPreviewPieces(Wall).Num(), 0);
+        TestEqual(TEXT("no preview piece while the previews are out"), P4BuildObjectPreviewPieces(Wall).Num(), 0);
         TestTrue(TEXT("the map's top while the previews are out"),
             Tagged(TEXT("WallTo"))->GetRelativeLocation().Equals(TopAt, 0.01f));
         TestTrue(TEXT("the map's climbing collision while the previews are out"),
             Tagged(TEXT("ClimbMesh"))->GetRelativeScale3D().Equals(ClimbScale, 0.0001f));
     }
-    TestEqual(TEXT("the pieces come back with the previews"), P4BuildWallPreviewPieces(Wall).Num(), 24);
+    TestEqual(TEXT("the pieces come back with the previews"), P4BuildObjectPreviewPieces(Wall).Num(), 24);
 
     // No column: the template is hidden, as the game hides it; a height again shows it.
     SetHeight(0);
-    TestEqual(TEXT("a wall of no columns has no preview piece"), P4BuildWallPreviewPieces(Wall).Num(), 0);
+    TestEqual(TEXT("a wall of no columns has no preview piece"), P4BuildObjectPreviewPieces(Wall).Num(), 0);
     TestEqual(TEXT("a wall of no columns hides the template column"), Template().Num(), 0);
     SetHeight(Saved);
     TestEqual(TEXT("the template column is shown again"), Template().Num(), TemplatePieces);

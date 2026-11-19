@@ -40,6 +40,7 @@
 #include "P4GateWallPreview.h"
 #include "P4GameOptionsDetails.h"
 #include "P4BuildWallPreview.h"
+#include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"
 
@@ -166,7 +167,7 @@ void FKadanModule::AfterEngineInit()
         BlueprintHandle = GEditor->OnBlueprintCompiled().AddLambda([this]() { Refresh(); });
     P4StartOriginalLandscapeColorPreviews();
     P4StartGateWallPreviews();
-    P4StartBuildWallPreviews();
+    P4StartBuildObjectPreviews();
     if (!LayersHandle.IsValid())
         LayersHandle = FWorldDelegates::OnPreWorldInitialization.AddLambda(
             [](UWorld* World, const UWorld::InitializationValues) { P4ShowOriginalLayersForOpen(World); });
@@ -305,8 +306,8 @@ void FKadanModule::ShutdownModule()
     P4StopOriginalActorAttachments();
     P4StopOriginalLandscapeColorPreviews();
     P4StopGateWallPreviews();
-    P4StopBuildWallPreviews();
-    P4CancelQueuedWallPreviews();
+    P4StopBuildObjectPreviews();
+    P4CancelQueuedBuildPreviews();
     P4UnregisterKadanEditor();
     P4Kadan::ShutdownMutationGuards();
 #if P4_KADAN_TEST_SEAMS

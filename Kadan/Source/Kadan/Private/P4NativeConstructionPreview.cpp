@@ -1,6 +1,6 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4Common.h"
-#include "P4BuildWallPreview.h"
+#include "P4BuildObjectPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4MaterialGraph.h"
 #include "P4OriginalBuiltLighting.h"
@@ -26,8 +26,8 @@
 
 namespace
 {
-TSet<TWeakObjectPtr<AActor>> WallsToRedraw;
-FDelegateHandle WallRedrawHandle;
+TSet<TWeakObjectPtr<AActor>> BuildActorsToRedraw;
+FDelegateHandle BuildRedrawHandle;
 
 // A decal component the class's construction gives a dynamic instance of a material the actor holds, with the
 // instance's height parameter set to a component's world height.
@@ -140,32 +140,32 @@ UMaterialInterface* PreviewOf(UMaterialInterface* Source, FString& Error)
 }
 } // namespace
 
-void P4QueueWallPreview(AActor* Actor)
+void P4QueueBuildPreview(AActor* Actor)
 {
-    WallsToRedraw.Add(Actor);
-    if (WallRedrawHandle.IsValid())
+    BuildActorsToRedraw.Add(Actor);
+    if (BuildRedrawHandle.IsValid())
         return;
-    WallRedrawHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+    BuildRedrawHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
         [](float)
         {
-            WallRedrawHandle.Reset();
-            const TSet<TWeakObjectPtr<AActor>> Walls = MoveTemp(WallsToRedraw);
-            WallsToRedraw.Reset();
+            BuildRedrawHandle.Reset();
+            const TSet<TWeakObjectPtr<AActor>> Walls = MoveTemp(BuildActorsToRedraw);
+            BuildActorsToRedraw.Reset();
             for (const TWeakObjectPtr<AActor>& Wall : Walls)
             {
                 P4ApplyGateWallPreview(Wall.Get());
-                P4ApplyBuildWallPreview(Wall.Get());
+                P4ApplyBuildObjectPreview(Wall.Get());
             }
             return false;
         }));
 }
 
-void P4CancelQueuedWallPreviews()
+void P4CancelQueuedBuildPreviews()
 {
-    if (WallRedrawHandle.IsValid())
-        FTicker::GetCoreTicker().RemoveTicker(WallRedrawHandle);
-    WallRedrawHandle.Reset();
-    WallsToRedraw.Reset();
+    if (BuildRedrawHandle.IsValid())
+        FTicker::GetCoreTicker().RemoveTicker(BuildRedrawHandle);
+    BuildRedrawHandle.Reset();
+    BuildActorsToRedraw.Reset();
 }
 
 UMaterial* P4WaterBoxDecalPreview(UMaterial* Master, FString& Error)
@@ -438,5 +438,5 @@ int32 P4ApplyNativeConstructionPreviews(UWorld* World)
                 }
     }
     return Applied + P4ApplyOriginalBuiltLightingPreviews(World) + P4ApplyNativeEnvironmentPreviews(World) +
-        P4ApplyGateWallPreviews(World) + P4ApplyBuildWallPreviews(World);
+        P4ApplyGateWallPreviews(World) + P4ApplyBuildObjectPreviews(World);
 }
