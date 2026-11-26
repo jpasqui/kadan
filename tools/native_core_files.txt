@@ -290,3 +290,4 @@ core/sage_convert.h
 core/sage_own_map.h
 compiler/spirv_front.h
 core/dandori_stage.h
+core/new_area.h

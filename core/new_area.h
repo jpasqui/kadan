@@ -1,0 +1,236 @@
+#pragma once
+// A creator's new area, as Tsuchi's "new_maps" section takes it. From the area's settings this names what Kadan
+// generates for each build (one per free area slot: 5, 7, 8, 9) and writes the area's manifest entry. Tsuchi's
+// rules are map_well_formed and radar_well_formed in tsuchi/framework/game/new_maps.cpp.
+#include "dandori_stage.h"
+#include <iterator>
+
+namespace P4MapKit { namespace NewArea {
+
+constexpr unsigned kSlots[] = {5, 7, 8, 9};
+constexpr std::size_t kNights = 3;
+constexpr long kMostTotal = 10000;
+
+template <class T>
+struct Maybe {
+    bool Set = false;
+    T Value{};
+};
+
+struct Radar {
+    std::string Texture;                      // object path; empty for no radar
+    Maybe<double> Size, Angle, Scale;
+    Maybe<std::array<double, 2>> Offset;
+    Maybe<std::array<double, 4>> Limits;      // left, top, right, bottom
+};
+
+struct Night {
+    std::string Preset, Row;                  // the expedition's starting Pikmin: a table's object path and its row
+    int Difficulty = 0;                       // 0 to 5
+};
+
+struct Input {
+    std::string ModId, Id, Name, PackageRoot;
+    std::vector<unsigned> Builds;             // the free areas the map is built for
+    std::string Preview;                      // object path of a texture, or empty
+    Radar Map;
+    std::vector<std::string> Pikmin;          // red, blue, yellow, rock, wing, purple, white, ice, or another mod's type ID
+    Maybe<long> Treasures, Castaways, Flarlic;
+    bool Explore = true, Olimar = false;
+    std::vector<Night> Nights;
+    std::string CampName;                     // the first camp's name in the night picker, or empty
+};
+
+// What Kadan generates for one build, all under <mod content>/Areas/<id>/AreaNNN/.
+struct Build {
+    unsigned Area = 0;
+    std::string Number;                       // "005"
+    std::string Token;                        // "Area005", the part the world and scene share
+    std::string WorldPackage, World;          // AreaNNN_P
+    std::string ScenePackage, Scene;          // SD_AreaNNN
+    std::string CountsPackage, Counts;        // APN_AreaNNN_P
+    std::string Folder;
+};
+
+using DandoriStage::Refusal;
+using DandoriStage::Fail;
+
+inline std::string Three(unsigned Area) {
+    std::string N = std::to_string(Area);
+    while (N.size() < 3) N = "0" + N;
+    return N;
+}
+inline bool Finite(double X) { return X == X && X > -1e300 && X < 1e300; }
+// A number as Tsuchi's JSON reader reads it back: shortest round trip.
+inline std::string Number(double X) {
+    if (X == std::floor(X) && std::fabs(X) < 1e15) return std::to_string(static_cast<long long>(X));
+    std::ostringstream Out;
+    Out.imbue(std::locale::classic());
+    Out << std::setprecision(17) << X;
+    std::string Long = Out.str();
+    for (int Digits = 1; Digits < 17; ++Digits) {
+        std::ostringstream Short;
+        Short.imbue(std::locale::classic());
+        Short << std::setprecision(Digits) << X;
+        if (std::stod(Short.str()) == X) return Short.str();
+    }
+    return Long;
+}
+
+// The names of every build, or a refusal that says what to change.
+inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
+    E = {};
+    if (!DandoriStage::Id(In.ModId)) return Fail(E, "area-mod-id", "Give the mod an ID before adding an area.");
+    if (!DandoriStage::Id(In.Id))
+        return Fail(E, "area-id", "Give the area a short ID of lowercase letters and digits, with dots, underscores or hyphens inside.");
+    const long Units = DandoriStage::Units(In.Name);
+    if (Units < 1 || std::size_t(Units) > DandoriStage::kNameUnits)
+        return Fail(E, "area-name", "Give the area a display name of up to 160 characters.");
+    std::string Plain = In.Id;
+    for (char& C : Plain) if (C == '.') C = '_';
+    const std::string Here = In.PackageRoot + "/Areas/" + Plain;
+    if (!Export::PackageName(In.PackageRoot) || !Export::PackageName(Here))
+        return Fail(E, "area-folder", "The mod's content folder has no usable path.");
+    if (In.Builds.empty() || In.Builds.size() > 4)
+        return Fail(E, "area-builds", "Build the area for one to four of the game's free areas: 5, 7, 8 and 9.");
+    std::vector<Build> All;
+    std::set<unsigned> Seen;
+    for (unsigned Area : In.Builds) {
+        if (std::find(std::begin(kSlots), std::end(kSlots), Area) == std::end(kSlots))
+            return Fail(E, "area-slot", "The game's free areas are 5, 7, 8 and 9. Build the area for those only.");
+        if (!Seen.insert(Area).second) return Fail(E, "area-slot", "Build the area for each free area once.");
+        Build B;
+        B.Area = Area;
+        B.Number = Three(Area);
+        B.Token = "Area" + B.Number;
+        B.Folder = Here + "/" + B.Token;
+        auto Object = [](const std::string& Package) { return Package + "." + DandoriStage::Leaf(Package); };
+        B.WorldPackage = B.Folder + "/" + B.Token + "_P";
+        B.World = Object(B.WorldPackage);
+        B.ScenePackage = B.Folder + "/SD_" + B.Token;
+        B.Scene = Object(B.ScenePackage);
+        B.CountsPackage = B.Folder + "/APN_" + B.Token + "_P";
+        B.Counts = Object(B.CountsPackage);
+        All.push_back(std::move(B));
+    }
+    std::sort(All.begin(), All.end(), [](const Build& A, const Build& B) { return A.Area < B.Area; });
+    auto ObjectPath = [](const std::string& Path) {
+        const auto Dot = Path.rfind('.');
+        return Dot != std::string::npos && Dot > Path.rfind('/') && Export::PackageName(Path.substr(0, Dot)) &&
+            Export::Plain(Path.substr(Dot + 1));
+    };
+    if (!In.Preview.empty() && !ObjectPath(In.Preview))
+        return Fail(E, "area-preview", "Choose a texture for the area's preview picture.");
+    const Radar& R = In.Map;
+    if (!R.Texture.empty()) {
+        if (!ObjectPath(R.Texture)) return Fail(E, "area-radar", "Choose a texture for the area's radar.");
+        if (R.Size.Set && !(Finite(R.Size.Value) && R.Size.Value > 0 && R.Size.Value <= 1e7))
+            return Fail(E, "area-radar-size", "The radar's size is the pictured width in centimeters, above 0.");
+        if (R.Angle.Set && !(Finite(R.Angle.Value) && R.Angle.Value >= -360 && R.Angle.Value <= 360))
+            return Fail(E, "area-radar-angle", "The radar's angle is from -360 to 360 degrees.");
+        if (R.Scale.Set && !(Finite(R.Scale.Value) && R.Scale.Value > 0 && R.Scale.Value <= 100))
+            return Fail(E, "area-radar-scale", "The radar's starting zoom is above 0, up to 100.");
+        if (R.Offset.Set && !(Finite(R.Offset.Value[0]) && Finite(R.Offset.Value[1])))
+            return Fail(E, "area-radar-offset", "The radar's offset is two numbers.");
+        if (R.Limits.Set) {
+            const auto& L = R.Limits.Value;
+            if (!(Finite(L[0]) && Finite(L[1]) && Finite(L[2]) && Finite(L[3]) && L[0] < L[2] && L[3] < L[1]))
+                return Fail(E, "area-radar-limits", "The radar's limits are left, top, right and bottom, with left below right and bottom below top.");
+        }
+    } else if (R.Size.Set || R.Angle.Set || R.Scale.Set || R.Offset.Set || R.Limits.Set)
+        return Fail(E, "area-radar", "Choose the radar's texture before its size and position.");
+    std::set<std::string> Kinds;
+    for (const std::string& Kind : In.Pikmin) {
+        const auto Colon = Kind.find(':');
+        const bool Right = Colon == std::string::npos ? DandoriStage::Id(Kind)
+                                                      : DandoriStage::Id(Kind.substr(0, Colon)) && DandoriStage::Id(Kind.substr(Colon + 1));
+        if (!Right || !Kinds.insert(DandoriStage::Fold(Kind)).second)
+            return Fail(E, "area-pikmin", "List each type of Pikmin the area shows once, by its ID, such as red or ice.");
+    }
+    for (const Maybe<long>* Total : {&In.Treasures, &In.Castaways, &In.Flarlic})
+        if (Total->Set && (Total->Value < 0 || Total->Value > kMostTotal))
+            return Fail(E, "area-totals", "Each of the area's totals is a whole number from 0 to 10000.");
+    if (In.Nights.size() > kNights) return Fail(E, "area-nights", "An area offers one to three Night Expeditions.");
+    for (const Night& N : In.Nights)
+        if (!ObjectPath(N.Preset) || N.Row.empty() || N.Difficulty < 0 || N.Difficulty > 5)
+            return Fail(E, "area-night", "Each Night Expedition needs its starting Pikmin and a difficulty from 0 to 5.");
+    if (!In.CampName.empty()) {
+        const long Camp = DandoriStage::Units(In.CampName);
+        if (In.Nights.empty() || Camp < 1 || std::size_t(Camp) > DandoriStage::kNameUnits)
+            return Fail(E, "area-camp", "The camp's name is for Night Expeditions, up to 160 characters.");
+    }
+    if (!In.Explore && !In.Olimar && In.Nights.empty())
+        return Fail(E, "area-menus", "Offer the area in at least one expedition menu: daytime Explore, Olimar's or Night.");
+    Out = std::move(All);
+    return true;
+}
+
+// The area's entry under "new_maps".
+inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
+    using Export::Quote;
+    std::string J = "{\"name\":" + Quote(In.Name) + ",\"builds\":[";
+    for (std::size_t I = 0; I < Builds.size(); ++I)
+        J += std::string(I ? "," : "") + "{\"world\":" + Quote(Builds[I].WorldPackage) + ",\"scene\":" + Quote(Builds[I].Scene) + "}";
+    J += "]";
+    if (!In.Preview.empty()) J += ",\"preview\":" + Quote(In.Preview);
+    const Radar& R = In.Map;
+    if (!R.Texture.empty()) {
+        J += ",\"radar\":{\"texture\":" + Quote(R.Texture);
+        if (R.Size.Set) J += ",\"size\":" + Number(R.Size.Value);
+        if (R.Offset.Set) J += ",\"offset\":[" + Number(R.Offset.Value[0]) + "," + Number(R.Offset.Value[1]) + "]";
+        if (R.Angle.Set) J += ",\"angle\":" + Number(R.Angle.Value);
+        if (R.Scale.Set) J += ",\"scale\":" + Number(R.Scale.Value);
+        if (R.Limits.Set) {
+            J += ",\"limits\":[";
+            for (int I = 0; I < 4; ++I) J += std::string(I ? "," : "") + Number(R.Limits.Value[I]);
+            J += "]";
+        }
+        J += "}";
+    }
+    if (!In.Pikmin.empty()) J += ",\"pikmin\":" + Export::StringList(In.Pikmin);
+    if (In.Treasures.Set || In.Castaways.Set || In.Flarlic.Set) {
+        J += ",\"totals\":{";
+        bool First = true;
+        const std::pair<const char*, const Maybe<long>*> Totals[] = {
+            {"treasures", &In.Treasures}, {"castaways", &In.Castaways}, {"flarlic", &In.Flarlic}};
+        for (const auto& Total : Totals)
+            if (Total.second->Set) {
+                J += std::string(First ? "" : ",") + Quote(Total.first) + ":" + std::to_string(Total.second->Value);
+                First = false;
+            }
+        J += "}";
+    }
+    if (!In.Explore) J += ",\"explore\":false";
+    if (In.Olimar) J += ",\"olimar\":true";
+    if (!In.Nights.empty()) {
+        J += ",\"night\":[";
+        for (std::size_t I = 0; I < In.Nights.size(); ++I)
+            J += std::string(I ? "," : "") + "{\"preset\":" + Quote(In.Nights[I].Preset) + ",\"row\":" + Quote(In.Nights[I].Row) +
+                ",\"difficulty\":" + std::to_string(In.Nights[I].Difficulty) + "}";
+        J += "]";
+        if (!In.CampName.empty()) J += ",\"camp_name\":" + Quote(In.CampName);
+    }
+    return J + "}";
+}
+
+// The "new_maps" section of a mod's areas. Two areas may not share an ID.
+inline bool Section(const std::vector<Input>& Areas, std::string& Json, std::vector<std::vector<Build>>& Planned, Refusal& E) {
+    E = {};
+    std::string J = "{";
+    std::vector<std::vector<Build>> All;
+    std::set<std::string> Ids;
+    for (const Input& In : Areas) {
+        std::vector<Build> Builds;
+        if (!Plan(In, Builds, E)) return false;
+        if (!Ids.insert(In.Id).second) return Fail(E, "area-id-twice", "Two areas use the ID " + In.Id + ". Give each its own.");
+        if (All.size()) J += ',';
+        J += Export::Quote(In.Id) + ':' + Entry(In, Builds);
+        All.push_back(std::move(Builds));
+    }
+    if (All.empty()) return Fail(E, "area-none", "There is no area to declare.");
+    Json = J + '}';
+    Planned = std::move(All);
+    return true;
+}
+
+} } // namespace P4MapKit::NewArea
