@@ -17,6 +17,7 @@ struct Input {
     std::string Name;        // the stage's display name, UTF-8
     std::string PackageRoot; // the mod's content folder, a package path such as /Game/Mods/example_course
     std::string World;       // the stage's persistent level, a package path
+    std::string Area;        // hub stages: the area whose story record keeps the stage's results, Area000_P or mod:map
     std::vector<std::string> Sublevels; // package paths of the world's sublevels
 };
 
@@ -73,6 +74,16 @@ inline bool Id(const std::string& Text) {
     if (Text.empty() || Text.size() > kIdBytes || !Plain(Text.front()) || !Plain(Text.back())) return false;
     for (char C : Text) if (!Plain(C) && C != '.' && C != '_' && C != '-') return false;
     return true;
+}
+// An area as story.travel names it: one of the game's, by its level's name (Area001_P), or a mod's map, by
+// its mod's ID and the map's (example.course:course).
+inline bool AreaId(const std::string& Text) {
+    if (Text.size() == 9 && Text.compare(0, 4, "Area") == 0 && Text.compare(7, 2, "_P") == 0) {
+        for (std::size_t At = 4; At < 7; ++At) if (Text[At] < '0' || Text[At] > '9') return false;
+        return true;
+    }
+    const auto Colon = Text.find(':');
+    return Colon != std::string::npos && Id(Text.substr(0, Colon)) && Id(Text.substr(Colon + 1));
 }
 // The UTF-16 units of valid UTF-8 text without control characters, or -1.
 inline long Units(const std::string& Text) {
@@ -134,6 +145,9 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
                 std::string("The game reserves \"") + Word +
                     "\" in stage names. Choose a mod ID and stage ID that do not contain it.");
 
+    if (In.Kind != Menu::TitleBattle && !AreaId(In.Area))
+        return Fail(E, "stage-area",
+            "Choose the area that keeps the stage's results: one of the game's, such as Area001_P, or a mod's map, such as example.course:course.");
     if (!Export::PackageName(In.World))
         return Fail(E, "stage-world", "Choose the stage's level.");
     if (In.World.compare(0, In.PackageRoot.size() + 1, In.PackageRoot + "/") != 0)
@@ -176,14 +190,15 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     return true;
 }
 
-// The stage's entry under "new_stages", a JSON object with exactly the members Tsuchi takes for its kind.
+// The stage's entry under "new_stages", a JSON object with exactly the members Tsuchi takes for its kind: six for
+// a title battle, eight for a hub stage (with "ui" and "area").
 inline std::string Entry(const Input& In, const Names& N) {
     using Export::Quote;
     std::string J = "{\"kind\":" + Quote(Manifest(In.Kind)) + ",\"name\":" + Quote(In.Name) +
         ",\"scene\":" + Quote(N.Scene) + ",\"floor\":" + Quote(N.Floor) + ",\"world\":" + Quote(In.World) +
         ",\"preset\":{\"table\":" + Quote(N.Preset) + ",\"row\":" + Quote(N.PresetRow) + "}";
     if (In.Kind != Menu::TitleBattle)
-        J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "}";
+        J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "},\"area\":" + Quote(In.Area);
     return J + "}";
 }
 

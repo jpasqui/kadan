@@ -51,6 +51,13 @@ All in `<mod content>/Stages/<stage ID>/`:
 The key is the menu's prefix (`CaveSP_`, `CaveVS_`, `CaveLVS_`), then the mod's ID and the stage's ID
 with dots and hyphens as underscores. So two mods' stages never share a scene name.
 
+A hub stage's entry has eight members: the title battle's six, `ui`, and `area`. `area` names the
+area whose story record keeps the stage's results, as `story.travel` takes it: a game area's level
+(`Area001_P`) or a mod's map (`example.course:course`). Tsuchi adds the stage's cave record there.
+Corgwin and Jin list a stage once its record is cleared; before that a mod starts it with
+`story.play_stage`. A journey names a floor by its scene key without `SD_` (`CaveSP_..._F00`), not its
+world, and the game opens the floor scene's fixed level (agreed with the Tsuchi session, 2026-11-26).
+
 ## Export
 
 `FP4ExportRun` reads the forms with the other declarations (`ReadDeclarations`), makes each stage's
@@ -64,9 +71,6 @@ Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAsse
 
 ## Open
 
-- Tsuchi's design notes of 2026-11-26 give a hub stage an `area` member, naming the area whose story
-  record keeps the stage's results. Its loader doesn't take that member yet. When it does, the form
-  needs the area, and `Entry` needs the member.
 - The creator's level needs a game-rule actor and start points. The easiest way to get them is from
   the stock stage the stage starts from.
 - The game's own stages place their gameplay objects through placement lists. Kadan leaves them in

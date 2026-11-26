@@ -63,6 +63,10 @@ public:
     UPROPERTY(EditAnywhere, Category = "Stage",
         meta = (ToolTip = "The game's stage whose menu entry this one starts from, such as CaveSP003 for a challenge. Its picture, rule icon and the menu settings you leave unchanged are copied. Import that stage's map to copy its game rule and start points into your level."))
     FName From;
+    UPROPERTY(EditAnywhere, Category = "Stage",
+        meta = (EditCondition = "Menu != EP4DandoriMenu::TitleBattle",
+            ToolTip = "The area whose story keeps the stage's results: one of the game's by its level's name, such as Area001_P, or a mod's map by its ID, such as example.course:course. Corgwin and Jin list the stage once the player has won it."))
+    FString Area;
 
     UPROPERTY(EditAnywhere, Category = "Starting Pikmin", meta = (ToolTip = "The Pikmin the player starts with."))
     FP4StagePikmin StartingPikmin;

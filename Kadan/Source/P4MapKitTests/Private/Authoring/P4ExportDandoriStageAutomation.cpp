@@ -125,6 +125,7 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     {
         Form->Menu = EP4DandoriMenu::Challenge;
         Form->From = TEXT("CaveSP003");
+        Form->Area = TEXT("Area001_P");
         FP4ExportModRequest Hub;
         FP4ModNames HubNames;
         if (Request(*this, TEXT("test.dandoristage"), TEXT("Dandori stage"), Hub, HubNames))

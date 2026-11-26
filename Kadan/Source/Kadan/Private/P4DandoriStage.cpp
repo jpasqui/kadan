@@ -110,6 +110,7 @@ bool P4PlanDandoriStage(
     In.Id = Utf8(Form->ShortName);
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
+    In.Area = Utf8(Form->Area);
     const FSoftObjectPath LevelPath = Form->Level.ToSoftObjectPath();
     if (LevelPath.IsNull() || !LevelPath.GetSubPathString().IsEmpty())
         return Fail(Error, TEXT("Choose the stage's level."));
