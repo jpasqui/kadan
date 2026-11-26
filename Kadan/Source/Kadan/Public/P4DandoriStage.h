@@ -1,0 +1,120 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "Factories/Factory.h"
+#include "P4DandoriStage.generated.h"
+
+class UWorld;
+struct FP4ModDescriptor;
+
+UENUM()
+enum class EP4DandoriMenu : uint8
+{
+    Challenge UMETA(DisplayName = "Jin's Dandori Challenge"),
+    HubBattle UMETA(DisplayName = "Corgwin's Dandori Battle"),
+    TitleBattle UMETA(DisplayName = "Title screen Dandori Battle"),
+};
+
+UENUM()
+enum class EP4PikminBloom : uint8
+{
+    Leaf,
+    Bud,
+    Flower,
+};
+
+// How many Pikmin of each color a player starts the stage with.
+USTRUCT()
+struct KADAN_API FP4StagePikmin
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Red = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Blue = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Yellow = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Rock = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Winged = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Purple = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 White = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Ice = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Glow = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin") EP4PikminBloom Bloom = EP4PikminBloom::Leaf;
+
+    int32 Total() const { return Red + Blue + Yellow + Rock + Winged + Purple + White + Ice + Glow; }
+};
+
+// A creator's Dandori stage. The creator fills in this form and builds the stage's level. Export makes the
+// game's scene data, placement counts, starting Pikmin table and menu row from it, and declares the stage
+// under "new_stages" in mod.json. This asset itself is never cooked.
+UCLASS(BlueprintType, meta = (DisplayName = "Dandori stage"))
+class KADAN_API UP4DandoriStage : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category = "Stage", meta = (ToolTip = "The menu the stage joins."))
+    EP4DandoriMenu Menu = EP4DandoriMenu::Challenge;
+    UPROPERTY(EditAnywhere, Category = "Stage",
+        meta = (ToolTip = "A short lowercase ID for the stage, unique in this mod, such as riverbank."))
+    FString ShortName;
+    UPROPERTY(EditAnywhere, Category = "Stage", meta = (ToolTip = "The name the menu shows."))
+    FString DisplayName;
+    UPROPERTY(EditAnywhere, Category = "Stage",
+        meta = (ToolTip = "The stage's persistent level, named with _P at the end. Name each of its sublevels so it contains the level's name without _P."))
+    TSoftObjectPtr<UWorld> Level;
+    UPROPERTY(EditAnywhere, Category = "Stage",
+        meta = (ToolTip = "The game's stage this one starts from, such as CaveSP003 for a challenge. Its rules, menu picture and the settings you leave unchanged are copied."))
+    FName From;
+
+    UPROPERTY(EditAnywhere, Category = "Rules",
+        meta = (ToolTip = "The time limit in seconds. Leave it at 0 to keep the time of the stage you start from.", ClampMin = "0", ClampMax = "5999"))
+    int32 TimeLimitSeconds = 0;
+
+    UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
+        meta = (ToolTip = "Set the Pikmin each player starts with. Otherwise the stage starts with those of the stage you start from."))
+    bool bSetStartingPikmin = false;
+    UPROPERTY(EditAnywhere, Category = "Starting Pikmin", meta = (EditCondition = "bSetStartingPikmin"))
+    FP4StagePikmin StartingPikmin;
+    UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
+        meta = (EditCondition = "bSetStartingPikmin && Menu != EP4DandoriMenu::Challenge",
+            ToolTip = "Give the second player other Pikmin. Otherwise both players start with the same."))
+    bool bOpponentDiffers = false;
+    UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
+        meta = (EditCondition = "bSetStartingPikmin && bOpponentDiffers && Menu != EP4DandoriMenu::Challenge"))
+    FP4StagePikmin OpponentStartingPikmin;
+
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (ToolTip = "The number of Pikmin the menu recommends. Leave it at 0 to keep the stage you start from.", ClampMin = "0", ClampMax = "100",
+            EditCondition = "Menu == EP4DandoriMenu::Challenge"))
+    int32 RecommendedPikmin = 0;
+};
+
+UCLASS(HideCategories = Object, CollapseCategories)
+class KADAN_API UP4DandoriStageFactory : public UFactory
+{
+    GENERATED_BODY()
+public:
+    UP4DandoriStageFactory();
+    virtual UObject* FactoryCreateNew(UClass* Class, UObject* Parent, FName Name, EObjectFlags Flags, UObject* Context,
+        FFeedbackContext* Warn) override;
+    virtual bool ShouldShowInNewMenu() const override { return true; }
+    virtual FText GetDisplayName() const override;
+    virtual uint32 GetMenuCategories() const override;
+};
+
+// What export makes for a stage and where, from the form and the mod. Every path is a package or object path.
+struct KADAN_API FP4DandoriStagePlan
+{
+    FString Id, Key;
+    FString World;
+    TArray<FString> Sublevels;
+    FString ScenePackage, Scene, FloorPackage, Floor, CountsPackage, Counts;
+    FString PresetPackage, Preset, PresetRow, MenuPackage, MenuTable, MenuRow, Placements;
+    FString StockParent; // the game's scene the stage's parent scene inherits from
+    FString Entry;       // the stage's entry under "new_stages", JSON
+};
+
+// Checks the form and plans the stage. Error says what the creator should change.
+KADAN_API bool P4PlanDandoriStage(
+    const UP4DandoriStage* Stage, const FP4ModDescriptor& Mod, FP4DandoriStagePlan& Out, FString& Error);
+// The "new_stages" section of a mod's stages, checked together: no two share an ID or a level.
+KADAN_API bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const FP4ModDescriptor& Mod,
+    FString& Json, TArray<FP4DandoriStagePlan>& Plans, FString& Error);

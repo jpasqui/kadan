@@ -1,0 +1,214 @@
+#pragma once
+// A creator's Dandori stage, as Tsuchi's "new_stages" section takes it. From the stage's settings this names
+// the game assets Kadan generates for it and writes the stage's manifest entry. Tsuchi's rules are in
+// tsuchi/framework/game/new_stages.cpp (well_formed, stage_key) and new_maps.cpp (give_stage_scenes).
+#include "export_contract.h"
+#include <set>
+
+namespace P4MapKit { namespace DandoriStage {
+
+// The menu the stage joins: the title screen's Dandori Battle, Corgwin's Dandori Battle or Jin's Dandori Challenge.
+enum class Menu { TitleBattle, HubBattle, Challenge };
+
+struct Input {
+    Menu Kind = Menu::Challenge;
+    std::string ModId;       // the mod's ID, as in mod.json
+    std::string Id;          // the stage's short ID, the key of its manifest entry
+    std::string Name;        // the stage's display name, UTF-8
+    std::string PackageRoot; // the mod's content folder, a package path such as /Game/Mods/example_course
+    std::string World;       // the stage's persistent level, a package path
+    std::vector<std::string> Sublevels; // package paths of the world's sublevels
+};
+
+// What Kadan generates for a stage, and where. Every path is in the stage's folder of the mod's content.
+struct Names {
+    std::string Key;                       // what follows SD_ in the scene's name, such as CaveSP_example_course_riverbank
+    std::string ScenePackage, Scene;       // the parent scene: SD_<Key>
+    std::string FloorPackage, Floor;       // its first floor: SD_<Key>_F00
+    std::string CountsPackage, Counts;     // the floor's placement counts
+    std::string PresetPackage, Preset;     // the table of starting Pikmin, with one row
+    std::string PresetRow;
+    std::string MenuPackage, MenuTable;    // the menu's table row (UICaveInfoTable); none for a title-screen battle
+    std::string MenuRow;
+    std::string Placements;                // the package of the world's placement list
+};
+
+struct Refusal { std::string Code, Message; };
+
+constexpr std::size_t kIdBytes = 47;        // Tsuchi's longest ID
+constexpr std::size_t kKeyBytes = 63;       // Tsuchi keeps a key and its terminator in 64 bytes
+constexpr std::size_t kNameUnits = 160;     // UTF-16 units of a display name
+
+inline const char* Manifest(Menu Kind) {
+    return Kind == Menu::TitleBattle ? "local_battle" : Kind == Menu::HubBattle ? "battle" : "challenge";
+}
+inline const char* Prefix(Menu Kind) {
+    return Kind == Menu::TitleBattle ? "CaveLVS_" : Kind == Menu::HubBattle ? "CaveVS_" : "CaveSP_";
+}
+// The game's scene that the parent scene inherits from.
+inline const char* StockParent(Menu Kind) { return Kind == Menu::TitleBattle ? "SD_CaveLVS" : "SD_Cave"; }
+
+inline char Lower(char C) { return C >= 'A' && C <= 'Z' ? char(C + 32) : C; }
+inline std::string Fold(std::string Text) {
+    for (char& C : Text) C = Lower(C);
+    return Text;
+}
+inline bool Contains(const std::string& Text, const std::string& Part) {
+    if (Part.size() > Text.size()) return false;
+    for (std::size_t At = 0; At + Part.size() <= Text.size(); ++At) {
+        std::size_t I = 0;
+        while (I < Part.size() && Lower(Text[At + I]) == Lower(Part[I])) ++I;
+        if (I == Part.size()) return true;
+    }
+    return false;
+}
+inline std::string Leaf(const std::string& Package) {
+    const auto Slash = Package.rfind('/');
+    return Slash == std::string::npos ? Package : Package.substr(Slash + 1);
+}
+// Tsuchi's mod and stage IDs: 1 to 47 lowercase letters, digits, dots, underscores or hyphens, starting and
+// ending with a letter or digit.
+inline bool Id(const std::string& Text) {
+    auto Plain = [](char C) { return (C >= 'a' && C <= 'z') || (C >= '0' && C <= '9'); };
+    if (Text.empty() || Text.size() > kIdBytes || !Plain(Text.front()) || !Plain(Text.back())) return false;
+    for (char C : Text) if (!Plain(C) && C != '.' && C != '_' && C != '-') return false;
+    return true;
+}
+// The UTF-16 units of valid UTF-8 text without control characters, or -1.
+inline long Units(const std::string& Text) {
+    long Count = 0;
+    for (std::size_t At = 0; At < Text.size();) {
+        const unsigned char C = Text[At];
+        std::size_t More = C < 0x80 ? 0 : (C >> 5) == 6 ? 1 : (C >> 4) == 14 ? 2 : (C >> 3) == 30 ? 3 : 9;
+        if (More == 9 || At + More >= Text.size()) return -1;
+        unsigned long Point = More == 0 ? C : More == 1 ? C & 31 : More == 2 ? C & 15 : C & 7;
+        for (std::size_t I = 1; I <= More; ++I) {
+            const unsigned char Next = Text[At + I];
+            if ((Next >> 6) != 2) return -1;
+            Point = Point << 6 | (Next & 63);
+        }
+        const unsigned long Least[] = {0, 0x80, 0x800, 0x10000};
+        if (Point < Least[More] || Point > 0x10FFFF || (Point >= 0xD800 && Point <= 0xDFFF) || Point < 32 ||
+            Point == 127)
+            return -1;
+        Count += Point >= 0x10000 ? 2 : 1;
+        At += More + 1;
+    }
+    return Count;
+}
+
+inline bool Fail(Refusal& E, const char* Code, std::string Message) {
+    E.Code = Code;
+    E.Message = std::move(Message);
+    return false;
+}
+
+// The names of everything generated for one stage, or a refusal that says what to change.
+inline bool Plan(const Input& In, Names& Out, Refusal& E) {
+    E = {};
+    if (!Id(In.ModId))
+        return Fail(E, "stage-mod-id", "Give the mod an ID before adding a Dandori stage.");
+    if (!Id(In.Id))
+        return Fail(E, "stage-id",
+            "Give the stage a short ID of lowercase letters and digits, with dots, underscores or hyphens inside.");
+    const long Units = DandoriStage::Units(In.Name);
+    if (Units < 1 || std::size_t(Units) > kNameUnits)
+        return Fail(E, "stage-name", "Give the stage a display name of up to 160 characters.");
+    // Each stage's assets go in a folder named after its ID. A package path takes no dot.
+    std::string Plain = In.Id;
+    for (char& C : Plain) if (C == '.') C = '_';
+    const std::string Here = In.PackageRoot + "/Stages/" + Plain;
+    if (!Export::PackageName(In.PackageRoot) || !Export::PackageName(Here))
+        return Fail(E, "stage-folder", "The mod's content folder has no usable path.");
+
+    // The key joins the mod's ID and the stage's ID, so stages of two mods do not share a scene name.
+    std::string Key = Prefix(In.Kind);
+    for (const std::string& Part : {In.ModId, std::string("_"), In.Id})
+        for (char C : Part) Key += (C == '.' || C == '-') ? '_' : C;
+    if (Key.size() > kKeyBytes)
+        return Fail(E, "stage-key-length",
+            "The mod's ID and the stage's ID are too long together. Use a shorter stage ID.");
+    for (const char* Word : {"Transition", "CaveSP", "CaveVS", "CaveLVS"})
+        if (Contains(Key.substr(std::string(Prefix(In.Kind)).size()), Word))
+            return Fail(E, "stage-key-reserved",
+                std::string("The game reserves \"") + Word +
+                    "\" in stage names. Choose a mod ID and stage ID that do not contain it.");
+
+    if (!Export::PackageName(In.World))
+        return Fail(E, "stage-world", "Choose the stage's level.");
+    if (In.World.compare(0, In.PackageRoot.size() + 1, In.PackageRoot + "/") != 0)
+        return Fail(E, "stage-world-folder", "Keep the stage's level in this mod's content folder.");
+    const std::string World = Leaf(In.World);
+    if (World.size() < 3 || World.compare(World.size() - 2, 2, "_P") != 0)
+        return Fail(E, "stage-world-name", "Name the stage's level with _P at the end, such as Riverbank_P.");
+    const std::string Base = World.substr(0, World.size() - 2);
+    std::set<std::string> Seen;
+    for (const std::string& Sublevel : In.Sublevels) {
+        if (!Export::PackageName(Sublevel))
+            return Fail(E, "stage-sublevel", "A sublevel of the stage's level has no usable path.");
+        if (!Contains(Leaf(Sublevel), Base))
+            return Fail(E, "stage-sublevel-name",
+                "Rename the sublevel " + Leaf(Sublevel) + " so its name contains " + Base +
+                    ", such as " + Base + "_Player. The game hides a stage's sublevels whose names do not.");
+        if (!Seen.insert(Fold(Sublevel)).second)
+            return Fail(E, "stage-sublevel", "The stage's level streams the sublevel " + Leaf(Sublevel) + " twice.");
+    }
+
+    Names N;
+    N.Key = Key;
+    auto Object = [](const std::string& Package) { return Package + "." + Leaf(Package); };
+    N.ScenePackage = Here + "/SD_" + Key;
+    N.Scene = Object(N.ScenePackage);
+    N.FloorPackage = N.ScenePackage + "_F00";
+    N.Floor = Object(N.FloorPackage);
+    N.CountsPackage = Here + "/APN_" + Key;
+    N.Counts = Object(N.CountsPackage);
+    N.PresetPackage = Here + "/DT_" + Key + "_Pikmin";
+    N.Preset = Object(N.PresetPackage);
+    N.PresetRow = "Start";
+    if (In.Kind != Menu::TitleBattle) {
+        N.MenuPackage = Here + "/DT_" + Key + "_Menu";
+        N.MenuTable = Object(N.MenuPackage);
+        N.MenuRow = Key;
+    }
+    N.Placements = Here + "/API_" + Key;
+    Out = std::move(N);
+    return true;
+}
+
+// The stage's entry under "new_stages", a JSON object with exactly the members Tsuchi takes for its kind.
+inline std::string Entry(const Input& In, const Names& N) {
+    using Export::Quote;
+    std::string J = "{\"kind\":" + Quote(Manifest(In.Kind)) + ",\"name\":" + Quote(In.Name) +
+        ",\"scene\":" + Quote(N.Scene) + ",\"floor\":" + Quote(N.Floor) + ",\"world\":" + Quote(In.World) +
+        ",\"preset\":{\"table\":" + Quote(N.Preset) + ",\"row\":" + Quote(N.PresetRow) + "}";
+    if (In.Kind != Menu::TitleBattle)
+        J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "}";
+    return J + "}";
+}
+
+// The "new_stages" section of a mod's stages. Two stages may not share an ID or a level.
+inline bool Section(const std::vector<Input>& Stages, std::string& Json, std::vector<Names>& Planned, Refusal& E) {
+    E = {};
+    std::string J = "{";
+    std::vector<Names> All;
+    std::set<std::string> Ids, Worlds;
+    for (const Input& In : Stages) {
+        Names N;
+        if (!Plan(In, N, E)) return false;
+        if (!Ids.insert(In.Id).second)
+            return Fail(E, "stage-id-twice", "Two Dandori stages use the ID " + In.Id + ". Give each its own.");
+        if (!Worlds.insert(Fold(In.World)).second)
+            return Fail(E, "stage-world-twice", "Two Dandori stages use the level " + Leaf(In.World) +
+                ". Give each stage a level of its own.");
+        if (All.size()) J += ',';
+        J += Export::Quote(In.Id) + ':' + Entry(In, N);
+        All.push_back(std::move(N));
+    }
+    if (All.empty()) return Fail(E, "stage-none", "There is no Dandori stage to declare.");
+    Json = J + '}';
+    Planned = std::move(All);
+    return true;
+}
+
+} } // namespace P4MapKit::DandoriStage

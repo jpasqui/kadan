@@ -235,6 +235,31 @@ The intended layout provides builds for one to four free area slots, with matchi
 registration and a first base. Slot assignment, saved progress, and appearance in the story's
 area list still need lifecycle qualification before Kadan can admit independent-world exports.
 
+## Dandori stages
+
+:::caution[WIP]
+Kadan checks a Dandori stage's settings, but it can't ship the stage yet. Making the stage's scenes,
+tables and placement list at export is still being built.
+:::
+
+To add a stage to Jin's Dandori Challenge, Corgwin's Dandori Battle or the title screen's Dandori
+Battle, right-click in your mod's content folder and choose **Miscellaneous > Dandori stage**. Fill in:
+
+- **Menu**: the menu the stage joins.
+- **Short name**: a lowercase ID for the stage, such as `riverbank`.
+- **Display name**: the name the menu shows.
+- **Level**: your stage's persistent level, named with `_P` at the end, such as `Riverbank_P`. Name each
+  of its sublevels so it contains the level's name without `_P`, such as `Riverbank_Player`. The game
+  hides a stage's sublevels whose names don't.
+- **From**: the game's stage that yours starts from, such as `CaveSP003` for a challenge. Its rules,
+  menu picture and every setting you leave unchanged are copied from it.
+- **Time limit**, **Starting Pikmin** and **Recommended Pikmin**: change these, or leave them to keep
+  the values of the stage you start from.
+
+You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan names them
+from your mod's ID and the stage's short name. Add the stage to your mod's selection, and **Review
+export** says what to change.
+
 ## Lighting and navigation
 
 :::caution[WIP]

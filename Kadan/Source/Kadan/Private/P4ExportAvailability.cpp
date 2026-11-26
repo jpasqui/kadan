@@ -10,6 +10,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/BlendSpaceBase.h"
 #include "P4KadanAssetPolicy.h"
+#include "P4DandoriStage.h"
 
 namespace P4Export
 {
@@ -144,6 +145,14 @@ FP4ExportAvailability AssetAvailability(
             Result.Route = EP4ExportAssetRoute::CreatorContent;
             Result.Reason = TEXT("The new treasure or creature is declared in the manifest.");
         }
+        return Result;
+    }
+    if (const UP4DandoriStage* Stage = Cast<UP4DandoriStage>(Asset))
+    {
+        FP4DandoriStagePlan Plan;
+        if (P4PlanDandoriStage(Stage, Mod, Plan, Result.Reason))
+            Result.Reason = TEXT(
+                "The Dandori stage's settings are complete. Kadan can't ship Dandori stages yet: making the stage's scenes, tables and placement list at export is still being built.");
         return Result;
     }
     if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
