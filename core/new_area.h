@@ -3,6 +3,7 @@
 // generates for each build (one per free area slot: 5, 7, 8, 9) and writes the area's manifest entry. Tsuchi's
 // rules are map_well_formed and radar_well_formed in tsuchi/framework/game/new_maps.cpp.
 #include "dandori_stage.h"
+#include <cctype>
 #include <iterator>
 
 namespace P4MapKit { namespace NewArea {
@@ -29,9 +30,16 @@ struct Night {
     int Difficulty = 0;                       // 0 to 5
 };
 
+// One of the creator's levels, made for one free area: its world is named for the area (Area005_P), and each of
+// its sublevels' names contains the area's (Area005_Ground).
+struct Level {
+    std::string World;                        // package path
+    std::vector<std::string> Sublevels;       // package paths
+};
+
 struct Input {
     std::string ModId, Id, Name, PackageRoot;
-    std::vector<unsigned> Builds;             // the free areas the map is built for
+    std::vector<Level> Builds;                // one level for each free area the map is built for
     std::string Preview;                      // object path of a texture, or empty
     Radar Map;
     std::vector<std::string> Pikmin;          // red, blue, yellow, rock, wing, purple, white, ice, or another mod's type ID
@@ -41,12 +49,12 @@ struct Input {
     std::string CampName;                     // the first camp's name in the night picker, or empty
 };
 
-// What Kadan generates for one build, all under <mod content>/Areas/<id>/AreaNNN/.
+// One build: the creator's level, and what Kadan generates for it under <mod content>/Areas/<id>/AreaNNN/.
 struct Build {
     unsigned Area = 0;
     std::string Number;                       // "005"
     std::string Token;                        // "Area005", the part the world and scene share
-    std::string WorldPackage, World;          // AreaNNN_P
+    std::string WorldPackage, World;          // the creator's AreaNNN_P
     std::string ScenePackage, Scene;          // SD_AreaNNN
     std::string CountsPackage, Counts;        // APN_AreaNNN_P
     std::string Folder;
@@ -95,17 +103,35 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
         return Fail(E, "area-builds", "Build the area for one to four of the game's free areas: 5, 7, 8 and 9.");
     std::vector<Build> All;
     std::set<unsigned> Seen;
-    for (unsigned Area : In.Builds) {
-        if (std::find(std::begin(kSlots), std::end(kSlots), Area) == std::end(kSlots))
-            return Fail(E, "area-slot", "The game's free areas are 5, 7, 8 and 9. Build the area for those only.");
-        if (!Seen.insert(Area).second) return Fail(E, "area-slot", "Build the area for each free area once.");
+    for (const Level& L : In.Builds) {
+        if (!Export::PackageName(L.World))
+            return Fail(E, "area-level", "Choose the area's level for each free area it is built for.");
+        if (L.World.compare(0, In.PackageRoot.size() + 1, In.PackageRoot + "/") != 0)
+            return Fail(E, "area-level-folder", "Keep the area's levels in this mod's content folder.");
+        const std::string Leaf = DandoriStage::Leaf(L.World);
+        unsigned Area = 0;
+        const bool Named = Leaf.size() == 9 && Leaf.compare(0, 4, "Area") == 0 && Leaf.compare(7, 2, "_P") == 0 &&
+            std::isdigit(static_cast<unsigned char>(Leaf[4])) && std::isdigit(static_cast<unsigned char>(Leaf[5])) &&
+            std::isdigit(static_cast<unsigned char>(Leaf[6]));
+        if (Named) Area = unsigned(std::stoul(Leaf.substr(4, 3)));
+        if (!Named || std::find(std::begin(kSlots), std::end(kSlots), Area) == std::end(kSlots))
+            return Fail(E, "area-slot",
+                "Name the area's level for one of the game's free areas, 5, 7, 8 or 9, such as Area005_P. " + Leaf + " is not.");
+        if (!Seen.insert(Area).second)
+            return Fail(E, "area-slot", "Give the area one level for each free area. Two are for area " + std::to_string(Area) + ".");
+        const std::string Token = "Area" + Three(Area);
+        for (const std::string& Sublevel : L.Sublevels)
+            if (!Export::PackageName(Sublevel) || !DandoriStage::Contains(DandoriStage::Leaf(Sublevel), Token))
+                return Fail(E, "area-sublevel-name",
+                    "Rename the sublevel " + DandoriStage::Leaf(Sublevel) + " of " + Leaf + " so its name contains " + Token +
+                        ", such as " + Token + "_Ground. The game names a build's levels by its area.");
         Build B;
         B.Area = Area;
         B.Number = Three(Area);
         B.Token = "Area" + B.Number;
         B.Folder = Here + "/" + B.Token;
         auto Object = [](const std::string& Package) { return Package + "." + DandoriStage::Leaf(Package); };
-        B.WorldPackage = B.Folder + "/" + B.Token + "_P";
+        B.WorldPackage = L.World;
         B.World = Object(B.WorldPackage);
         B.ScenePackage = B.Folder + "/SD_" + B.Token;
         B.Scene = Object(B.ScenePackage);
