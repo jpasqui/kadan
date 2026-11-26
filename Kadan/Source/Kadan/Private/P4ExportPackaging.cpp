@@ -114,7 +114,7 @@ bool FP4ExportRun::WriteManifest()
         Neutral["mod.json"] = "{\"id\":" + P4MapKit::Export::Quote(Mod.Id) +
             ",\"name\":" + P4MapKit::Export::Quote(Mod.Name) + ",\"version\":" + P4MapKit::Export::Quote(Mod.Version) +
             ",\"framework\":" + std::to_string(P4MapKit::Export::MinimumFrameworkApi) + "}";
-    if (Tables->Values.Num() || Content->Values.Num())
+    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty())
     {
         TSharedPtr<FJsonObject> Manifest;
         FString ManifestText = UTF8_TO_TCHAR(Neutral["mod.json"].c_str());
@@ -136,6 +136,13 @@ bool FP4ExportRun::WriteManifest()
             }
             Manifest->SetObjectField(TEXT("content"), ExistingContent);
         }
+        if (!NewStages.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewStages), Section) || !Section.IsValid())
+                return Fail(TEXT("The Dandori stages could not be declared."));
+            Manifest->SetObjectField(TEXT("new_stages"), Section);
+        }
         ManifestText = P4TableManifestJson(Manifest);
         if (ManifestText.IsEmpty())
             return Fail(TEXT("The table changes could not be written."));
@@ -144,6 +151,10 @@ bool FP4ExportRun::WriteManifest()
             Result.Told.Add(TEXT("The manifest contains your table changes."));
         if (Content->Values.Num())
             Result.Told.Add(TEXT("The manifest declares your new treasures and creatures."));
+        for (const FP4DandoriStagePlan& Plan : StagePlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The Dandori stage %s is declared, with its scenes, starting Pikmin and menu entry made for it."),
+                *Plan.Id));
     }
     if (Materials->HasDirectionalLightFunctions())
     {
@@ -208,6 +219,8 @@ bool FP4ExportRun::PackContainer()
             Shipped.Add(List->Package);
             Shipped.Add(List->ListPackage);
         }
+    for (const FString& Package : StagePackages)
+        Shipped.AddUnique(Package);
     if (Request.PreparePreviewPackages)
     {
         TArray<FString> Extra;

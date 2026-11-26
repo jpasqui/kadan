@@ -1,0 +1,75 @@
+# Dandori stages
+
+How the game builds its Dandori stages, and what Kadan generates for a creator's stage.
+`dandori_stage.h` names the generated assets and writes the `new_stages` entry. Tsuchi's side is
+`tsuchi/framework/game/new_stages.cpp` and `give_stage_scenes` in `new_maps.cpp`.
+
+## The game's stages
+
+Read from the game's containers and from an imported copy (game 1.1.1, 2026-11-26).
+
+| Menu | Stock keys | Parent scene's parent |
+| --- | --- | --- |
+| Jin's Dandori Challenge | `CaveSP001` to `CaveSP012` | `SD_CaveAreaNNN` (`CaveSP003`: `SD_CaveArea002`) |
+| Corgwin's Dandori Battle | `CaveVS000` to `CaveVS005` | `SD_CaveAreaNNN` |
+| Title screen Dandori Battle | `CaveLVS000` to `CaveLVS005` | `SD_CaveLVS` |
+
+- Scenes are in `/Game/Carrot4/GameScene/Game/Cave/`. Hub stages are under their cave area:
+  `CaveArea010/SD_CaveSP003` and `CaveArea010/CaveSP003/SD_CaveSP003_F00`. Title battles are under
+  `CaveLVS/`. `SD_Cave` is `/Game/Carrot4/GameScene/Game/SD_Cave`, and `SD_CaveLVS` is
+  `/Game/Carrot4/GameScene/Game/Cave/SD_CaveLVS`.
+- A parent scene sets `SceneProc` to `/Script/Carrot4.SPDefault` and nothing else.
+- A floor scene sets `ParentScene`, `SceneProc` (`SPDefault`), `OpenLevel` and
+  `GameSceneInfo.ActorPlacedNumAsset`. `GameSceneInfo` has no other member. Stock floors set
+  `bVariableOpenLevel`, and the game picks their level from `DT_CaveSPLevels` or `DT_CaveVSLevels`.
+  `CaveSP003_F00` opens `Cave029_F00_P`, `CaveVS001_F00` opens `DDB_AI002_P` and `CaveLVS000_F00`
+  opens `DDB_AI001_P`.
+- The rule and its clock are not in a scene. A level holds an `ACarrotGameRule` actor whose
+  `GameSettings` has `GameRule`, `Minutes`, `Seconds`, `HurryUpSeconds`, `bDisableTimer` and the rest.
+- `DT_UICaveInfo` (`/Game/Carrot4/Core/Cave/DT_UICaveInfo`) has a row per stock stage key, with its
+  picture (`CaveImageId`, `TextureIndex`), `Rule`, `Difiiculity`, `Timer`, `RecommendPikmin`, the
+  feature icons and `FixedNum` (-1 for stock rows). It also has rows named after worlds.
+- `DT_PresetPikmin` holds only the story's night presets (`Area001_0` and so on). The game's
+  Dandori stages don't take their starting Pikmin from it.
+
+## What Kadan generates
+
+All in `<mod content>/Stages/<stage ID>/`:
+
+- `SD_<Key>`: the parent scene. Its `ParentScene` is `SD_Cave` for a hub stage, so the game's story
+  initializer skips it when it scans an area's caves, or `SD_CaveLVS` for a title battle. `SceneProc`
+  is `SPDefault`.
+- `SD_<Key>_F00`: the floor. It names the parent, opens the creator's level with
+  `bVariableOpenLevel` false (Tsuchi refuses variable selection), and names the counts.
+- `APN_<Key>`: the floor's placement counts, with every explore category present.
+- `DT_<Key>_Pikmin`, row `Start`: the starting Pikmin, a `PresetPikminDataTable` row with all ten
+  color keys in both players' maps, `NightStartCampId` -1 and `MaxNightPoint` 0.
+- `DT_<Key>_Menu`, row `<Key>`: for hub stages, a copy of the chosen stock stage's
+  `DT_UICaveInfo` row with the creator's changes and a `FixedNum` of its own.
+- `API_<Key>`: the name kept for the level's placement list. Export does not make one yet (see Open).
+
+The key is the menu's prefix (`CaveSP_`, `CaveVS_`, `CaveLVS_`), then the mod's ID and the stage's ID
+with dots and hyphens as underscores. So two mods' stages never share a scene name.
+
+## Export
+
+`FP4ExportRun` reads the forms with the other declarations (`ReadDeclarations`), makes each stage's
+assets after the placement lists (`BuildStages`), and cooks them after the lists (`CookStages`). The
+stage's level and its sublevels ship whole and are not attached to a game map. A stage's level may
+hold gameplay objects, which a creator's level otherwise may not, because the game keeps no save of
+a stage. The manifest gets the `new_stages` section.
+
+Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAssets` and
+`P4MapKit.Export.DandoriStage` are editor automation tests. No exported stage has been played in the game.
+
+## Open
+
+- Tsuchi's design notes of 2026-11-26 give a hub stage an `area` member, naming the area whose story
+  record keeps the stage's results. Its loader doesn't take that member yet. When it does, the form
+  needs the area, and `Entry` needs the member.
+- The creator's level needs a game-rule actor and start points. The easiest way to get them is from
+  the stock stage the stage starts from.
+- The game's own stages place their gameplay objects through placement lists. Kadan leaves them in
+  the stage's level. Whether the game runs them from there is to be checked in Eden. If it doesn't,
+  the export builds `API_<Key>` from them and names it in the cooked level's World Settings.
+- The menu row's `Timer` is the stock row's. It could be read from the level's game rule instead.

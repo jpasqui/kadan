@@ -30,10 +30,11 @@ bool FP4ExportRun::Execute()
 {
     using FStep = bool (FP4ExportRun::*)();
     static const FStep Steps[] = {&FP4ExportRun::Review, &FP4ExportRun::ReadDeclarations, &FP4ExportRun::ReadLevelEdits,
-        &FP4ExportRun::BuildPlacementLists, &FP4ExportRun::PreflightCreatorReferences, &FP4ExportRun::PrepareWorkFolders,
+        &FP4ExportRun::BuildPlacementLists, &FP4ExportRun::BuildStages,
+        &FP4ExportRun::PreflightCreatorReferences, &FP4ExportRun::PrepareWorkFolders,
         &FP4ExportRun::StageMaterials, &FP4ExportRun::BuildNavigation, &FP4ExportRun::ChooseLightingMap,
         &FP4ExportRun::TellGameMaterialUsage, &FP4ExportRun::ExportAddedLevels, &FP4ExportRun::BuildLighting,
-        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
+        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookStages, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
         &FP4ExportRun::CookOwnPackages, &FP4ExportRun::WriteManifest, &FP4ExportRun::PackContainer,
         &FP4ExportRun::WritePreparedFiles, &FP4ExportRun::Publish};
     for (const FStep Step : Steps)
@@ -105,10 +106,17 @@ bool FP4ExportRun::Review()
 bool FP4ExportRun::ReadDeclarations()
 {
     TSet<FString> ContentNames;
+    TArray<const UP4DandoriStage*> Stages;
     for (const FString& Package : Preview.CookCandidates)
     {
-        const UP4AddedContent* Definition = Cast<UP4AddedContent>(
-            LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)));
+        UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
+        if (const UP4DandoriStage* StageForm = Cast<UP4DandoriStage>(Asset))
+        {
+            Stages.Add(StageForm);
+            StageDefinitions.Add(Package);
+            continue;
+        }
+        const UP4AddedContent* Definition = Cast<UP4AddedContent>(Asset);
         if (!Definition)
             continue;
         TSharedPtr<FJsonObject> Declaration;
@@ -126,6 +134,19 @@ bool FP4ExportRun::ReadDeclarations()
             return Fail(TEXT("Give each new kind a Blueprint child class of its own."));
         ContentClasses.Add(Declaration->GetStringField(TEXT("class")));
         ContentDefinitions.Add(Package);
+    }
+    if (Stages.Num())
+    {
+        // A stage's level and the sublevels it streams ship whole, beside the stage's generated assets. No game map
+        // loads them: the stage's floor scene opens its level.
+        if (!P4DandoriStageSection(Stages, Request.Mod, NewStages, StagePlans, Error))
+            return Fail(Error);
+        StageForms = Stages;
+        for (const FP4DandoriStagePlan& Plan : StagePlans)
+        {
+            StageLevels.Add(Plan.World);
+            StageLevels.Append(Plan.Sublevels);
+        }
     }
     for (const FString& Package : Preview.TableEditCandidates)
     {
@@ -279,6 +300,10 @@ bool FP4ExportRun::PreflightCreatorReferences()
     CreatorReferences.Packages = Preview.CookCandidates;
     for (const FString& Definition : ContentDefinitions)
         CreatorReferences.Packages.Remove(Definition);
+    for (const FString& Definition : StageDefinitions)
+        CreatorReferences.Packages.Remove(Definition);
+    for (const FString& Level : StageLevels)
+        CreatorReferences.Packages.AddUnique(Level);
     for (const FString& Class : ContentClasses)
         CreatorReferences.Packages.AddUnique(FPackageName::ObjectPathToPackageName(Class));
     for (const FLevelEdit& Edit : Edits)
@@ -300,7 +325,7 @@ bool FP4ExportRun::PreflightCreatorReferences()
     for (const FString& Package : Own)
         if (P4ExportAssetAvailability(LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)), Request.Mod).Route ==
                 EP4ExportAssetRoute::CreatorLevel &&
-            !Request.PreviewOnly && !Inventory.Contains(FName(*Request.MapPackage)))
+            !StageLevels.Contains(Package) && !Request.PreviewOnly && !Inventory.Contains(FName(*Request.MapPackage)))
             return Fail(TEXT("Choose a game map to load your level and its level script."));
     return true;
 }
@@ -425,6 +450,8 @@ bool FP4ExportRun::StageMaterials()
             EP4ExportAssetRoute::CreatorSound)
             SoundSources.Add(Package);
     Known = TSet<FString>(Own);
+    for (const auto& Generated : StageAssets)
+        Known.Append(Generated->Packages());
     for (const auto& List : PlacementLists)
         if (List->Asset.IsValid())
         {
@@ -706,6 +733,42 @@ bool FP4ExportRun::CookPlacementLists()
     return true;
 }
 
+bool FP4ExportRun::BuildStages()
+{
+    if (!StagePlans.Num())
+        return true;
+    // The format version of the game's placement counts, from the game's own data.
+    FP4KadanImportSettings Settings;
+    Settings.GameFolder = Request.ExtractedGameDirectory;
+    Settings.GamePaks = Request.GamePaksDirectory;
+    Settings.Retoc = Request.Tools.Retoc;
+    FP4GamePreviewTemplate Template;
+    if (!P4ReadGamePreviewTemplate(Settings, Template, Error))
+        return Fail(TEXT("The game's placement counts could not be read for the Dandori stages. ") + Error);
+    UDataTable* Menu = LoadObject<UDataTable>(
+        nullptr, TEXT("/Game/Carrot4/Core/Cave/DT_UICaveInfo.DT_UICaveInfo"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+    for (int32 Index = 0; Index < StagePlans.Num(); ++Index)
+    {
+        StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
+        if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
+            return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
+    }
+    return true;
+}
+
+bool FP4ExportRun::CookStages()
+{
+    for (const auto& Assets : StageAssets)
+        for (UObject* Asset : Assets->Objects())
+        {
+            const FString Package = Asset->GetOutermost()->GetName();
+            if (!CookObject(Asset, Stage, Error) || !Follow(Package, CookedBase(Stage, Package) + TEXT(".uasset")))
+                return Fail(Error);
+            StagePackages.Add(Package);
+        }
+    return true;
+}
+
 // What the editor draws and the game does not: the editor turns a usage on as soon as a material is put on a mesh, and
 // the game checks its own cooked master. Only what the creator added or changed is looked at.
 bool FP4ExportRun::TellGameMaterialUsage()
@@ -877,7 +940,8 @@ bool FP4ExportRun::CookOwnPackages()
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {
-                    CreatorLevels.AddUnique(Package);
+                    if (!StageLevels.Contains(Package))
+                        CreatorLevels.AddUnique(Package);
                     Result.Levels.AddUnique(Package);
                 }
                 break;

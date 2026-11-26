@@ -238,8 +238,9 @@ area list still need lifecycle qualification before Kadan can admit independent-
 ## Dandori stages
 
 :::caution[WIP]
-Kadan checks a Dandori stage's settings, but it can't ship the stage yet. Making the stage's scenes,
-tables and placement list at export is still being built.
+Kadan exports a Dandori stage, but no exported stage has been played in the game yet. Gameplay
+objects stay in the stage's level rather than going into a placement list, and that hasn't been
+checked in the game either.
 :::
 
 To add a stage to Jin's Dandori Challenge, Corgwin's Dandori Battle or the title screen's Dandori
@@ -251,14 +252,24 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
 - **Level**: your stage's persistent level, named with `_P` at the end, such as `Riverbank_P`. Name each
   of its sublevels so it contains the level's name without `_P`, such as `Riverbank_Player`. The game
   hides a stage's sublevels whose names don't.
-- **From**: the game's stage that yours starts from, such as `CaveSP003` for a challenge. Its rules,
-  menu picture and every setting you leave unchanged are copied from it.
-- **Time limit**, **Starting Pikmin** and **Recommended Pikmin**: change these, or leave them to keep
-  the values of the stage you start from.
+- **From**: the game's stage whose menu entry yours starts from, such as `CaveSP003` for a challenge.
+  Its picture, rule icon and every menu setting you leave unchanged are copied from it.
+- **Starting Pikmin**: the Pikmin the player starts with. In a battle, the second player starts with
+  the same unless you give them other Pikmin.
+- **Recommended Pikmin**: the number the challenge menu recommends, or 0 to keep the stage you start
+  from.
 
-You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan names them
-from your mod's ID and the stage's short name. Add the stage to your mod's selection, and **Review
-export** says what to change.
+Your level holds the stage's game rule and its clock, as the game's own stages do. Import the map of
+the stage you start from, and copy its game rule actor and start points into your level.
+
+You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
+when you export, and names them from your mod's ID and the stage's short name. A challenge or a
+Corgwin battle copies its menu entry from the game's `DT_UICaveInfo` table, so import that table
+into your project first.
+
+Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
+streams, so you don't need to add those too. **Review export** says what to change. The stage's
+level isn't loaded by a game map, so you don't need to choose one for it.
 
 ## Lighting and navigation
 

@@ -3,11 +3,13 @@
 #include "P4KadanEditor.h"
 #include "P4ModDescriptor.h"
 #include "P4MapKitCore/dandori_stage.h"
+#include "AssetRegistryModule.h"
 #include "AssetTypeCategories.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -96,14 +98,9 @@ bool P4PlanDandoriStage(
                 : Form->Menu == EP4DandoriMenu::HubBattle
                 ? TEXT("Name the game's Corgwin battle stage this one starts from, such as CaveVS001.")
                 : TEXT("Name the game's title-screen battle stage this one starts from, such as CaveLVS000."));
-    if (Form->TimeLimitSeconds < 0 || Form->TimeLimitSeconds > 5999)
-        return Fail(Error, TEXT("Use a time limit from 1 to 5999 seconds, or 0 to keep the stage you start from."));
-    if (Form->bSetStartingPikmin)
-    {
-        if (!Pikmin(Form->StartingPikmin) ||
-            (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge && !Pikmin(Form->OpponentStartingPikmin)))
-            return Fail(Error, TEXT("A player starts with at most 100 Pikmin."));
-    }
+    if (!Pikmin(Form->StartingPikmin) ||
+        (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge && !Pikmin(Form->OpponentStartingPikmin)))
+        return Fail(Error, TEXT("A player starts with at most 100 Pikmin."));
     if (Form->RecommendedPikmin < 0 || Form->RecommendedPikmin > 100)
         return Fail(Error, TEXT("Recommend from 1 to 100 Pikmin, or 0 to keep the stage you start from."));
 
@@ -193,3 +190,41 @@ bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const F
     Error.Reset();
     return true;
 }
+
+bool P4IsDandoriStageLevel(const UWorld* World, const FString& PackageRoot)
+{
+    if (!IsInGameThread() || !World || PackageRoot.IsEmpty())
+        return false;
+    const FString Package = World->GetOutermost()->GetName();
+    auto Holds = [&](const UP4DandoriStage* Form)
+    {
+        if (!IsValid(Form) || !Form->GetOutermost()->GetName().StartsWith(PackageRoot + TEXT("/")))
+            return false;
+        const FSoftObjectPath Level = Form->Level.ToSoftObjectPath();
+        if (Level.IsNull())
+            return false;
+        if (Level.GetLongPackageName() == Package)
+            return true;
+        const UWorld* Stage = Form->Level.Get();
+        if (!Stage)
+            Stage = Form->Level.LoadSynchronous();
+        if (Stage)
+            for (const ULevelStreaming* Streaming : Stage->GetStreamingLevels())
+                if (Streaming && Streaming->GetWorldAssetPackageName() == Package)
+                    return true;
+        return false;
+    };
+    // The forms in memory, then the saved ones of the mod's folder.
+    for (TObjectIterator<UP4DandoriStage> It; It; ++It)
+        if (Holds(*It))
+            return true;
+    IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    TArray<FAssetData> Assets;
+    Registry.GetAssetsByPath(FName(*PackageRoot), Assets, true);
+    for (const FAssetData& Data : Assets)
+        if (Data.AssetClass == UP4DandoriStage::StaticClass()->GetFName())
+            if (Holds(Cast<UP4DandoriStage>(Data.GetAsset())))
+                return true;
+    return false;
+}
+

@@ -28,7 +28,7 @@ USTRUCT()
 struct KADAN_API FP4StagePikmin
 {
     GENERATED_BODY()
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Red = 0;
+    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Red = 10;
     UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Blue = 0;
     UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Yellow = 0;
     UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Rock = 0;
@@ -61,24 +61,17 @@ public:
         meta = (ToolTip = "The stage's persistent level, named with _P at the end. Name each of its sublevels so it contains the level's name without _P."))
     TSoftObjectPtr<UWorld> Level;
     UPROPERTY(EditAnywhere, Category = "Stage",
-        meta = (ToolTip = "The game's stage this one starts from, such as CaveSP003 for a challenge. Its rules, menu picture and the settings you leave unchanged are copied."))
+        meta = (ToolTip = "The game's stage whose menu entry this one starts from, such as CaveSP003 for a challenge. Its picture, rule icon and the menu settings you leave unchanged are copied. Import that stage's map to copy its game rule and start points into your level."))
     FName From;
 
-    UPROPERTY(EditAnywhere, Category = "Rules",
-        meta = (ToolTip = "The time limit in seconds. Leave it at 0 to keep the time of the stage you start from.", ClampMin = "0", ClampMax = "5999"))
-    int32 TimeLimitSeconds = 0;
-
-    UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
-        meta = (ToolTip = "Set the Pikmin each player starts with. Otherwise the stage starts with those of the stage you start from."))
-    bool bSetStartingPikmin = false;
-    UPROPERTY(EditAnywhere, Category = "Starting Pikmin", meta = (EditCondition = "bSetStartingPikmin"))
+    UPROPERTY(EditAnywhere, Category = "Starting Pikmin", meta = (ToolTip = "The Pikmin the player starts with."))
     FP4StagePikmin StartingPikmin;
     UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
-        meta = (EditCondition = "bSetStartingPikmin && Menu != EP4DandoriMenu::Challenge",
+        meta = (EditCondition = "Menu != EP4DandoriMenu::Challenge",
             ToolTip = "Give the second player other Pikmin. Otherwise both players start with the same."))
     bool bOpponentDiffers = false;
     UPROPERTY(EditAnywhere, Category = "Starting Pikmin",
-        meta = (EditCondition = "bSetStartingPikmin && bOpponentDiffers && Menu != EP4DandoriMenu::Challenge"))
+        meta = (EditCondition = "bOpponentDiffers && Menu != EP4DandoriMenu::Challenge"))
     FP4StagePikmin OpponentStartingPikmin;
 
     UPROPERTY(EditAnywhere, Category = "Menu",
@@ -118,3 +111,6 @@ KADAN_API bool P4PlanDandoriStage(
 // The "new_stages" section of a mod's stages, checked together: no two share an ID or a level.
 KADAN_API bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const FP4ModDescriptor& Mod,
     FString& Json, TArray<FP4DandoriStagePlan>& Plans, FString& Error);
+// Whether World is the level of one of the mod's Dandori stages, or a sublevel that level streams. A stage's level
+// holds its gameplay objects itself: the game keeps no save of a Dandori stage.
+KADAN_API bool P4IsDandoriStageLevel(const UWorld* World, const FString& PackageRoot);

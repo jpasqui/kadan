@@ -85,8 +85,11 @@ FP4ExportAvailability AssetAvailability(
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
     }
+    // A Dandori stage's level holds its gameplay objects itself, as the game keeps no save of a stage.
+    const UWorld* StageWorld = Cast<UWorld>(Asset);
+    const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
     if (const UWorld* World = Cast<UWorld>(Asset))
-        if (World->PersistentLevel)
+        if (World->PersistentLevel && !StageLevel)
             for (const AActor* Actor : World->PersistentLevel->Actors)
                 if (P4IsGameplayActor(Actor))
                 {
@@ -151,8 +154,11 @@ FP4ExportAvailability AssetAvailability(
     {
         FP4DandoriStagePlan Plan;
         if (P4PlanDandoriStage(Stage, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
             Result.Reason = TEXT(
-                "The Dandori stage's settings are complete. Kadan can't ship Dandori stages yet: making the stage's scenes, tables and placement list at export is still being built.");
+                "The Dandori stage is declared in the manifest. Export makes its scenes, starting Pikmin and menu entry.");
+        }
         return Result;
     }
     if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
@@ -179,7 +185,9 @@ FP4ExportAvailability AssetAvailability(
                 return Result;
             }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
-        Result.Reason = TEXT("Your level and its level script can be loaded by the selected game map.");
+        Result.Reason = StageLevel
+            ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
+            : TEXT("Your level and its level script can be loaded by the selected game map.");
         return Result;
     }
     if (const USoundWave* Sound = Cast<USoundWave>(Asset))

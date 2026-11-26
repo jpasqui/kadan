@@ -1,5 +1,10 @@
 #if P4_MAPKIT_TESTS
 #include "P4DandoriStage.h"
+#include "P4DandoriStageAssets.h"
+#include "P4AuthoringRows.h"
+#include "P4GameNames.h"
+#include "Engine/DataTable.h"
+#include "UObject/StructOnScope.h"
 #include "P4ModDescriptor.h"
 #include "AssetRegistryModule.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
@@ -100,8 +105,8 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     Refused(TEXT("A stage without a name is refused"), [&] { Form->DisplayName.Empty(); },
         [&] { Form->DisplayName = TEXT("Riverbank"); });
     Refused(TEXT("More than 100 starting Pikmin are refused"),
-        [&] { Form->bSetStartingPikmin = true; Form->StartingPikmin.Red = 60; Form->StartingPikmin.Blue = 41; },
-        [&] { Form->bSetStartingPikmin = false; Form->StartingPikmin = FP4StagePikmin(); });
+        [&] { Form->StartingPikmin.Red = 60; Form->StartingPikmin.Blue = 41; },
+        [&] { Form->StartingPikmin = FP4StagePikmin(); });
     Refused(TEXT("A stage without a level is refused"), [&] { Form->Level.Reset(); }, [&] { Form->Level = Level.World; });
     Refused(TEXT("A sublevel whose name does not contain the level's is refused"),
         [&] { Level.Stream(Names.PackageRoot / TEXT("Stages/Lighting")); },
@@ -112,6 +117,120 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     TestTrue(TEXT("A title-screen battle has no menu row"), Plan.MenuTable.IsEmpty() && !Plan.Entry.Contains(TEXT("\"ui\"")));
     TestEqual(TEXT("A title-screen battle inherits from SD_CaveLVS"), Plan.StockParent, FString(TEXT("SD_CaveLVS")));
 
+    Form->ClearFlags(RF_Public | RF_Standalone);
+    FormPackage->MarkPendingKill();
+    return true;
+}
+// What export generates for a stage, in memory: the two scenes Tsuchi admits, the floor's counts, the starting
+// Pikmin and a menu row copied from the stock stage. All of it goes again on release.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4DandoriStageAssetsTest, "P4MapKit.Kadan.DandoriStageAssets",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4DandoriStageAssetsTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UClass* SceneClass = FindObject<UClass>(nullptr, *(Game + TEXT("GameSceneData")));
+    UScriptStruct* MenuRow = FindObject<UScriptStruct>(nullptr, *(Game + TEXT("UICaveInfoTable")));
+    UScriptStruct* PresetRow = FindObject<UScriptStruct>(nullptr, *(Game + TEXT("PresetPikminDataTable")));
+    if (!SceneClass || !MenuRow || !PresetRow)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("test.stageassets");
+    Mod.Name = TEXT("Stage assets test");
+    Mod.Version = TEXT("1.0.0");
+    FP4ModNames Names;
+    FString Error;
+    if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
+        return false;
+    FStageLevel Level(Names.PackageRoot / TEXT("Stages/Pond_P"));
+    if (!TestNotNull(TEXT("The stage's level is created"), Level.World))
+        return false;
+    UPackage* FormPackage = CreatePackage(*(Names.PackageRoot / TEXT("Stages/DS_Pond")));
+    UP4DandoriStage* Form = NewObject<UP4DandoriStage>(FormPackage, TEXT("DS_Pond"), RF_Public | RF_Standalone);
+    Form->Menu = EP4DandoriMenu::Challenge;
+    Form->ShortName = TEXT("pond");
+    Form->DisplayName = TEXT("Pond");
+    Form->Level = Level.World;
+    Form->From = TEXT("CaveSP003");
+    Form->StartingPikmin.Red = 0;
+    Form->StartingPikmin.Blue = 15;
+    Form->StartingPikmin.Bloom = EP4PikminBloom::Flower;
+    Form->RecommendedPikmin = 30;
+    FP4DandoriStagePlan Plan;
+    if (!TestTrue(TEXT("The form plans its stage: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error)))
+        return false;
+
+    // The game's menu table, with one stock row.
+    UDataTable* Menu = NewObject<UDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
+    Menu->RowStruct = MenuRow;
+    {
+        FStructOnScope Row(MenuRow);
+        Menu->AddRow(TEXT("CaveSP003"), *reinterpret_cast<const FTableRowBase*>(Row.GetStructMemory()));
+    }
+    const bool ProjectHasStock =
+        FindObject<UObject>(nullptr, TEXT("/Game/Carrot4/GameScene/Game/SD_Cave.SD_Cave")) ||
+        FPackageName::DoesPackageExist(TEXT("/Game/Carrot4/GameScene/Game/SD_Cave"));
+    {
+        FP4DandoriStageAssets Assets;
+        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Menu, Error)))
+            return false;
+        const TArray<UObject*> Made = Assets.Objects();
+        if (!TestEqual(TEXT("Five assets for a hub stage"), Made.Num(), 5))
+            return false;
+        UObject* Scene = Made[0];
+        UObject* Floor = Made[1];
+        UObject* Counts = Made[2];
+        UDataTable* Preset = Cast<UDataTable>(Made[3]);
+        UDataTable* MenuTable = Cast<UDataTable>(Made[4]);
+        TestEqual(TEXT("The scene is at its planned path"), Scene->GetPathName(), Plan.Scene);
+        TestEqual(TEXT("The floor is at its planned path"), Floor->GetPathName(), Plan.Floor);
+        auto Object = [&](UObject* Owner, const TCHAR* Field) -> UObject*
+        {
+            FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(Owner->GetClass(), Field);
+            return Property ? Property->GetObjectPropertyValue_InContainer(Owner) : nullptr;
+        };
+        UObject* Stock = Object(Scene, TEXT("ParentScene"));
+        TestTrue(TEXT("A challenge's parent names the game's SD_Cave"),
+            Stock && Stock->GetPathName() == TEXT("/Game/Carrot4/GameScene/Game/SD_Cave.SD_Cave"));
+        TestTrue(TEXT("The floor names the parent"), Object(Floor, TEXT("ParentScene")) == Scene);
+        TestTrue(TEXT("Both scenes run the game's SPDefault"),
+            Object(Scene, TEXT("SceneProc")) == FindObject<UClass>(nullptr, *(Game + TEXT("SPDefault"))) &&
+                Object(Floor, TEXT("SceneProc")) == Object(Scene, TEXT("SceneProc")));
+        FSoftObjectProperty* OpenLevel = FindFProperty<FSoftObjectProperty>(SceneClass, TEXT("OpenLevel"));
+        FBoolProperty* Variable = FindFProperty<FBoolProperty>(SceneClass, TEXT("bVariableOpenLevel"));
+        TestTrue(TEXT("The floor opens the stage's level"),
+            OpenLevel && OpenLevel->GetPropertyValue_InContainer(Floor).ToSoftObjectPath() == FSoftObjectPath(Level.World));
+        TestTrue(TEXT("The floor's level is a fixed selection"), Variable && !Variable->GetPropertyValue_InContainer(Floor));
+        FStructProperty* Info = FindFProperty<FStructProperty>(SceneClass, TEXT("GameSceneInfo"));
+        FObjectPropertyBase* CountsField =
+            Info ? FindFProperty<FObjectPropertyBase>(Info->Struct, TEXT("ActorPlacedNumAsset")) : nullptr;
+        TestTrue(TEXT("The floor names its counts"),
+            CountsField && CountsField->GetObjectPropertyValue(CountsField->ContainerPtrToValuePtr<void>(
+                               Info->ContainerPtrToValuePtr<void>(Floor))) == Counts);
+
+        TestTrue(TEXT("The starting Pikmin table has one row"), Preset && Preset->GetRowMap().Num() == 1 &&
+            Preset->GetRowMap().Contains(FName(*Plan.PresetRow)));
+        const FString Rows = Preset ? UP4AuthoringTools::NativeTableRowsJson(Preset) : FString();
+        TestTrue(TEXT("Both players' maps hold the ten colors"),
+            Rows.Contains(TEXT("\"NightStartCampId\":-1")) && Rows.Contains(TEXT("EPikminColor::Photon")) &&
+                Rows.Contains(TEXT("EPikminColor::Bean")));
+        TestTrue(TEXT("The blue Pikmin start as flowers"), Rows.Contains(TEXT("\"EPikminColor::Blue\",{\"Num\":[0,0,15]}")));
+        const FString MenuRows = MenuTable ? UP4AuthoringTools::NativeTableRowsJson(MenuTable) : FString();
+        TestTrue(TEXT("The menu row is the stage's key"), MenuRows.Contains(TEXT("\"Name\":\"") + Plan.MenuRow + TEXT("\"")));
+        TestTrue(TEXT("The menu row has the stage's FixedNum"),
+            MenuRows.Contains(FString::Printf(TEXT("\"FixedNum\":%d"), P4DandoriStageFixedNum(Plan.Key))));
+        TestTrue(TEXT("The menu recommends the form's Pikmin"), MenuRows.Contains(TEXT("\"RecommendPikmin\":30")));
+        FP4DandoriStageAssets Again;
+        FString Busy;
+        TestFalse(TEXT("A second set can't take the same paths"), Again.Create(Form, Plan, 1, Menu, Busy));
+    }
+    TestNull(TEXT("Release frees the scene's path"), FindPackage(nullptr, *Plan.ScenePackage));
+    TestNull(TEXT("Release frees the menu's path"), FindPackage(nullptr, *Plan.MenuPackage));
+    if (!ProjectHasStock)
+        TestNull(TEXT("Release frees the stand-in for SD_Cave"),
+            FindObject<UObject>(nullptr, TEXT("/Game/Carrot4/GameScene/Game/SD_Cave.SD_Cave")));
     Form->ClearFlags(RF_Public | RF_Standalone);
     FormPackage->MarkPendingKill();
     return true;
