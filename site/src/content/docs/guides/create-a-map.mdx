@@ -6,9 +6,9 @@ description: Plan a new story area in Unreal Editor and review current export li
 import { Steps } from '@astrojs/starlight/components';
 
 :::caution[WIP]
-Independent new areas remain WIP. The producer refuses independent-world gameplay while
-its save and travel lifecycle is unqualified. The setup below describes intended authoring.
-What ships lists current refusals. Use Edit a map to work with an existing game level.
+Kadan exports a new area from its **New area** form, but no exported area has been played in the
+game yet, and the quest that opens an area can't be written yet. See
+[New maps](/guides/export/#new-maps). The setup below describes the intended authoring.
 :::
 
 For this guide, we'll make a new daytime story area, starting with an empty level. If you want
@@ -82,10 +82,9 @@ Pikmin to arrive. The game starts the player at that base. If you add a **Player
 Unreal preview, the game's arrival still comes from the first base, rather than that preview
 start point.
 
-Create the map's `GameSceneData` and `ActorPlacedNumAsset` beside the saved level. For this build,
-name the scene `SD_Area005` and set its `OpenLevel` reference to `Area005_P`. Set its required
-scene references and counts for your map. Keep the counts asset consistent with your placements,
-as the game uses it for totals and completion.
+You don't create the map's `GameSceneData` or `ActorPlacedNumAsset`. When you export, Kadan makes
+`SD_Area005` and its counts for the `Area005_P` you list in the **New area** form. The counts are
+zero for now.
 
 ## Ground
 

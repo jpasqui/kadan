@@ -30,11 +30,11 @@ bool FP4ExportRun::Execute()
 {
     using FStep = bool (FP4ExportRun::*)();
     static const FStep Steps[] = {&FP4ExportRun::Review, &FP4ExportRun::ReadDeclarations, &FP4ExportRun::ReadLevelEdits,
-        &FP4ExportRun::BuildPlacementLists, &FP4ExportRun::BuildStages,
+        &FP4ExportRun::BuildPlacementLists, &FP4ExportRun::BuildDestinations,
         &FP4ExportRun::PreflightCreatorReferences, &FP4ExportRun::PrepareWorkFolders,
         &FP4ExportRun::StageMaterials, &FP4ExportRun::BuildNavigation, &FP4ExportRun::ChooseLightingMap,
         &FP4ExportRun::TellGameMaterialUsage, &FP4ExportRun::ExportAddedLevels, &FP4ExportRun::BuildLighting,
-        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookStages, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
+        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookDestinations, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
         &FP4ExportRun::CookOwnPackages, &FP4ExportRun::WriteManifest, &FP4ExportRun::PackContainer,
         &FP4ExportRun::WritePreparedFiles, &FP4ExportRun::Publish};
     for (const FStep Step : Steps)
@@ -107,12 +107,19 @@ bool FP4ExportRun::ReadDeclarations()
 {
     TSet<FString> ContentNames;
     TArray<const UP4DandoriStage*> Stages;
+    TArray<const UP4NewArea*> Areas;
     for (const FString& Package : Preview.CookCandidates)
     {
         UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
         if (const UP4DandoriStage* StageForm = Cast<UP4DandoriStage>(Asset))
         {
             Stages.Add(StageForm);
+            StageDefinitions.Add(Package);
+            continue;
+        }
+        if (const UP4NewArea* AreaForm = Cast<UP4NewArea>(Asset))
+        {
+            Areas.Add(AreaForm);
             StageDefinitions.Add(Package);
             continue;
         }
@@ -144,9 +151,21 @@ bool FP4ExportRun::ReadDeclarations()
         StageForms = Stages;
         for (const FP4DandoriStagePlan& Plan : StagePlans)
         {
-            StageLevels.Add(Plan.World);
-            StageLevels.Append(Plan.Sublevels);
+            DestinationLevels.Add(Plan.World);
+            DestinationLevels.Append(Plan.Sublevels);
         }
+    }
+    if (Areas.Num())
+    {
+        // Each build's level and its sublevels ship whole. The build's scene opens its level; no game map loads it.
+        if (!P4NewAreaSection(Areas, Request.Mod, NewMaps, AreaPlans, Error))
+            return Fail(Error);
+        for (const FP4NewAreaPlan& Plan : AreaPlans)
+            for (const FP4NewAreaBuild& Build : Plan.Builds)
+            {
+                DestinationLevels.Add(Build.World);
+                DestinationLevels.Append(Build.Sublevels);
+            }
     }
     for (const FString& Package : Preview.TableEditCandidates)
     {
@@ -302,7 +321,7 @@ bool FP4ExportRun::PreflightCreatorReferences()
         CreatorReferences.Packages.Remove(Definition);
     for (const FString& Definition : StageDefinitions)
         CreatorReferences.Packages.Remove(Definition);
-    for (const FString& Level : StageLevels)
+    for (const FString& Level : DestinationLevels)
         CreatorReferences.Packages.AddUnique(Level);
     for (const FString& Class : ContentClasses)
         CreatorReferences.Packages.AddUnique(FPackageName::ObjectPathToPackageName(Class));
@@ -325,7 +344,7 @@ bool FP4ExportRun::PreflightCreatorReferences()
     for (const FString& Package : Own)
         if (P4ExportAssetAvailability(LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)), Request.Mod).Route ==
                 EP4ExportAssetRoute::CreatorLevel &&
-            !StageLevels.Contains(Package) && !Request.PreviewOnly && !Inventory.Contains(FName(*Request.MapPackage)))
+            !DestinationLevels.Contains(Package) && !Request.PreviewOnly && !Inventory.Contains(FName(*Request.MapPackage)))
             return Fail(TEXT("Choose a game map to load your level and its level script."));
     return true;
 }
@@ -451,6 +470,8 @@ bool FP4ExportRun::StageMaterials()
             SoundSources.Add(Package);
     Known = TSet<FString>(Own);
     for (const auto& Generated : StageAssets)
+        Known.Append(Generated->Packages());
+    for (const auto& Generated : AreaAssets)
         Known.Append(Generated->Packages());
     for (const auto& List : PlacementLists)
         if (List->Asset.IsValid())
@@ -733,9 +754,9 @@ bool FP4ExportRun::CookPlacementLists()
     return true;
 }
 
-bool FP4ExportRun::BuildStages()
+bool FP4ExportRun::BuildDestinations()
 {
-    if (!StagePlans.Num())
+    if (!StagePlans.Num() && !AreaPlans.Num())
         return true;
     // The format version of the game's placement counts, from the game's own data.
     FP4KadanImportSettings Settings;
@@ -753,19 +774,29 @@ bool FP4ExportRun::BuildStages()
         if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
     }
+    for (const FP4NewAreaPlan& Plan : AreaPlans)
+    {
+        AreaAssets.Add(MakeUnique<FP4NewAreaAssets>());
+        if (!AreaAssets.Last()->Create(Plan, Template.CountsVersion, Error))
+            return Fail(Plan.Id + TEXT(": ") + Error);
+    }
     return true;
 }
 
-bool FP4ExportRun::CookStages()
+bool FP4ExportRun::CookDestinations()
 {
+    TArray<UObject*> Generated;
     for (const auto& Assets : StageAssets)
-        for (UObject* Asset : Assets->Objects())
-        {
-            const FString Package = Asset->GetOutermost()->GetName();
-            if (!CookObject(Asset, Stage, Error) || !Follow(Package, CookedBase(Stage, Package) + TEXT(".uasset")))
-                return Fail(Error);
-            StagePackages.Add(Package);
-        }
+        Generated.Append(Assets->Objects());
+    for (const auto& Assets : AreaAssets)
+        Generated.Append(Assets->Objects());
+    for (UObject* Asset : Generated)
+    {
+        const FString Package = Asset->GetOutermost()->GetName();
+        if (!CookObject(Asset, Stage, Error) || !Follow(Package, CookedBase(Stage, Package) + TEXT(".uasset")))
+            return Fail(Error);
+        DestinationPackages.Add(Package);
+    }
     return true;
 }
 
@@ -940,7 +971,7 @@ bool FP4ExportRun::CookOwnPackages()
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {
-                    if (!StageLevels.Contains(Package))
+                    if (!DestinationLevels.Contains(Package))
                         CreatorLevels.AddUnique(Package);
                     Result.Levels.AddUnique(Package);
                 }

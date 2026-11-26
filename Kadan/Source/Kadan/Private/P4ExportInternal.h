@@ -42,6 +42,8 @@
 #include "P4AddedContent.h"
 #include "P4DandoriStage.h"
 #include "P4DandoriStageAssets.h"
+#include "P4NewArea.h"
+#include "P4NewAreaAssets.h"
 #include "P4GamePreviewTemplate.h"
 #include "P4TextureCookProof.h"
 #include "P4CreatorSource.h"
@@ -215,9 +217,10 @@ private:
     bool ExportAddedLevels();
     bool BuildLighting();
     bool CookPlacementLists();
-    // A Dandori stage's scenes, counts and tables, made in memory, then cooked (P4DandoriStageAssets.h).
-    bool BuildStages();
-    bool CookStages();
+    // The scenes, counts and tables of the mod's Dandori stages and new areas, made in memory, then cooked
+    // (P4DandoriStageAssets.h, P4NewAreaAssets.h).
+    bool BuildDestinations();
+    bool CookDestinations();
     bool CookOwnPackages();
     // The creator's cooked levels that none of the others streams: the ones the manifest names for the map.
     bool CreatorRootLevels(const TArray<FString>& Levels, TArray<FString>& Roots);
@@ -241,13 +244,18 @@ private:
     TSet<FString> ContentClasses;
     TArray<FString> ContentDefinitions;
     // The mod's Dandori stages: their forms, plans and levels, the "new_stages" section, and what export made.
+    // StageDefinitions holds the area forms too, and DestinationLevels the levels of both, shipped whole.
     TArray<FString> StageDefinitions;
     TArray<const UP4DandoriStage*> StageForms;
     TArray<FP4DandoriStagePlan> StagePlans;
-    TSet<FString> StageLevels;
+    TSet<FString> DestinationLevels;
     FString NewStages;
     TArray<TUniquePtr<FP4DandoriStageAssets>> StageAssets;
-    TArray<FString> StagePackages;
+    // The mod's new areas: their plans, the "new_maps" section and each build's generated scene and counts.
+    TArray<FP4NewAreaPlan> AreaPlans;
+    FString NewMaps;
+    TArray<TUniquePtr<FP4NewAreaAssets>> AreaAssets;
+    TArray<FString> DestinationPackages;
     TArray<FP4ExportMapGroup> Groups;
     std::vector<P4MapKit::Export::MapEdit> Maps;
     TArray<P4Export::FLevelEdit> Edits;

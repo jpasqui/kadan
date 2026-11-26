@@ -11,6 +11,7 @@
 #include "Animation/BlendSpaceBase.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4DandoriStage.h"
+#include "P4NewArea.h"
 
 namespace P4Export
 {
@@ -88,8 +89,10 @@ FP4ExportAvailability AssetAvailability(
     // A Dandori stage's level holds its gameplay objects itself, as the game keeps no save of a stage.
     const UWorld* StageWorld = Cast<UWorld>(Asset);
     const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
+    // A new area's level ships whole too. Its gameplay objects are not kept in the save yet (core/new_area.md).
+    const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
     if (const UWorld* World = Cast<UWorld>(Asset))
-        if (World->PersistentLevel && !StageLevel)
+        if (World->PersistentLevel && !StageLevel && !AreaLevel)
             for (const AActor* Actor : World->PersistentLevel->Actors)
                 if (P4IsGameplayActor(Actor))
                 {
@@ -161,6 +164,16 @@ FP4ExportAvailability AssetAvailability(
         }
         return Result;
     }
+    if (const UP4NewArea* NewArea = Cast<UP4NewArea>(Asset))
+    {
+        FP4NewAreaPlan Plan;
+        if (P4PlanNewArea(NewArea, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
+            Result.Reason = TEXT("The area is declared in the manifest. Export makes each build's scene and placement counts.");
+        }
+        return Result;
+    }
     if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
     {
         Result.Reason = P4CreatorBlueprintIssue(Blueprint, Names.PackageRoot);
@@ -187,6 +200,8 @@ FP4ExportAvailability AssetAvailability(
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
         Result.Reason = StageLevel
             ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
+            : AreaLevel
+            ? TEXT("Your area's level ships whole. Gameplay objects in it are not kept in the player's save yet.")
             : TEXT("Your level and its level script can be loaded by the selected game map.");
         return Result;
     }

@@ -219,21 +219,31 @@ in that mod so your export refers to its content through the dependency.
 ## New maps
 
 :::caution[WIP]
-Independent-world gameplay remains refused while its save and travel lifecycle is unqualified.
-The configuration below describes intended authoring and does not establish export admission.
+Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
+the game only once a quest unlocks it, and Kadan can't write that quest yet. Gameplay objects
+in the area's levels aren't kept in the player's save yet, so a collected treasure comes back
+after a reload.
 :::
 
-Follow [Create a map](/guides/create-a-map/) for the intended setup and its current limits.
+Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
+right-click in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 
-To make a new area, create its levels and scene data in your mod's content folder, then set the
-area's name and its preview and radar textures. Keep the scene's placement counts consistent with
-the objects in the map, and build the map's
-[lighting and navigation](/guides/create-a-map/#lighting-and-navigation) from Unreal's **Build**
-menu.
+- **Short name**: a lowercase ID for the area, such as `course`. Other mods and `story.travel` name the
+  area by your mod's ID and this one, such as `example.course:course`.
+- **Display name**: the name the area list and travel screens show.
+- **Levels**: one level for each of the game's free areas the map is built for, named for its area:
+  `Area005_P`, `Area007_P`, `Area008_P` or `Area009_P`. Name each sublevel so it contains the area's
+  name, such as `Area005_Ground`. A map built for all four can run beside three other added areas.
+- **Preview** and **Radar**: the area list's picture, and the radar's picture with its size and place.
+- **Pikmin**, **Treasures**, **Castaways** and **Flarlic**: what the area list shows. Leave a total at
+  -1 to leave it out.
+- **Explore** and **Olimar**: the expedition menus that offer the area.
+- **Opens after**: the game's quest whose end opens the area. The game's second area opens after
+  `Main_02_Kira_Child_01`.
 
-The intended layout provides builds for one to four free area slots, with matching Tsuchi
-registration and a first base. Slot assignment, saved progress, and appearance in the story's
-area list still need lifecycle qualification before Kadan can admit independent-world exports.
+You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
+for each level when you export. Add the area to your mod's selection. Kadan includes its levels and
+the sublevels they stream, and **Review export** says what to change.
 
 ## Dandori stages
 

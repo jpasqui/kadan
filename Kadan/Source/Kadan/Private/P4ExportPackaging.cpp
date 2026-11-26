@@ -114,7 +114,7 @@ bool FP4ExportRun::WriteManifest()
         Neutral["mod.json"] = "{\"id\":" + P4MapKit::Export::Quote(Mod.Id) +
             ",\"name\":" + P4MapKit::Export::Quote(Mod.Name) + ",\"version\":" + P4MapKit::Export::Quote(Mod.Version) +
             ",\"framework\":" + std::to_string(P4MapKit::Export::MinimumFrameworkApi) + "}";
-    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty())
+    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty() || !NewMaps.IsEmpty())
     {
         TSharedPtr<FJsonObject> Manifest;
         FString ManifestText = UTF8_TO_TCHAR(Neutral["mod.json"].c_str());
@@ -136,6 +136,13 @@ bool FP4ExportRun::WriteManifest()
             }
             Manifest->SetObjectField(TEXT("content"), ExistingContent);
         }
+        if (!NewMaps.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewMaps), Section) || !Section.IsValid())
+                return Fail(TEXT("The new areas could not be declared."));
+            Manifest->SetObjectField(TEXT("new_maps"), Section);
+        }
         if (!NewStages.IsEmpty())
         {
             TSharedPtr<FJsonObject> Section;
@@ -151,6 +158,10 @@ bool FP4ExportRun::WriteManifest()
             Result.Told.Add(TEXT("The manifest contains your table changes."));
         if (Content->Values.Num())
             Result.Told.Add(TEXT("The manifest declares your new treasures and creatures."));
+        for (const FP4NewAreaPlan& Plan : AreaPlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The area %s is declared with %d builds, each with its scene and placement counts made for it. Gameplay objects in its levels are not kept in the player's save yet, and the area opens only once a quest unlocks it."),
+                *Plan.Id, Plan.Builds.Num()));
         for (const FP4DandoriStagePlan& Plan : StagePlans)
             Result.Told.Add(FString::Printf(
                 TEXT("The Dandori stage %s is declared, with its scenes, starting Pikmin and menu entry made for it."),
@@ -219,7 +230,7 @@ bool FP4ExportRun::PackContainer()
             Shipped.Add(List->Package);
             Shipped.Add(List->ListPackage);
         }
-    for (const FString& Package : StagePackages)
+    for (const FString& Package : DestinationPackages)
         Shipped.AddUnique(Package);
     if (Request.PreparePreviewPackages)
     {

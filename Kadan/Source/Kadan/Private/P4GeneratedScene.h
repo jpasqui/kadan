@@ -1,0 +1,46 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "UObject/StrongObjectPtr.h"
+
+// Game assets that export makes for a destination the creator declared (a Dandori stage, an area) and the creator
+// never saves: scenes, placement counts and tables. They exist only in memory, in packages of the mod's own, until
+// export cooks them, and go when this object goes. A game scene they name is the game's at its own path; when the
+// project has not imported it, a stand-in there makes the reference, and is never cooked.
+class KADAN_API FP4GeneratedPackages
+{
+public:
+    FP4GeneratedPackages() = default;
+    FP4GeneratedPackages(const FP4GeneratedPackages&) = delete;
+    FP4GeneratedPackages& operator=(const FP4GeneratedPackages&) = delete;
+    ~FP4GeneratedPackages() { Release(); }
+
+    // A new object of Class in a new package. Null, with Error, when the path is taken.
+    UObject* Make(const FString& Package, UClass* Class, FString& Error);
+    // The game's object at ObjectPath, of Class: the project's, or a stand-in.
+    UObject* Game(const FString& ObjectPath, UClass* Class, FString& Error);
+    void Release();
+    bool IsEmpty() const { return Made.Num() == 0; }
+
+    // The objects made, in the order made, and their packages: the ones export cooks.
+    TArray<UObject*> Objects() const;
+    TArray<FString> Packages() const;
+
+private:
+    TArray<TStrongObjectPtr<UPackage>> Owned;
+    TArray<TStrongObjectPtr<UObject>> Made;
+    TArray<TStrongObjectPtr<UPackage>> StandInPackages;
+    TArray<TStrongObjectPtr<UObject>> StandIns;
+};
+
+// The game's types a generated scene uses, by name. Null when the project lacks the game's types.
+KADAN_API UClass* P4GameClassNamed(const TCHAR* Name);
+KADAN_API UScriptStruct* P4GameStructNamed(const TCHAR* Name);
+
+// Writes a game scene: its parent, the game's SPDefault procedure, and for a floor or an area its fixed level and
+// counts. WorldPackage and Counts are empty and null for a parent scene. core/dandori_stage.md says what the game's
+// own scenes hold.
+KADAN_API bool P4WriteGameScene(
+    UObject* Scene, UObject* Parent, const FString& WorldPackage, UObject* Counts, FString& Error);
+// Writes placement counts with every explore category at zero, as the game's counts assets hold them; the game
+// indexes each category without checking it. Version is the game's counts format version.
+KADAN_API bool P4WriteEmptyCounts(UObject* Counts, uint64 Version, FString& Error);
