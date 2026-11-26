@@ -34,8 +34,8 @@ KADAN_API void P4ReleasePlacementList(FP4PlacementList& List);
 
 // Leaves actors out of the packages saved while it lives: each actor and every object inside it is transient for the
 // length of the scope, so a save writes neither them nor a reference to them, and the saved level the creator has
-// keeps them. An object that was transient before stays so. Export uses it to cook a stage's or an area's level
-// without the gameplay objects its placement list holds.
+// keeps them. An object that was transient before stays so. Export uses it to cook an area's level without the
+// gameplay objects its placement list holds.
 class KADAN_API FP4LeaveOutOfSave
 {
 public:

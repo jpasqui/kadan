@@ -93,6 +93,27 @@ int main() {
     In = Course(); In.Explore = false; CHECK(Refused(In, "area-menus"));
     In = Course(); In.PackageRoot = "/Game/Mods/example.course"; CHECK(Refused(In, "area-folder"));
 
+    // The quest that opens the area: Tsuchi's whole-map form, one row for an area with one build.
+    {
+        std::vector<Quest> Q;
+        std::string Why;
+        In = Course();
+        CHECK(Plan(In, B, E) && Quests(In, B, Q, Why, E) && Q.empty() && Has(Why, "more than one free area"));
+        In.Builds.pop_back();
+        CHECK(Plan(In, B, E) && B.size() == 1 && B[0].Area == 7);
+        CHECK(Quests(In, B, Q, Why, E) && Q.size() == 1 && Why.empty());
+        CHECK(Q[0].Row == "example.course:unlock_course_area007");
+        CHECK(Q[0].Json == "{\"from\":\"UnlockArea002\",\"JudgeEventNames\":{\"entries\":{\"Main_02_Kira_Child_01\":0}},"
+                           "\"EndEventNames\":{\"entries\":{\"UnlockArea\":7}}}");
+        In.OpensAfter = "Main_03_Kira";
+        CHECK(Quests(In, B, Q, Why, E) && Has(Q[0].Json, "{\"Main_03_Kira\":0}"));
+        In.OpensAfter = "Main 03\"";
+        CHECK(!Quests(In, B, Q, Why, E) && E.Code == "area-opens-after");
+        In.OpensAfter.clear();
+        CHECK(!Quests(In, B, Q, Why, E) && E.Code == "area-opens-after");
+        CHECK(std::string(kQuestTable) == "/Game/Carrot4/Core/Quest/DT_QuestEtc.DT_QuestEtc");
+    }
+
     std::vector<Input> Areas{Course(), Course()};
     Areas[1].Id = "garden";
     std::string Json;

@@ -153,6 +153,39 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     const TArray<TSharedPtr<FJsonValue>>* Kinds = nullptr;
     TestTrue(TEXT("The area list shows red and ice Pikmin"), (*Entry)->TryGetArrayField(TEXT("pikmin"), Kinds) &&
         Kinds->Num() == 2 && (*Kinds)[1]->AsString() == TEXT("ice"));
+    // The quest that opens the area: a copy of the game's UnlockArea002 with both maps held whole.
+    TestTrue(TEXT("Review says export writes the area's quest: ") + Declared.Reason, Declared.Reason.Contains(TEXT("quest")));
+    const TSharedPtr<FJsonObject>* Tables = nullptr;
+    const TSharedPtr<FJsonObject>* Quests = nullptr;
+    const TSharedPtr<FJsonObject>* Quest = nullptr;
+    if (TestTrue(TEXT("The manifest adds the area's quest to DT_QuestEtc"),
+            Manifest->TryGetObjectField(TEXT("tables"), Tables) &&
+            (*Tables)->TryGetObjectField(P4NewAreaQuestTablePath(), Quests) &&
+            (*Quests)->TryGetObjectField(RequestData.Mod.Id + TEXT(":unlock_course_area005"), Quest)))
+    {
+        TestEqual(TEXT("The quest copies UnlockArea002"), (*Quest)->GetStringField(TEXT("from")), FString(TEXT("UnlockArea002")));
+        const TSharedPtr<FJsonObject>* Waits = nullptr;
+        const TSharedPtr<FJsonObject>* Ends = nullptr;
+        double Area = 0, After = -1;
+        TestTrue(TEXT("It waits for the quest the form names"),
+            (*Quest)->TryGetObjectField(TEXT("JudgeEventNames"), Waits) &&
+            (*Waits)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
+            (*Waits)->GetObjectField(TEXT("entries"))->TryGetNumberField(TEXT("Main_02_Kira_Child_01"), After) && After == 0);
+        TestTrue(TEXT("It opens free area 5"),
+            (*Quest)->TryGetObjectField(TEXT("EndEventNames"), Ends) &&
+            (*Ends)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
+            (*Ends)->GetObjectField(TEXT("entries"))->TryGetNumberField(TEXT("UnlockArea"), Area) && Area == 5);
+    }
+    // An area built for two free areas gets no quest, as both would open.
+    {
+        const FString SecondName = Names.PackageRoot / TEXT("Maps/Area007_P");
+        FAreaWorld Second(SecondName);
+        Form->Levels.Add(Second.World);
+        FP4NewAreaPlan Two;
+        TestTrue(TEXT("The two-build area plans: ") + Error, P4PlanNewArea(Form, RequestData.Mod, Two, Error));
+        TestTrue(TEXT("It has no quest, and says why"), !Two.Quests.Num() && Two.NoQuest.Contains(TEXT("more than one")));
+        Form->Levels.Pop();
+    }
     TestNull(TEXT("The generated scene is released after export"), FindPackage(nullptr, *Build.ScenePackage));
     return !HasAnyErrors();
 }

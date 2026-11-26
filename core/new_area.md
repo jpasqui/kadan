@@ -17,6 +17,10 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   `UnlockArea002` triggers `OnFirstGame`, judges `QuestEndAnd` on `JudgeEventNames` `[Main_02_Kira_Child_01, 0]`
   and ends with `EndEventType` `Area500Start` and `EndEventNames` `[UnlockArea, 2]`. A mod adds a copy of it to
   `DT_QuestEtc` through a table override, waiting for the quest the creator chooses and naming its build.
+  Tsuchi holds a map field whole as `{"entries": {...}}` while the mod runs, registers the added row with the
+  quest manager as the game does at boot, and subscribes it at the player's next arrival in a level, on 1.1.1
+  only. Kadan writes `<mod>:unlock_<area>_area<NNN>` (`NewArea::Quests`) only for an area with one build: every
+  row of the manifest runs, so a quest per build would open numbers the area was not given.
 - Kadan's scratch-level Play already makes a creator's level into a playable area for a free number. It clones
   the level under the area's names, builds its navigation, prepares its World Settings, writes a root world from
   the game's template with the first base, player stream and arrival demo, and makes the scene and counts

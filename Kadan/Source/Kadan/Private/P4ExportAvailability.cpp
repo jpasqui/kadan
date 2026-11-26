@@ -86,8 +86,9 @@ FP4ExportAvailability AssetAvailability(
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
     }
-    // A Dandori stage's or a new area's level may hold gameplay objects: export puts them into the level's own
-    // placement list, which a "maps" entry gives the level, and leaves them out of the cooked level.
+    // A Dandori stage's or a new area's level may hold gameplay objects. An area's go into the level's own placement
+    // list, which a "maps" entry gives the level, and out of the cooked level. A stage's stay in its level, as Tsuchi
+    // gives placement lists only under the story's game rules.
     const UWorld* StageWorld = Cast<UWorld>(Asset);
     const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
     const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
@@ -181,7 +182,10 @@ FP4ExportAvailability AssetAvailability(
         if (P4PlanNewArea(NewArea, Mod, Plan, Result.Reason))
         {
             Result.Route = EP4ExportAssetRoute::CreatorContent;
-            Result.Reason = TEXT("The area is declared in the manifest. Export makes each build's scene and placement counts.");
+            Result.Reason = TEXT("The area is declared in the manifest. Export makes each build's scene and placement counts");
+            Result.Reason += Plan.Quests.Num()
+                ? TEXT(", and the quest that opens it, on game version 1.1.1.")
+                : TEXT(". ") + Plan.NoQuest;
         }
         return Result;
     }
@@ -210,7 +214,7 @@ FP4ExportAvailability AssetAvailability(
             }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
         Result.Reason = StageLevel
-            ? TEXT("Your Dandori stage's level ships whole. Its gameplay objects go into the level's placement list.")
+            ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
             : AreaLevel
             ? TEXT("Your area's level ships whole. Its gameplay objects go into the level's placement list, and the game saves what becomes of them.")
             : TEXT("Your level and its level script can be loaded by the selected game map.");

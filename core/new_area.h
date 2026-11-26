@@ -47,6 +47,7 @@ struct Input {
     bool Explore = true, Olimar = false;
     std::vector<Night> Nights;
     std::string CampName;                     // the first camp's name in the night picker, or empty
+    std::string OpensAfter = "Main_02_Kira_Child_01"; // the game's quest row whose end opens the area
 };
 
 // One build: the creator's level, and what Kadan generates for it under <mod content>/Areas/<id>/AreaNNN/.
@@ -237,6 +238,48 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
         if (!In.CampName.empty()) J += ",\"camp_name\":" + Quote(In.CampName);
     }
     return J + "}";
+}
+
+// The quest that opens an area: a row Tsuchi adds to the game's DT_QuestEtc while the mod runs, a copy of the
+// game's UnlockArea002 (a quest that waits for another to end, then runs UnlockArea with the area's number), with
+// both of its maps held whole: it waits for OpensAfter and opens the build's free area.
+constexpr char kQuestTable[] = "/Game/Carrot4/Core/Quest/DT_QuestEtc.DT_QuestEtc";
+constexpr char kQuestFrom[] = "UnlockArea002";
+
+// Whether Name can name one of the game's quest rows: letters, digits and underscores.
+inline bool QuestName(const std::string& Name) {
+    if (Name.empty() || Name.size() > 128) return false;
+    for (char C : Name)
+        if (!std::isalnum(static_cast<unsigned char>(C)) && C != '_') return false;
+    return true;
+}
+
+struct Quest {
+    std::string Row;                          // "<mod id>:unlock_<area id>_area005"
+    std::string Json;                         // the row's override under the table's object path
+};
+
+// The quests that open the area. Every row of a mod's manifest is added while the mod runs, and each one would open
+// its free area, so only an area built for one free area gets its quest: an area with more builds would open the
+// numbers it is not given, which can be another mod's. Why says so when there is none.
+inline bool Quests(const Input& In, const std::vector<Build>& Builds, std::vector<Quest>& Out, std::string& Why, Refusal& E) {
+    E = {};
+    Out.clear();
+    Why.clear();
+    if (!QuestName(In.OpensAfter))
+        return Fail(E, "area-opens-after", "Name the game's quest whose end opens the area, such as Main_02_Kira_Child_01.");
+    if (Builds.size() != 1) {
+        Why = "The area is built for more than one free area, and a quest of each would open them all. Build it for one "
+              "free area to have Kadan write the quest that opens it.";
+        return true;
+    }
+    const Build& B = Builds[0];
+    Quest Q;
+    Q.Row = In.ModId + ":unlock_" + In.Id + "_area" + B.Number;
+    Q.Json = std::string("{\"from\":") + Export::Quote(kQuestFrom) + ",\"JudgeEventNames\":{\"entries\":{" +
+        Export::Quote(In.OpensAfter) + ":0}},\"EndEventNames\":{\"entries\":{\"UnlockArea\":" + std::to_string(B.Area) + "}}}";
+    Out.push_back(std::move(Q));
+    return true;
 }
 
 // The "new_maps" section of a mod's areas. Two areas may not share an ID.

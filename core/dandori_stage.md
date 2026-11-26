@@ -63,10 +63,10 @@ world, and the game opens the floor scene's fixed level (agreed with the Tsuchi 
 `FP4ExportRun` reads the forms with the other declarations (`ReadDeclarations`), makes each stage's
 assets after the placement lists (`BuildStages`), and cooks them after the lists (`CookStages`). The
 stage's level and its sublevels ship whole and are not attached to a game map. A stage's level may
-hold gameplay objects, which a creator's level otherwise may not. Export puts them into a placement
-list of the level's own (`<stage folder>/Placements/<level>_Objects`, as a game map's list is made), gives it
-the level in a `maps` entry, and leaves them out of the cooked level (`FP4LeaveOutOfSave`). The saved level
-keeps them. The manifest gets the `new_stages` section.
+hold gameplay objects, which a creator's level otherwise may not. They stay in the cooked level. A
+new area's go into a placement list given through a `maps` entry, but Tsuchi gives those lists only
+while the game runs one of the story's rules (`placement_mode.h`, story_rules 1, 2, 3, 4, 5 and 7), and a
+stage runs under a cave or battle rule. The manifest gets the `new_stages` section.
 
 Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAssets` and
 `P4MapKit.Export.DandoriStage` are editor automation tests. No exported stage has been played in the game.
@@ -76,6 +76,7 @@ Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAsse
 - The creator's level needs a game-rule actor and start points. The easiest way to get them is from
   the stock stage the stage starts from.
 - The game's own stages place their gameplay objects through placement lists in the level's World
-  Settings. Kadan's list is given by Tsuchi through the `maps` entry instead, as for a game map. That a
-  stage's objects appear in the game from it is to be checked in Eden.
+  Settings. Whether the game runs objects placed directly in a stage's level is to be checked in Eden.
+  If it doesn't, Kadan either names a list in the cooked level's World Settings or Tsuchi extends its rule
+  check for `maps` placements to the stage rules.
 - The menu row's `Timer` is the stock row's. It could be read from the level's game rule instead.

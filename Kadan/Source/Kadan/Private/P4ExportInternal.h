@@ -220,9 +220,10 @@ private:
     // The scenes, counts and tables of the mod's Dandori stages and new areas, made in memory, then cooked
     // (P4DandoriStageAssets.h, P4NewAreaAssets.h).
     bool BuildDestinations();
-    // The gameplay objects of a stage's or an area's level and the sublevels it streams, put into a placement list
-    // in Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
-    // becomes of them in the save. The cooked level leaves them out; the saved level keeps them.
+    // The gameplay objects of an area build's level and the sublevels it streams, put into a placement list in
+    // Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
+    // becomes of them in the save. The cooked level leaves them out; the saved level keeps them. A Dandori stage's
+    // stay in its level.
     bool BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels, const FString& Folder);
     bool CookDestinations();
     // The "maps" entries of those levels, after every other map's.
@@ -264,7 +265,7 @@ private:
     FString NewMaps;
     TArray<TUniquePtr<FP4NewAreaAssets>> AreaAssets;
     TArray<FString> DestinationPackages;
-    // Each stage or area level with gameplay objects: the level's package and its placement list's package.
+    // Each area level with gameplay objects: the level's package and its placement list's package.
     TArray<TPair<FString, FString>> DestinationPlacements;
     // The gameplay objects each of those levels and sublevels leaves out of its cooked copy, by level package.
     TMap<FString, TArray<TWeakObjectPtr<AActor>>> LeftOutOfCook;

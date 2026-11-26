@@ -151,14 +151,22 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
             *Into[Index] = {true, long(Totals[Index])};
     In.Explore = Form->bExplore;
     In.Olimar = Form->bOlimar;
+    In.OpensAfter = Utf8(Form->OpensAfter.ToString());
 
     std::vector<Area::Build> Builds;
     Area::Refusal Why;
     if (!Area::Plan(In, Builds, Why))
         return Fail(Error, Wide(Why.Message));
+    std::vector<Area::Quest> Quests;
+    std::string NoQuest;
+    if (!Area::Quests(In, Builds, Quests, NoQuest, Why))
+        return Fail(Error, Wide(Why.Message));
     FP4NewAreaPlan Plan;
     Plan.Id = Form->ShortName;
     Plan.Entry = Wide(Area::Entry(In, Builds));
+    for (const Area::Quest& Quest : Quests)
+        Plan.Quests.Add({Wide(Quest.Row), Wide(Quest.Json)});
+    Plan.NoQuest = Wide(NoQuest);
     for (const Area::Build& B : Builds)
     {
         FP4NewAreaBuild Build;
@@ -179,6 +187,11 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     }
     Out = MoveTemp(Plan);
     return true;
+}
+
+FString P4NewAreaQuestTablePath()
+{
+    return Wide(Area::kQuestTable);
 }
 
 bool P4NewAreaSection(const TArray<const UP4NewArea*>& Areas, const FP4ModDescriptor& Mod, FString& Json,

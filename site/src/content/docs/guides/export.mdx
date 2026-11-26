@@ -220,8 +220,9 @@ in that mod so your export refers to its content through the dependency.
 
 :::caution[WIP]
 Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
-the game only once a quest unlocks it, and Kadan can't write that quest yet. The area's placement
-counts are all 0 for now.
+the game only once a quest unlocks it. Kadan writes that quest for an area built for one free area,
+and Tsuchi adds it on game version 1.1.1 only. An area built for more than one free area gets no
+quest yet. The area's placement counts are all 0 for now.
 :::
 
 Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
@@ -238,7 +239,8 @@ right-click in your mod's content folder and choose **Miscellaneous > New area**
   -1 to leave it out.
 - **Explore** and **Olimar**: the expedition menus that offer the area.
 - **Opens after**: the game's quest whose end opens the area. The game's second area opens after
-  `Main_02_Kira_Child_01`.
+  `Main_02_Kira_Child_01`. Kadan writes a quest for your area that waits for this one, a copy of the
+  game's `UnlockArea002`, and adds it to `DT_QuestEtc` in `mod.json`'s `tables`.
 
 You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
 for each level when you export. Add the area to your mod's selection. Kadan includes its levels and
@@ -247,7 +249,8 @@ the sublevels they stream, and **Review export** says what to change.
 ## Dandori stages
 
 :::caution[WIP]
-Kadan exports a Dandori stage, but no exported stage has been played in the game yet.
+Kadan exports a Dandori stage, but no exported stage has been played in the game yet. Gameplay
+objects stay in the stage's level, and that hasn't been checked in the game either.
 :::
 
 To add a stage to Jin's Dandori Challenge, Corgwin's Dandori Battle or the title screen's Dandori
@@ -281,11 +284,10 @@ Add the stage to your mod's selection. Kadan includes the stage's level and the 
 streams, so you don't need to add those too. **Review export** says what to change. The stage's
 level isn't loaded by a game map, so you don't need to choose one for it.
 
-Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels, as you
-would into a game map. When you export, Kadan puts them into a placement list of the level's own and
-names it for the level in `mod.json`'s `maps`. The cooked level leaves them out, and your saved level
-keeps them. A new area's gameplay objects are exported the same way, so the game saves what becomes
-of them.
+Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels. They
+ship inside the level. The game keeps no save of a stage, and Tsuchi gives placement lists only
+during the story, so a stage doesn't use one. Whether the game runs objects placed directly in the
+level hasn't been checked in the game yet.
 
 ## Lighting and navigation
 

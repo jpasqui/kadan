@@ -177,6 +177,32 @@ bool FP4ExportRun::ReadDeclarations()
         if (Changes->Values.Num())
             Tables->SetObjectField(P4ObjectPathOf(Package), Changes);
     }
+    // The quests that open the areas, beside the creator's own changes to the game's quest table.
+    for (const FP4NewAreaPlan& Plan : AreaPlans)
+    {
+        if (!Plan.NoQuest.IsEmpty())
+            Result.Told.Add(Plan.Id + TEXT(": ") + Plan.NoQuest);
+        if (!Plan.Quests.Num())
+            continue;
+        const FString QuestTable = P4NewAreaQuestTablePath();
+        TSharedPtr<FJsonObject> Rows = Tables->HasTypedField<EJson::Object>(QuestTable)
+            ? Tables->GetObjectField(QuestTable)
+            : MakeShared<FJsonObject>();
+        for (const FP4NewAreaQuest& Quest : Plan.Quests)
+        {
+            TSharedPtr<FJsonObject> Row;
+            if (Rows->HasField(Quest.Row) ||
+                !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Quest.Json), Row,
+                    FJsonSerializer::EFlags::StoreNumbersAsStrings) ||
+                !Row.IsValid())
+                return Fail(TEXT("The quest that opens the area ") + Plan.Id + TEXT(" could not be written as ") + Quest.Row);
+            Rows->SetObjectField(Quest.Row, Row);
+            Result.Told.Add(FString::Printf(
+                TEXT("The area %s opens through the quest %s, which Tsuchi adds on game version 1.1.1 only."), *Plan.Id,
+                *Quest.Row));
+        }
+        Tables->SetObjectField(QuestTable, Rows);
+    }
     return true;
 }
 
@@ -821,9 +847,8 @@ bool FP4ExportRun::BuildDestinations()
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
         if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
-        if (!BuildDestinationPlacements(StagePlans[Index].World, StagePlans[Index].Sublevels,
-                FPackageName::GetLongPackagePath(StagePlans[Index].ScenePackage)))
-            return false;
+        // A stage's gameplay objects stay placed in its level: Tsuchi gives a "maps" entry's placement lists only
+        // under the story's game rules, and a stage runs under a cave or battle rule.
     }
     for (const FP4NewAreaPlan& Plan : AreaPlans)
     {
@@ -1023,7 +1048,7 @@ bool FP4ExportRun::CookOwnPackages()
                 break;
             case EP4ExportAssetRoute::CreatorLevel:
             {
-                // A stage's or an area's gameplay objects are in its placement list instead (BuildDestinations).
+                // An area's gameplay objects are in its placement list instead (BuildDestinations).
                 const auto* Left = LeftOutOfCook.Find(Package);
                 FP4LeaveOutOfSave Leave(Left ? *Left : TArray<TWeakObjectPtr<AActor>>());
                 Cooked = CookObject(Asset, Stage, Error);

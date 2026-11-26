@@ -96,12 +96,23 @@ struct KADAN_API FP4NewAreaBuild
     FString ScenePackage, Scene, CountsPackage, Counts;
 };
 
+// A quest row that opens the area: its ID and its override, JSON, under the game's DT_QuestEtc in "tables".
+struct KADAN_API FP4NewAreaQuest
+{
+    FString Row, Json;
+};
+
 struct KADAN_API FP4NewAreaPlan
 {
     FString Id;
     TArray<FP4NewAreaBuild> Builds;
     FString Entry; // the area's entry under "new_maps", JSON
+    TArray<FP4NewAreaQuest> Quests;
+    FString NoQuest; // why the area has no quest, when it has none
 };
+
+// The object path of the game's DT_QuestEtc, the table an area's quest goes into.
+KADAN_API FString P4NewAreaQuestTablePath();
 
 // Checks the form and plans the area. Error says what the creator should change.
 KADAN_API bool P4PlanNewArea(const UP4NewArea* Area, const FP4ModDescriptor& Mod, FP4NewAreaPlan& Out, FString& Error);

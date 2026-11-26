@@ -116,5 +116,5 @@ KADAN_API bool P4PlanDandoriStage(
 KADAN_API bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const FP4ModDescriptor& Mod,
     FString& Json, TArray<FP4DandoriStagePlan>& Plans, FString& Error);
 // Whether World is the level of one of the mod's Dandori stages, or a sublevel that level streams. Its gameplay
-// objects go into the level's placement list at export.
+// objects stay in the level: Tsuchi gives placement lists only under the story's game rules.
 KADAN_API bool P4IsDandoriStageLevel(const UWorld* World, const FString& PackageRoot);
