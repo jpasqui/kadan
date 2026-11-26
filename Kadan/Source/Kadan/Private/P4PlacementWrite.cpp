@@ -348,6 +348,31 @@ void NumberDrops(P::Value& In, const std::vector<P::Field>& Fields, const std::s
 }
 } // namespace
 
+FP4LeaveOutOfSave::FP4LeaveOutOfSave(const TArray<TWeakObjectPtr<AActor>>& Actors)
+{
+    for (const TWeakObjectPtr<AActor>& Actor : Actors)
+    {
+        if (!Actor.IsValid())
+            continue;
+        TArray<UObject*> Inside;
+        GetObjectsWithOuter(Actor.Get(), Inside, true);
+        Inside.Add(Actor.Get());
+        for (UObject* Object : Inside)
+            if (!Object->HasAnyFlags(RF_Transient))
+            {
+                Object->SetFlags(RF_Transient);
+                Marked.Add(Object);
+            }
+    }
+}
+
+FP4LeaveOutOfSave::~FP4LeaveOutOfSave()
+{
+    for (const TWeakObjectPtr<UObject>& Object : Marked)
+        if (Object.IsValid())
+            Object->ClearFlags(RF_Transient);
+}
+
 bool P4IsGameplayActor(const AActor* Actor)
 {
     return Actor && Derives(Actor->GetClass(), TEXT("GActor"));

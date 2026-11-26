@@ -31,7 +31,6 @@ struct Names {
     std::string PresetRow;
     std::string MenuPackage, MenuTable;    // the menu's table row (UICaveInfoTable); none for a title-screen battle
     std::string MenuRow;
-    std::string Placements;                // the package of the world's placement list
 };
 
 struct Refusal { std::string Code, Message; };
@@ -185,7 +184,6 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
         N.MenuTable = Object(N.MenuPackage);
         N.MenuRow = Key;
     }
-    N.Placements = Here + "/API_" + Key;
     Out = std::move(N);
     return true;
 }

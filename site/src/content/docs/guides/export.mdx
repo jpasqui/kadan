@@ -220,9 +220,8 @@ in that mod so your export refers to its content through the dependency.
 
 :::caution[WIP]
 Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
-the game only once a quest unlocks it, and Kadan can't write that quest yet. Gameplay objects
-in the area's levels aren't kept in the player's save yet, so a collected treasure comes back
-after a reload.
+the game only once a quest unlocks it, and Kadan can't write that quest yet. The area's placement
+counts are all 0 for now.
 :::
 
 Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
@@ -248,9 +247,7 @@ the sublevels they stream, and **Review export** says what to change.
 ## Dandori stages
 
 :::caution[WIP]
-Kadan exports a Dandori stage, but no exported stage has been played in the game yet. Gameplay
-objects stay in the stage's level rather than going into a placement list, and that hasn't been
-checked in the game either.
+Kadan exports a Dandori stage, but no exported stage has been played in the game yet.
 :::
 
 To add a stage to Jin's Dandori Challenge, Corgwin's Dandori Battle or the title screen's Dandori
@@ -283,6 +280,12 @@ into your project first.
 Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
 streams, so you don't need to add those too. **Review export** says what to change. The stage's
 level isn't loaded by a game map, so you don't need to choose one for it.
+
+Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels, as you
+would into a game map. When you export, Kadan puts them into a placement list of the level's own and
+names it for the level in `mod.json`'s `maps`. The cooked level leaves them out, and your saved level
+keeps them. A new area's gameplay objects are exported the same way, so the game saves what becomes
+of them.
 
 ## Lighting and navigation
 

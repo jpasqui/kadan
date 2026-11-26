@@ -35,7 +35,8 @@ bool FP4ExportRun::Execute()
         &FP4ExportRun::StageMaterials, &FP4ExportRun::BuildNavigation, &FP4ExportRun::ChooseLightingMap,
         &FP4ExportRun::TellGameMaterialUsage, &FP4ExportRun::ExportAddedLevels, &FP4ExportRun::BuildLighting,
         &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookDestinations, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
-        &FP4ExportRun::CookOwnPackages, &FP4ExportRun::WriteManifest, &FP4ExportRun::PackContainer,
+        &FP4ExportRun::CookOwnPackages, &FP4ExportRun::AddDestinationMaps,
+        &FP4ExportRun::WriteManifest, &FP4ExportRun::PackContainer,
         &FP4ExportRun::WritePreparedFiles, &FP4ExportRun::Publish};
     for (const FStep Step : Steps)
     {
@@ -294,16 +295,63 @@ bool FP4ExportRun::BuildPlacementLists()
             if (!P4BuildPlacementList(Request.Mod.Id, PlacementRoot, Groups[Index].Map, Placed, Placements, Error))
                 return Fail(Error);
             Result.Told.Append(Placements.Told);
-            // A row names a class of the game's, which the player's game supplies. No class is shipped.
-            for (const FP4PlacementRow& Row : Placements.Rows)
-            {
-                const FString Package = FPackageName::ObjectPathToPackageName(Row.Class);
-                if (!Inventory.Contains(FName(*Package)) && !ContentClasses.Contains(Row.Class))
-                    return Fail(Row.Actor +
-                        TEXT(" uses a new class without a treasure or creature declaration in this selection."));
-            }
+            if (!PlacedClassesShip(Placements))
+                return false;
             Maps[Index].Placements.push_back(TCHAR_TO_UTF8(*Placements.Package));
         }
+    }
+    return true;
+}
+
+bool FP4ExportRun::PlacedClassesShip(const FP4PlacementList& Placements)
+{
+    // A row names a class of the game's, which the player's game supplies. No class is shipped.
+    for (const FP4PlacementRow& Row : Placements.Rows)
+    {
+        const FString Package = FPackageName::ObjectPathToPackageName(Row.Class);
+        if (!Inventory.Contains(FName(*Package)) && !ContentClasses.Contains(Row.Class))
+            return Fail(Row.Actor + TEXT(" uses a new class without a treasure or creature declaration in this selection."));
+    }
+    return true;
+}
+
+bool FP4ExportRun::BuildDestinationPlacements(
+    const FString& World, const TArray<FString>& Sublevels, const FString& Folder)
+{
+    TArray<AActor*> Placed;
+    TArray<FString> Levels{World};
+    Levels.Append(Sublevels);
+    for (const FString& Package : Levels)
+    {
+        const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (!Level || !Level->PersistentLevel)
+            return Fail(Package + TEXT(" could not be loaded."));
+        for (AActor* Actor : Level->PersistentLevel->Actors)
+            if (IsValid(Actor) && P4IsGameplayActor(Actor))
+            {
+                Placed.Add(Actor);
+                LeftOutOfCook.FindOrAdd(Package).Add(Actor);
+            }
+    }
+    if (!Placed.Num())
+        return true;
+    PlacementLists.Add(MakeUnique<FP4PlacementList>());
+    FP4PlacementList& Placements = *PlacementLists.Last();
+    if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error))
+        return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
+    if (!PlacedClassesShip(Placements))
+        return false;
+    DestinationPlacements.Emplace(World, Placements.Package);
+    return true;
+}
+
+bool FP4ExportRun::AddDestinationMaps()
+{
+    for (const TPair<FString, FString>& Level : DestinationPlacements)
+    {
+        Maps.emplace_back();
+        Maps.back().Package = TCHAR_TO_UTF8(*Level.Key);
+        Maps.back().Placements.push_back(TCHAR_TO_UTF8(*Level.Value));
     }
     return true;
 }
@@ -773,12 +821,18 @@ bool FP4ExportRun::BuildDestinations()
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
         if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
+        if (!BuildDestinationPlacements(StagePlans[Index].World, StagePlans[Index].Sublevels,
+                FPackageName::GetLongPackagePath(StagePlans[Index].ScenePackage)))
+            return false;
     }
     for (const FP4NewAreaPlan& Plan : AreaPlans)
     {
         AreaAssets.Add(MakeUnique<FP4NewAreaAssets>());
         if (!AreaAssets.Last()->Create(Plan, Template.CountsVersion, Error))
             return Fail(Plan.Id + TEXT(": ") + Error);
+        for (const FP4NewAreaBuild& Build : Plan.Builds)
+            if (!BuildDestinationPlacements(Build.World, Build.Sublevels, FPackageName::GetLongPackagePath(Build.ScenePackage)))
+                return false;
     }
     return true;
 }
@@ -968,6 +1022,10 @@ bool FP4ExportRun::CookOwnPackages()
                     Cooked = CookObject(Asset, Stage, Error);
                 break;
             case EP4ExportAssetRoute::CreatorLevel:
+            {
+                // A stage's or an area's gameplay objects are in its placement list instead (BuildDestinations).
+                const auto* Left = LeftOutOfCook.Find(Package);
+                FP4LeaveOutOfSave Leave(Left ? *Left : TArray<TWeakObjectPtr<AActor>>());
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {
@@ -976,6 +1034,7 @@ bool FP4ExportRun::CookOwnPackages()
                     Result.Levels.AddUnique(Package);
                 }
                 break;
+            }
             default:
                 return Fail(Package + TEXT(" cannot be exported. ") + Availability.Reason);
         }

@@ -86,10 +86,10 @@ FP4ExportAvailability AssetAvailability(
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
     }
-    // A Dandori stage's level holds its gameplay objects itself, as the game keeps no save of a stage.
+    // A Dandori stage's or a new area's level may hold gameplay objects: export puts them into the level's own
+    // placement list, which a "maps" entry gives the level, and leaves them out of the cooked level.
     const UWorld* StageWorld = Cast<UWorld>(Asset);
     const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
-    // A new area's level ships whole too. Its gameplay objects are not kept in the save yet (core/new_area.md).
     const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
     if (const UWorld* World = Cast<UWorld>(Asset))
         if (World->PersistentLevel && !StageLevel && !AreaLevel)
@@ -102,6 +102,17 @@ FP4ExportAvailability AssetAvailability(
                         *Actor->GetName());
                     return Result;
                 }
+    if (StageWorld && StageWorld->PersistentLevel && (StageLevel || AreaLevel))
+        for (const AActor* Actor : StageWorld->PersistentLevel->Actors)
+            if (P4IsGameplayActor(Actor))
+            {
+                const FString Issue = P4PlacementIssue(Actor);
+                if (!Issue.IsEmpty())
+                {
+                    Result.Reason = Issue;
+                    return Result;
+                }
+            }
     // The creator's file in place of the game's asset stays at the game's path (K9). Every other asset of the
     // creator's ships at the path it has, in any folder.
     const bool Replacement = P4IsGameReplacement(Asset);
@@ -199,9 +210,9 @@ FP4ExportAvailability AssetAvailability(
             }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
         Result.Reason = StageLevel
-            ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
+            ? TEXT("Your Dandori stage's level ships whole. Its gameplay objects go into the level's placement list.")
             : AreaLevel
-            ? TEXT("Your area's level ships whole. Gameplay objects in it are not kept in the player's save yet.")
+            ? TEXT("Your area's level ships whole. Its gameplay objects go into the level's placement list, and the game saves what becomes of them.")
             : TEXT("Your level and its level script can be loaded by the selected game map.");
         return Result;
     }

@@ -104,7 +104,7 @@ struct KADAN_API FP4DandoriStagePlan
     FString World;
     TArray<FString> Sublevels;
     FString ScenePackage, Scene, FloorPackage, Floor, CountsPackage, Counts;
-    FString PresetPackage, Preset, PresetRow, MenuPackage, MenuTable, MenuRow, Placements;
+    FString PresetPackage, Preset, PresetRow, MenuPackage, MenuTable, MenuRow;
     FString StockParent; // the game's scene the stage's parent scene inherits from
     FString Entry;       // the stage's entry under "new_stages", JSON
 };
@@ -115,6 +115,6 @@ KADAN_API bool P4PlanDandoriStage(
 // The "new_stages" section of a mod's stages, checked together: no two share an ID or a level.
 KADAN_API bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const FP4ModDescriptor& Mod,
     FString& Json, TArray<FP4DandoriStagePlan>& Plans, FString& Error);
-// Whether World is the level of one of the mod's Dandori stages, or a sublevel that level streams. A stage's level
-// holds its gameplay objects itself: the game keeps no save of a Dandori stage.
+// Whether World is the level of one of the mod's Dandori stages, or a sublevel that level streams. Its gameplay
+// objects go into the level's placement list at export.
 KADAN_API bool P4IsDandoriStageLevel(const UWorld* World, const FString& PackageRoot);

@@ -32,6 +32,22 @@ KADAN_API bool P4BuildPlacementList(const FString& ModId, const FString& Package
     const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error);
 KADAN_API void P4ReleasePlacementList(FP4PlacementList& List);
 
+// Leaves actors out of the packages saved while it lives: each actor and every object inside it is transient for the
+// length of the scope, so a save writes neither them nor a reference to them, and the saved level the creator has
+// keeps them. An object that was transient before stays so. Export uses it to cook a stage's or an area's level
+// without the gameplay objects its placement list holds.
+class KADAN_API FP4LeaveOutOfSave
+{
+public:
+    explicit FP4LeaveOutOfSave(const TArray<TWeakObjectPtr<AActor>>& Actors);
+    ~FP4LeaveOutOfSave();
+    FP4LeaveOutOfSave(const FP4LeaveOutOfSave&) = delete;
+    FP4LeaveOutOfSave& operator=(const FP4LeaveOutOfSave&) = delete;
+
+private:
+    TArray<TWeakObjectPtr<UObject>> Marked;
+};
+
 // A row of one of the game's placement lists, as the game's file has it: its number, its class, its versions
 // and every blob that is not empty, by the row's name and half ("AI.Static").
 struct FP4GamePlacementRow

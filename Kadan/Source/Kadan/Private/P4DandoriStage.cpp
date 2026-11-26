@@ -149,12 +149,11 @@ bool P4PlanDandoriStage(
     Plan.MenuPackage = Wide(Planned.MenuPackage);
     Plan.MenuTable = Wide(Planned.MenuTable);
     Plan.MenuRow = Wide(Planned.MenuRow);
-    Plan.Placements = Wide(Planned.Placements);
     Plan.StockParent = Wide(Stage::StockParent(In.Kind));
     Plan.Entry = Wide(Stage::Entry(In, Planned));
     // Every generated package is new. A creator's asset at one of these paths would be replaced in the game.
     for (const FString& Package : {Plan.ScenePackage, Plan.FloorPackage, Plan.CountsPackage, Plan.PresetPackage,
-             Plan.MenuPackage, Plan.Placements})
+             Plan.MenuPackage})
         if (!Package.IsEmpty() && FPackageName::DoesPackageExist(Package))
             return Fail(Error, Package + TEXT(" is where export puts the stage's generated assets. Move that asset elsewhere."));
     Out = MoveTemp(Plan);

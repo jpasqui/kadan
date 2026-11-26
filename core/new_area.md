@@ -21,6 +21,10 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   the level under the area's names, builds its navigation, prepares its World Settings, writes a root world from
   the game's template with the first base, player stream and arrival demo, and makes the scene and counts
   (`P4CookGamePreviewContent`). Area export makes each build the same way and declares the area under `new_maps`.
+- A build's gameplay objects go into a placement list of the build level's own (`<area folder>/Placements/
+  Area005_P_Objects`), which a `maps` entry gives that level, and the cooked level leaves them out. Tsuchi's
+  `add-a-map.md` names this route (a `maps` entry for the map's world), and the list's mark row lets the save keep
+  what becomes of them. Test status: `P4MapKit.Export.NewAreaPlacements` is an editor automation test.
 
 ## Caves
 
