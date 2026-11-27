@@ -271,6 +271,8 @@ private:
     TArray<TPair<FString, FString>> DestinationPlacements;
     // The gameplay objects each of those levels and sublevels leaves out of its cooked copy, by level package.
     TMap<FString, TArray<TWeakObjectPtr<AActor>>> LeftOutOfCook;
+    // By level package: a challenge's game rule and the medal table it names while that level is cooked.
+    TMap<FString, TPair<TWeakObjectPtr<AActor>, UObject*>> MedalTables;
     TArray<FP4ExportMapGroup> Groups;
     std::vector<P4MapKit::Export::MapEdit> Maps;
     TArray<P4Export::FLevelEdit> Edits;

@@ -19,6 +19,8 @@ struct Input {
     std::string World;       // the stage's persistent level, a package path
     std::string Area;        // hub stages: the area whose story record keeps the stage's results, Area000_P or mod:map
     std::vector<std::string> Sublevels; // package paths of the world's sublevels
+    int Difficulty = 0;      // hub stages: the menu's difficulty, 1 to 5, or 0 to keep the stock stage's
+    long Bronze = 0, Silver = 0, Gold = 0; // challenges: the score each medal takes, or all 0 for none
 };
 
 // What Kadan generates for a stage, and where. Every path is in the stage's folder of the mod's content.
@@ -31,6 +33,8 @@ struct Names {
     std::string PresetRow;
     std::string MenuPackage, MenuTable;    // the menu's table row (UICaveInfoTable); none for a title-screen battle
     std::string MenuRow;
+    std::string MedalsPackage, Medals;     // a challenge with medal scores: its medal table (CaveOtakaraCollectRank)
+    std::string MedalsRow;                 // the table's one row, named after the stage's level, as the game finds it
 };
 
 struct Refusal { std::string Code, Message; };
@@ -38,6 +42,7 @@ struct Refusal { std::string Code, Message; };
 constexpr std::size_t kIdBytes = 47;        // Tsuchi's longest ID
 constexpr std::size_t kKeyBytes = 63;       // Tsuchi keeps a key and its terminator in 64 bytes
 constexpr std::size_t kNameUnits = 160;     // UTF-16 units of a display name
+constexpr long kMostScore = 100000;         // the highest medal score Kadan takes; the game's highest is 1800
 
 inline const char* Manifest(Menu Kind) {
     return Kind == Menu::TitleBattle ? "local_battle" : Kind == Menu::HubBattle ? "battle" : "challenge";
@@ -107,6 +112,14 @@ inline long Units(const std::string& Text) {
     return Count;
 }
 
+// The menu's time in seconds from the level's game rule (GameSettings Minutes and Seconds), or -1 when the rule
+// gives none: its timer is off, or its minutes are unset (-1, as the game's rule Blueprints have them).
+inline long MenuSeconds(double Minutes, double Seconds, bool Disabled) {
+    if (Disabled || Minutes < 0) return -1;
+    const double All = Minutes * 60 + (Seconds > 0 ? Seconds : 0);
+    return All >= 1 && All < 100000 ? long(All + 0.5) : -1;
+}
+
 inline bool Fail(Refusal& E, const char* Code, std::string Message) {
     E.Code = Code;
     E.Message = std::move(Message);
@@ -167,6 +180,17 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
             return Fail(E, "stage-sublevel", "The stage's level streams the sublevel " + Leaf(Sublevel) + " twice.");
     }
 
+    if (In.Difficulty < 0 || In.Difficulty > 5)
+        return Fail(E, "stage-difficulty", "Give the stage a difficulty from 1 to 5, or 0 to keep the stage you start from.");
+    if (In.Difficulty && In.Kind == Menu::TitleBattle)
+        return Fail(E, "stage-difficulty-menu", "A title-screen battle has no menu entry. Set its difficulty to 0.");
+    const bool Medals = In.Bronze || In.Silver || In.Gold;
+    if (Medals && In.Kind != Menu::Challenge)
+        return Fail(E, "stage-medals-menu", "Only Jin's Dandori Challenges give medals. Set the medal scores to 0.");
+    if (Medals && !(In.Bronze > 0 && In.Bronze <= In.Silver && In.Silver <= In.Gold && In.Gold <= kMostScore))
+        return Fail(E, "stage-medals",
+            "Give each medal a score from 1 to 100000, with bronze at most silver and silver at most gold.");
+
     Names N;
     N.Key = Key;
     auto Object = [](const std::string& Package) { return Package + "." + Leaf(Package); };
@@ -183,6 +207,11 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
         N.MenuPackage = Here + "/DT_" + Key + "_Menu";
         N.MenuTable = Object(N.MenuPackage);
         N.MenuRow = Key;
+    }
+    if (Medals) {
+        N.MedalsPackage = Here + "/DT_" + Key + "_Medals";
+        N.Medals = Object(N.MedalsPackage);
+        N.MedalsRow = World;
     }
     Out = std::move(N);
     return true;

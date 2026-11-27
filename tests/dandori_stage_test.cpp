@@ -148,6 +148,36 @@ int main() {
     Stages[1].Sublevels = {};
     CHECK(!Section(Stages, Json, Planned, E) && E.Code == "stage-world-twice");
     CHECK(!Section({}, Json, Planned, E) && E.Code == "stage-none");
+    // The menu's difficulty and a challenge's medals.
+    {
+        Input M = Riverbank();
+        CHECK(Plan(M, N, E) && N.MedalsPackage.empty() && N.Medals.empty());
+        M.Bronze = 160; M.Silver = 190; M.Gold = 220;
+        CHECK(Plan(M, N, E));
+        CHECK(N.MedalsPackage == "/Game/Mods/example_course/Stages/riverbank/DT_CaveSP_example_course_riverbank_Medals");
+        CHECK(N.Medals == N.MedalsPackage + ".DT_CaveSP_example_course_riverbank_Medals");
+        CHECK(N.MedalsRow == "Riverbank_P"); // the game finds a medal row by the level's name
+        CHECK(Members(Entry(M, N)) == 8);  // the medals go in the level's game rule, not the entry
+        M.Silver = 150;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-medals");
+        M.Silver = 190; M.Bronze = 0;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-medals");
+        M.Bronze = 160; M.Gold = kMostScore + 1;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-medals");
+        M.Gold = 220; M.Kind = Menu::HubBattle;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-medals-menu");
+        M = Riverbank();
+        M.Difficulty = 6;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty");
+        M.Difficulty = 3;
+        CHECK(Plan(M, N, E));
+        M.Kind = Menu::TitleBattle; M.Area.clear();
+        CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty-menu");
+    }
+    // The menu's time from the level's clock.
+    CHECK(MenuSeconds(7, 0, false) == 420 && MenuSeconds(4, 30, false) == 270 && MenuSeconds(5, -1, false) == 300);
+    CHECK(MenuSeconds(-1, -1, false) == -1 && MenuSeconds(7, 0, true) == -1 && MenuSeconds(0, 0, false) == -1);
+
     std::cout << "dandori stage tests passed\n";
     return 0;
 }

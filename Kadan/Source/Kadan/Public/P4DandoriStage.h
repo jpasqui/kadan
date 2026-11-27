@@ -82,6 +82,23 @@ public:
         meta = (ToolTip = "The number of Pikmin the menu recommends. Leave it at 0 to keep the stage you start from.", ClampMin = "0", ClampMax = "100",
             EditCondition = "Menu == EP4DandoriMenu::Challenge"))
     int32 RecommendedPikmin = 0;
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (ToolTip = "The difficulty the menu shows, from 1 to 5. Leave it at 0 to keep the stage you start from. The menu's time is the clock of your level's game rule.",
+            ClampMin = "0", ClampMax = "5", EditCondition = "Menu != EP4DandoriMenu::TitleBattle"))
+    int32 Difficulty = 0;
+
+    UPROPERTY(EditAnywhere, Category = "Medals",
+        meta = (ToolTip = "The score that earns the bronze medal. Leave all three at 0 to give the challenge no medal scores of its own.",
+            ClampMin = "0", ClampMax = "100000", EditCondition = "Menu == EP4DandoriMenu::Challenge"))
+    int32 BronzeScore = 0;
+    UPROPERTY(EditAnywhere, Category = "Medals",
+        meta = (ToolTip = "The score that earns the silver medal, at least the bronze one's.", ClampMin = "0", ClampMax = "100000",
+            EditCondition = "Menu == EP4DandoriMenu::Challenge"))
+    int32 SilverScore = 0;
+    UPROPERTY(EditAnywhere, Category = "Medals",
+        meta = (ToolTip = "The score that earns the gold medal, at least the silver one's. The game's challenges take 120 to 300.",
+            ClampMin = "0", ClampMax = "100000", EditCondition = "Menu == EP4DandoriMenu::Challenge"))
+    int32 GoldScore = 0;
 };
 
 UCLASS(HideCategories = Object, CollapseCategories)
@@ -105,6 +122,7 @@ struct KADAN_API FP4DandoriStagePlan
     TArray<FString> Sublevels;
     FString ScenePackage, Scene, FloorPackage, Floor, CountsPackage, Counts;
     FString PresetPackage, Preset, PresetRow, MenuPackage, MenuTable, MenuRow;
+    FString MedalsPackage, Medals, MedalsRow; // a challenge with medal scores; empty otherwise
     FString StockParent; // the game's scene the stage's parent scene inherits from
     FString Entry;       // the stage's entry under "new_stages", JSON
 };

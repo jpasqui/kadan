@@ -10,6 +10,7 @@
 #include "Engine/LevelStreamingAlwaysLoaded.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 
@@ -239,5 +240,120 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     Form->ClearFlags(RF_Public | RF_Standalone);
     FormPackage->MarkPendingKill();
     return true;
+}
+
+// A challenge's clock, difficulty and medals: the menu row takes its time from the level's game rule and the form's
+// difficulty, and the medal table holds one row named after the level, which the rule names only while a scope lives.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4DandoriStageMedalsTest, "P4MapKit.Kadan.DandoriStageMedals",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4DandoriStageMedalsTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UScriptStruct* MenuRow = FindObject<UScriptStruct>(nullptr, *(Game + TEXT("UICaveInfoTable")));
+    UClass* RuleClass = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    if (!MenuRow || !RuleClass || !FindObject<UScriptStruct>(nullptr, *(Game + TEXT("CaveOtakaraCollectRank"))))
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("test.stagemedals");
+    Mod.Name = TEXT("Stage medals test");
+    Mod.Version = TEXT("1.0.0");
+    FP4ModNames Names;
+    FString Error;
+    if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
+        return false;
+    FStageLevel Level(Names.PackageRoot / TEXT("Stages/Meadow_P"));
+    if (!TestNotNull(TEXT("The stage's level is created"), Level.World))
+        return false;
+    UPackage* FormPackage = CreatePackage(*(Names.PackageRoot / TEXT("Stages/DS_Meadow")));
+    UP4DandoriStage* Form = NewObject<UP4DandoriStage>(FormPackage, TEXT("DS_Meadow"), RF_Public | RF_Standalone);
+    ON_SCOPE_EXIT
+    {
+        Form->ClearFlags(RF_Public | RF_Standalone);
+        FormPackage->MarkPendingKill();
+    };
+    Form->Menu = EP4DandoriMenu::Challenge;
+    Form->ShortName = TEXT("meadow");
+    Form->DisplayName = TEXT("Meadow");
+    Form->Level = Level.World;
+    Form->From = TEXT("CaveSP003");
+    Form->Area = TEXT("Area001_P");
+    Form->Difficulty = 4;
+    Form->BronzeScore = 100;
+    Form->SilverScore = 150;
+    Form->GoldScore = 200;
+    FP4DandoriStagePlan Plan;
+    if (!TestTrue(TEXT("The form plans its stage: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error)))
+        return false;
+    TestEqual(TEXT("The medal row is the level's name"), Plan.MedalsRow, FString(TEXT("Meadow_P")));
+    UDataTable* Menu = NewObject<UDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
+    Menu->RowStruct = MenuRow;
+    {
+        FStructOnScope Row(MenuRow);
+        Menu->AddRow(TEXT("CaveSP003"), *reinterpret_cast<const FTableRowBase*>(Row.GetStructMemory()));
+    }
+
+    // Without a game rule in the level there is nothing to name the medals.
+    {
+        FP4DandoriStageAssets Assets;
+        FString Why;
+        TestFalse(TEXT("Medals need the level's game rule"), Assets.Create(Form, Plan, 1, Menu, Why));
+        TestTrue(TEXT("The refusal says so: ") + Why, Why.Contains(TEXT("game rule")));
+    }
+
+    // The game's rule, with a clock of 6:30.
+    AActor* Rule = Level.World->SpawnActor(RuleClass);
+    if (!TestNotNull(TEXT("A game rule is placed"), Rule))
+        return false;
+    FStructProperty* Settings = FindFProperty<FStructProperty>(RuleClass, TEXT("GameSettings"));
+    FFloatProperty* Minutes = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Minutes")) : nullptr;
+    FFloatProperty* Seconds = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Seconds")) : nullptr;
+    if (!TestTrue(TEXT("The rule has a clock"), Minutes && Seconds))
+        return false;
+    Minutes->SetPropertyValue_InContainer(Settings->ContainerPtrToValuePtr<void>(Rule), 6.f);
+    Seconds->SetPropertyValue_InContainer(Settings->ContainerPtrToValuePtr<void>(Rule), 30.f);
+    TestEqual(TEXT("The level's clock in seconds"), P4DandoriStageMenuSeconds(Rule), 390);
+    TestTrue(TEXT("The level's rule is found"), P4DandoriStageGameRule(Plan.World, Plan.Sublevels) == Rule);
+    FObjectPropertyBase* Field = P4GameRuleMedalField(Rule);
+    if (!TestNotNull(TEXT("The rule names a medal table"), Field))
+        return false;
+    {
+        FP4DandoriStageAssets Assets;
+        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Menu, Error)))
+            return false;
+        const TArray<UObject*> Made = Assets.Objects();
+        if (!TestEqual(TEXT("Six assets for a challenge with medals"), Made.Num(), 6))
+            return false;
+        const FString MenuRows = UP4AuthoringTools::NativeTableRowsJson(Cast<UDataTable>(Made[4]));
+        TestTrue(TEXT("The menu's time is the level's clock: ") + MenuRows, MenuRows.Contains(TEXT("\"Timer\":390")));
+        TestTrue(TEXT("The menu's difficulty is the form's"), MenuRows.Contains(TEXT("\"Difiiculity\":4")));
+        UDataTable* Medals = Assets.MedalTable();
+        TestTrue(TEXT("The medal table is the last asset, at its planned path"),
+            Medals && Made[5] == Medals && Medals->GetPathName() == Plan.Medals);
+        const FString MedalRows = Medals ? UP4AuthoringTools::NativeTableRowsJson(Medals) : FString();
+        TestTrue(TEXT("One row, the level's, with the form's scores: ") + MedalRows,
+            Medals && Medals->GetRowMap().Num() == 1 && MedalRows.Contains(TEXT("\"Name\":\"Meadow_P\"")) &&
+                MedalRows.Contains(TEXT("\"Gold\":200")) && MedalRows.Contains(TEXT("\"Silver\":150")) &&
+                MedalRows.Contains(TEXT("\"Copper\":100")));
+        TestTrue(TEXT("The assets keep the level's rule"), Assets.GameRule() == Rule);
+        UObject* Before = Field->GetObjectPropertyValue_InContainer(Rule);
+        {
+            FP4PointRuleAtMedals Point(Rule, Medals);
+            TestTrue(TEXT("Inside the scope the rule names the stage's medals"),
+                Field->GetObjectPropertyValue_InContainer(Rule) == Medals);
+        }
+        TestTrue(TEXT("After it the rule names what it did"), Field->GetObjectPropertyValue_InContainer(Rule) == Before);
+    }
+    TestNull(TEXT("Release frees the medals' path"), FindPackage(nullptr, *Plan.MedalsPackage));
+
+    // A battle has no medals: the form's scores, which it greys out, are left out.
+    Form->Menu = EP4DandoriMenu::HubBattle;
+    Form->From = TEXT("CaveVS001");
+    TestTrue(TEXT("A battle plans: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error));
+    TestTrue(TEXT("A battle has no medal table"), Plan.MedalsPackage.IsEmpty());
+    Rule->Destroy();
+    return !HasAnyErrors();
 }
 #endif

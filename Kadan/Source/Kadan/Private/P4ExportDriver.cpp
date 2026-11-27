@@ -847,6 +847,9 @@ bool FP4ExportRun::BuildDestinations()
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
         if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
+        if (AActor* Rule = StageAssets.Last()->GameRule())
+            MedalTables.Add(Rule->GetOutermost()->GetName(),
+                TPair<TWeakObjectPtr<AActor>, UObject*>(Rule, StageAssets.Last()->MedalTable()));
         // A stage's gameplay objects stay placed in its level: Tsuchi gives a "maps" entry's placement lists only
         // under the story's game rules, and a stage runs under a cave or battle rule.
     }
@@ -1069,6 +1072,9 @@ bool FP4ExportRun::CookOwnPackages()
                 // An area's gameplay objects are in its placement list instead (BuildDestinations).
                 const auto* Left = LeftOutOfCook.Find(Package);
                 FP4LeaveOutOfSave Leave(Left ? *Left : TArray<TWeakObjectPtr<AActor>>());
+                // A challenge's game rule names the stage's medal table in the cooked level only.
+                const auto* Medal = MedalTables.Find(Package);
+                FP4PointRuleAtMedals Point(Medal ? Medal->Key.Get() : nullptr, Medal ? Medal->Value : nullptr);
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {

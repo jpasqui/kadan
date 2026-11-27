@@ -111,6 +111,13 @@ bool P4PlanDandoriStage(
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
     In.Area = Utf8(Form->Area);
+    In.Difficulty = Form->Difficulty;
+    if (Form->Menu == EP4DandoriMenu::Challenge)
+    {
+        In.Bronze = Form->BronzeScore;
+        In.Silver = Form->SilverScore;
+        In.Gold = Form->GoldScore;
+    }
     const FSoftObjectPath LevelPath = Form->Level.ToSoftObjectPath();
     if (LevelPath.IsNull() || !LevelPath.GetSubPathString().IsEmpty())
         return Fail(Error, TEXT("Choose the stage's level."));
@@ -149,11 +156,14 @@ bool P4PlanDandoriStage(
     Plan.MenuPackage = Wide(Planned.MenuPackage);
     Plan.MenuTable = Wide(Planned.MenuTable);
     Plan.MenuRow = Wide(Planned.MenuRow);
+    Plan.MedalsPackage = Wide(Planned.MedalsPackage);
+    Plan.Medals = Wide(Planned.Medals);
+    Plan.MedalsRow = Wide(Planned.MedalsRow);
     Plan.StockParent = Wide(Stage::StockParent(In.Kind));
     Plan.Entry = Wide(Stage::Entry(In, Planned));
     // Every generated package is new. A creator's asset at one of these paths would be replaced in the game.
     for (const FString& Package : {Plan.ScenePackage, Plan.FloorPackage, Plan.CountsPackage, Plan.PresetPackage,
-             Plan.MenuPackage})
+             Plan.MenuPackage, Plan.MedalsPackage})
         if (!Package.IsEmpty() && FPackageName::DoesPackageExist(Package))
             return Fail(Error, Package + TEXT(" is where export puts the stage's generated assets. Move that asset elsewhere."));
     Out = MoveTemp(Plan);

@@ -1,5 +1,10 @@
 #include "P4DandoriStageAssets.h"
 #include "P4AuthoringRows.h"
+#include "P4GamePaths.h"
+#include "P4MapKitCore/dandori_stage.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Dom/JsonObject.h"
 #include "Engine/DataTable.h"
 #include "Misc/Crc.h"
@@ -79,6 +84,42 @@ bool P4WriteStartingPikmin(UDataTable* Table, const FString& Row, const FP4Stage
     return true;
 }
 
+AActor* P4DandoriStageGameRule(const FString& World, const TArray<FString>& Sublevels)
+{
+    UClass* RuleClass = P4GameClassNamed(TEXT("CarrotGameRule"));
+    if (!RuleClass)
+        return nullptr;
+    TArray<FString> Levels{World};
+    Levels.Append(Sublevels);
+    for (const FString& Package : Levels)
+    {
+        const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (Level && Level->PersistentLevel)
+            for (AActor* Actor : Level->PersistentLevel->Actors)
+                if (IsValid(Actor) && Actor->IsA(RuleClass))
+                    return Actor;
+    }
+    return nullptr;
+}
+
+int32 P4DandoriStageMenuSeconds(const AActor* Rule)
+{
+    const FStructProperty* Settings = Rule ? FindFProperty<FStructProperty>(Rule->GetClass(), TEXT("GameSettings")) : nullptr;
+    const FFloatProperty* Minutes = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Minutes")) : nullptr;
+    const FFloatProperty* Seconds = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Seconds")) : nullptr;
+    const FBoolProperty* Off = Settings ? FindFProperty<FBoolProperty>(Settings->Struct, TEXT("bDisableTimer")) : nullptr;
+    if (!Minutes || !Seconds || !Off)
+        return -1;
+    const void* Data = Settings->ContainerPtrToValuePtr<void>(Rule);
+    return int32(P4MapKit::DandoriStage::MenuSeconds(Minutes->GetPropertyValue_InContainer(Data),
+        Seconds->GetPropertyValue_InContainer(Data), Off->GetPropertyValue_InContainer(Data)));
+}
+
+FObjectPropertyBase* P4GameRuleMedalField(const AActor* Rule)
+{
+    return Rule ? FindFProperty<FObjectPropertyBase>(Rule->GetClass(), TEXT("CaveOtakaraCollectRankTable")) : nullptr;
+}
+
 bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4DandoriStagePlan& Plan, uint64 CountsVersion,
     UDataTable* Menu, FString& Error)
 {
@@ -156,10 +197,42 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
         Copy->SetBoolField(TEXT("bUnlock"), true);
         if (Form->RecommendedPikmin > 0)
             Copy->SetNumberField(TEXT("RecommendPikmin"), Form->RecommendedPikmin);
+        // The game's stage rows leave the time and difficulty at 0 and keep them in a row named after the stage's
+        // level; Tsuchi gives this one row for both names. The time is the level's clock.
+        const int32 Time = P4DandoriStageMenuSeconds(P4DandoriStageGameRule(Plan.World, Plan.Sublevels));
+        if (Time > 0)
+            Copy->SetNumberField(TEXT("Timer"), Time);
+        if (Form->Difficulty > 0)
+            Copy->SetNumberField(TEXT("Difiiculity"), Form->Difficulty);
         MenuTable->RowStruct = MenuRow;
         if (!UP4AuthoringTools::ImportTableJson(MenuTable,
                 Serialize(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Copy)}))))
             return Fail(TEXT("The stage's menu entry could not be written."));
+    }
+
+    // A challenge's medal scores: a table of the mod's own with one row named after the level, which the level's
+    // game rule names while export cooks the level. The game finds a level's medals by its name in that table.
+    if (!Plan.MedalsPackage.IsEmpty())
+    {
+        AActor* Found = P4DandoriStageGameRule(Plan.World, Plan.Sublevels);
+        UScriptStruct* RankRow = P4GameStructNamed(TEXT("CaveOtakaraCollectRank"));
+        if (!Found || !P4GameRuleMedalField(Found))
+            return Fail(TEXT("Put the game's game rule in the stage's level to give it medal scores. Import the stage you start from to copy its rule."));
+        if (!RankRow)
+            return Fail(TEXT("The game's medal table type is unavailable."));
+        Medals = Cast<UDataTable>(Generated.Make(Plan.MedalsPackage, UDataTable::StaticClass(), Error));
+        if (!Medals)
+            return Fail(FString());
+        Medals->RowStruct = RankRow;
+        auto Row = MakeShared<FJsonObject>();
+        Row->SetStringField(TEXT("Name"), Plan.MedalsRow);
+        Row->SetNumberField(TEXT("Gold"), Form->GoldScore);
+        Row->SetNumberField(TEXT("Silver"), Form->SilverScore);
+        Row->SetNumberField(TEXT("Copper"), Form->BronzeScore);
+        if (!UP4AuthoringTools::ImportTableJson(
+                Medals, Serialize(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Row)}))))
+            return Fail(TEXT("The stage's medal table could not be written."));
+        Rule = Found;
     }
     return true;
 }

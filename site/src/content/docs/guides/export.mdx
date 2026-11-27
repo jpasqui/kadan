@@ -275,9 +275,16 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
   the same unless you give them other Pikmin.
 - **Recommended Pikmin**: the number the challenge menu recommends, or 0 to keep the stage you start
   from.
+- **Difficulty**: the difficulty the menu shows, from 1 to 5, or 0 to keep the stage you start from.
+- **Medals**: for a challenge, the score that earns each of the bronze, silver and gold medals. The
+  game's own challenges ask from 120 to 300 for gold. Leave all three at 0 to give the challenge no
+  medal scores of its own.
 
 Your level holds the stage's game rule and its clock, as the game's own stages do. Import the map of
-the stage you start from, and copy its game rule actor and start points into your level.
+the stage you start from, and copy its game rule actor and start points into your level. To change
+how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds** under
+**Game Settings**. The menu shows that time, and a challenge's medals go to that game rule actor
+when you export.
 
 You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
 when you export, and names them from your mod's ID and the stage's short name. A challenge or a

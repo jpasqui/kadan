@@ -46,7 +46,8 @@ All in `<mod content>/Stages/<stage ID>/`:
   color keys in both players' maps, `NightStartCampId` -1 and `MaxNightPoint` 0.
 - `DT_<Key>_Menu`, row `<Key>`: for hub stages, a copy of the chosen stock stage's
   `DT_UICaveInfo` row with the creator's changes and a `FixedNum` of its own.
-- `API_<Key>`: the name kept for the level's placement list. Export does not make one yet (see Open).
+- `DT_<Key>_Medals`, row `<world>`: for a challenge with medal scores, its bronze, silver and gold scores
+  (see Menu time, difficulty and medals).
 
 The key is the menu's prefix (`CaveSP_`, `CaveVS_`, `CaveLVS_`), then the mod's ID and the stage's ID
 with dots and hyphens as underscores. So two mods' stages never share a scene name.
@@ -57,6 +58,24 @@ area whose story record keeps the stage's results, as `story.travel` takes it: a
 Corgwin and Jin list a stage once its record is cleared; before that a mod starts it with
 `story.play_stage`. A journey names a floor by its scene key without `SD_` (`CaveSP_..._F00`), not its
 world, and the game opens the floor scene's fixed level (agreed with the Tsuchi session, 2026-11-26).
+
+## Menu time, difficulty and medals
+
+- The game's stage rows (`CaveSP003`) leave `Timer` and `Difiiculity` at 0. They are in rows named after each
+  stage's world: `Cave029_F00_P` (the level `CaveSP003_F00` opens) has `Timer` 420 and difficulty 2. Tsuchi's
+  `ui_lookup` gives a mod stage's one row for both its key and its world's name, so Kadan writes both values
+  into that row: `Timer` from the level's game rule (`GameSettings.Minutes` times 60 plus `Seconds`, skipped
+  when `bDisableTimer` is set or the minutes are -1, as the game's rule Blueprints have them), and
+  `Difiiculity` from the form (0 keeps the stock row's).
+- Medals are rows of `/Game/Carrot4/Core/Cave/CaveOtakaraCollectRankTable` (`CaveOtakaraCollectRank`: `Gold`,
+  `Silver`, `Copper`), named after the world: `Cave029_F00_P` takes 220, 190 and 160. 106 rows, gold from 30 to
+  1800. `BP_CarrotGameRuleStoryCaveOtakaraCollect` names the table in its `CaveOtakaraCollectRankTable`, a field
+  of `CarrotGameRule` that a placed actor can set. Tsuchi's added rows take the mod's ID in their name, so a mod
+  cannot add a row by a world's name there. Kadan makes `DT_<Key>_Medals` with one row named after the stage's
+  world, and points the level's game rule at it while the level cooks (`FP4PointRuleAtMedals`). The creator's
+  saved level keeps the game's table. A challenge with medal scores needs a game rule in its level.
+- Test status: `P4MapKit.Kadan.DandoriStageMedals` is an editor automation test, and `dandori_stage_test.cpp` a
+  host test. Read from the game's 1.1.1 files, 2026-11-27.
 
 ## Export
 
@@ -79,4 +98,6 @@ Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAsse
   Settings. Whether the game runs objects placed directly in a stage's level is to be checked in Eden.
   If it doesn't, Kadan either names a list in the cooked level's World Settings or Tsuchi extends its rule
   check for `maps` placements to the stage rules.
-- The menu row's `Timer` is the stock row's. It could be read from the level's game rule instead.
+- Whether the game reads the medal table from the level's game rule (`CaveOtakaraCollectRankTable` on the placed
+  actor) is to be checked in Eden. The game's challenge rule Blueprint names the game's table, and each of the
+  game's challenge levels has a row there by its world's name.
