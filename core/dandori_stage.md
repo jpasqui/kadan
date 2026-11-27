@@ -98,6 +98,10 @@ Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAsse
   Settings. Whether the game runs objects placed directly in a stage's level is to be checked in Eden.
   If it doesn't, Kadan either names a list in the cooked level's World Settings or Tsuchi extends its rule
   check for `maps` placements to the stage rules.
-- Whether the game reads the medal table from the level's game rule (`CaveOtakaraCollectRankTable` on the placed
-  actor) is to be checked in Eden. The game's challenge rule Blueprint names the game's table, and each of the
-  game's challenge levels has a row there by its world's name.
+- Eden (1.1.1, Tsuchi's working tree, 2026-11-27): with the row `Cave003_F00_P` of the game's medal table
+  overridden to 33, 22 and 11 before entering Dandori Day Care, the stage's HUD showed "Goal 11". So the game finds
+  a challenge's medals by its world's name in that table, and reads them as the stage starts. The level's placed
+  `BP_CarrotGameRuleStoryCaveOtakaraCollect` names the table and has a clock of 5:00, which the menu shows.
+  Clearing the placed actor's table at the first Lua step after the level loaded left "Goal 90": the medals are
+  read before then. So whether the game reads the table from the placed actor or from the class default is still
+  open; an exported challenge whose cooked rule names another table will tell.
