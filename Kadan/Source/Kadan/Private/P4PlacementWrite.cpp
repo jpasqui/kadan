@@ -457,6 +457,14 @@ bool P4IsGameplayActor(const AActor* Actor)
     return Actor && Derives(Actor->GetClass(), TEXT("GActor"));
 }
 
+bool P4IsCaptain(const AActor* Actor)
+{
+    for (const UClass* Class = Actor ? Actor->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
+        if (Class->GetName() == TEXT("GAvatar_C") || Class->GetName() == TEXT("GAvatarOlimar_C") || Class->GetName() == TEXT("GAvatar"))
+            return true;
+    return false;
+}
+
 FString P4PlacementIssue(const AActor* Actor)
 {
     if (!P4IsGameplayActor(Actor))

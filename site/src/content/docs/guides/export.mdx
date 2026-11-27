@@ -224,8 +224,9 @@ the game only once a quest unlocks it. Kadan writes that quest, and Tsuchi adds 
 1.1.1 only.
 :::
 
-Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
-right-click in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
+Make the area with **Kadan > New level > New area**, as [Create a map](/guides/create-a-map/)
+shows. It makes the level and its **New area** form. You can also make the form yourself: right-click
+in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 
 - **Short name**: a lowercase ID for the area, such as `course`. Other mods and `story.travel` name the
   area by your mod's ID and this one, such as `example.course:course`.
@@ -250,7 +251,7 @@ and bridge stations, creatures, and the treasures that a creature or an object a
 that may not come isn't counted. Kadan leaves holes uncounted. When the export ends, it lists
 the level's counts. Treasures you add to one of the game's own maps don't count toward its
 exploration, as the game's totals for that map stay as they are. Add the area to your mod's
-selection. Kadan includes its level and the sublevels it streams, and **Review export** says what
+selection. Kadan includes its level and the sublevels it streams, and [What ships](#what-ships) says what
 to change.
 
 ## Dandori stages
@@ -271,9 +272,6 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
   hides a stage's sublevels whose names don't.
 - **From**: the game's stage whose menu entry yours starts from, such as `CaveSP003` for a challenge.
   Its picture, rule icon and every menu setting you leave unchanged are copied from it.
-- **Area**: for a challenge or a Corgwin battle, the area whose story keeps the stage's results.
-  Name one of the game's areas by its level, such as `Area001_P`, or a mod's map by its ID, such as
-  `example.course:course`. Jin and Corgwin list the stage once the player has won it there.
 - **Starting Pikmin**: the Pikmin the player starts with. In a battle, the second player starts with
   the same unless you give them other Pikmin.
 - **Recommended Pikmin**: the number the challenge menu recommends, or 0 to keep the stage you start
@@ -283,11 +281,13 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
   game's own challenges ask from 120 to 300 for gold. Leave all three at 0 to give the challenge no
   medal scores of its own.
 
-Your level holds the stage's game rule and its clock, as the game's own stages do. Import the map of
-the stage you start from, and copy its game rule actor and start points into your level. To change
-how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds** under
-**Game Settings**. A challenge or a Corgwin battle needs that clock, as its menu shows it. The menu shows that time, and a challenge's medals go to that game rule actor
-when you export.
+Your level holds the stage's game rule and its clock, as the game's own stages do. **Kadan > New
+level** makes a stage's level with its rule, captain, base, a starter floor and navigation, and its
+**Dandori stage** form. For a level you made yourself, **Kadan > Set up level** adds what it lacks.
+To change how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds**
+under **Game Settings**. A challenge or a Corgwin battle needs that clock, as its menu shows it, and
+a challenge's medals go to that game rule actor when you export. Jin and Corgwin list your stage once
+the player has won it.
 
 You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
 when you export, and names them from your mod's ID and the stage's short name. A challenge or a
@@ -295,7 +295,7 @@ Corgwin battle copies its menu entry from the game's `DT_UICaveInfo` table, so i
 into your project first.
 
 Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
-streams, so you don't need to add those too. **Review export** says what to change. The stage's
+streams, so you don't need to add those too. [What ships](#what-ships) says what to change. The stage's
 level isn't loaded by a game map, so you don't need to choose one for it.
 
 Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels. They

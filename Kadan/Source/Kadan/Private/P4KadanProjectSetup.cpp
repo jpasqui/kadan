@@ -2,6 +2,10 @@
 #include "P4GameNames.h"
 #include "P4AuthoringRows.h"
 #include "P4ExportProcess.h"
+#include "P4ModDescriptor.h"
+#include "P4NewLevel.h"
+#include "Dom/JsonObject.h"
+#include "Editor.h"
 #include "Engine/Engine.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
@@ -513,4 +517,62 @@ bool UP4AuthoringTools::NativeKadanProjectReady()
 {
     FString Why;
     return P4KadanProjectReady(Why);
+}
+
+namespace
+{
+FString NewLevelJson(bool Valid, const FString& Error, const FP4NewLevelResult& Result)
+{
+    auto Root = MakeShared<FJsonObject>();
+    Root->SetBoolField(TEXT("valid"), Valid);
+    Root->SetStringField(TEXT("error"), Error);
+    Root->SetStringField(TEXT("world"), Result.World);
+    Root->SetStringField(TEXT("form"), Result.Form);
+    auto List = [](const TArray<FString>& Items)
+    {
+        TArray<TSharedPtr<FJsonValue>> Values;
+        for (const FString& Item : Items)
+            Values.Add(MakeShared<FJsonValueString>(Item));
+        return Values;
+    };
+    Root->SetArrayField(TEXT("sublevels"), List(Result.Sublevels));
+    Root->SetArrayField(TEXT("added"), List(Result.Added));
+    Root->SetArrayField(TEXT("problems"), List(Result.Problems));
+    FString Text;
+    FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
+    return Text;
+}
+EP4LevelKind LevelKind(int32 Kind)
+{
+    return Kind == 0 ? EP4LevelKind::Area : Kind == 1 ? EP4LevelKind::Challenge : Kind == 2 ? EP4LevelKind::HubBattle
+                                                                                           : EP4LevelKind::TitleBattle;
+}
+} // namespace
+
+FString UP4AuthoringTools::NativeNewLevel(int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation)
+{
+    FP4NewLevelResult Result;
+    FString Error;
+    FP4ModDescriptor Mod;
+    if (!P4ReadModDescriptor(FPaths::ProjectDir(), ModId, Mod, Error))
+        return NewLevelJson(false, Error, Result);
+    FP4NewLevelOptions Options;
+    Options.Open = BuildNavigation;
+    const bool Valid = P4MakeNewLevel(LevelKind(Kind), Mod, Id, Options, Result, Error);
+    return NewLevelJson(Valid, Error, Result);
+}
+
+FString UP4AuthoringTools::NativePlaceInLevel(const FString& ClassPath, const FString& Part, FVector Location, float Yaw)
+{
+    AActor* Actor = P4PlaceInLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, ClassPath, Part, Location, Yaw);
+    return Actor ? Actor->GetPathName() : FString();
+}
+
+FString UP4AuthoringTools::NativeSetUpLevel(int32 Kind, bool BuildNavigation)
+{
+    FP4NewLevelResult Result;
+    FString Error;
+    const bool Valid = P4SetUpLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, LevelKind(Kind),
+        BuildNavigation, Result, Error);
+    return NewLevelJson(Valid, Error, Result);
 }

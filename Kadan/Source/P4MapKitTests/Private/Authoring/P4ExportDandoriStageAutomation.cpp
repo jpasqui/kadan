@@ -131,7 +131,6 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     {
         Form->Menu = EP4DandoriMenu::Challenge;
         Form->From = TEXT("CaveSP003");
-        Form->Area = TEXT("Area001_P");
         FP4ExportModRequest Hub;
         FP4ModNames HubNames;
         if (Request(*this, TEXT("test.dandoristage"), TEXT("Dandori stage"), Hub, HubNames))
@@ -211,7 +210,6 @@ bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
     Form->DisplayName = TEXT("Grove");
     Form->Level = Level.World;
     Form->From = TEXT("CaveSP003");
-    Form->Area = TEXT("Area001_P");
     Form->Difficulty = 3;
     Form->BronzeScore = 90;
     Form->SilverScore = 120;

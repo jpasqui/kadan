@@ -9,6 +9,9 @@ class UWorld;
 // A gameplay object: an actor of one of the game's actor classes (GActor). The game saves what it
 // makes of these only when they come from a placement list, so export puts them in one, never in a level.
 KADAN_API bool P4IsGameplayActor(const AActor* Actor);
+// A player's captain (the game's GAvatar or a class of it). The game's levels place it in their Player sublevel,
+// never in a placement list, so a new area keeps it in its level.
+KADAN_API bool P4IsCaptain(const AActor* Actor);
 // Why a placed gameplay object cannot be a row of a placement list. Empty when it can.
 KADAN_API FString P4PlacementIssue(const AActor* Actor);
 

@@ -53,8 +53,9 @@ The key is the menu's prefix (`CaveSP_`, `CaveVS_`, `CaveLVS_`), then the mod's 
 with dots and hyphens as underscores. So two mods' stages never share a scene name.
 
 A hub stage's entry has eight members: the title battle's six, `ui`, and `area`. `area` names the
-area whose story record keeps the stage's results, as `story.travel` takes it: a game area's level
-(`Area001_P`) or a mod's map (`example.course:course`). Tsuchi adds the stage's cave record there.
+area whose story record keeps the stage's results. Tsuchi takes only `Area500_P` (the Rescue Command Post) or
+none: twenty stage records in Area001 overflowed the Explore menu's cave list (seven per area) and crashed the game on
+1.1.1, and Area500's records are never in that list (Tsuchi session, 2026-11-27). Kadan writes `Area500_P`.
 Corgwin and Jin list a stage once its record is cleared; before that a mod starts it with
 `story.play_stage`. A journey names a floor by its scene key without `SD_` (`CaveSP_..._F00`), not its
 world, and the game opens the floor scene's fixed level (agreed with the Tsuchi session, 2026-11-26).

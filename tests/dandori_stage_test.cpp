@@ -44,7 +44,6 @@ static Input Riverbank() {
     In.Name = "Riverbank";
     In.PackageRoot = "/Game/Mods/example_course";
     In.World = "/Game/Mods/example_course/Stages/Riverbank_P";
-    In.Area = "Area001_P";
     In.Sublevels = {"/Game/Mods/example_course/Stages/Riverbank_Player",
         "/Game/Mods/example_course/Stages/Sublevels/Riverbank_Ground"};
     return In;
@@ -64,7 +63,7 @@ int main() {
     CHECK(N.MenuRow == N.Key && !N.MenuTable.empty() && N.PresetRow == "Start");
     const std::string Challenge = Entry(In, N);
     CHECK(Members(Challenge) == 8);
-    CHECK(Challenge.find("\"area\":\"Area001_P\"") != std::string::npos);
+    CHECK(Challenge.find("\"area\":\"Area500_P\"") != std::string::npos);
     CHECK(Challenge.find("\"kind\":\"challenge\"") != std::string::npos);
     CHECK(Challenge.find("\"world\":\"/Game/Mods/example_course/Stages/Riverbank_P\"") != std::string::npos);
     CHECK(Challenge.find("\"ui\":{\"table\":") != std::string::npos);
@@ -77,7 +76,6 @@ int main() {
     CHECK(Plan(In, N, E) && N.Key == "CaveLVS_example_course_riverbank" && TsuchiKey(N.Scene, N.Floor, "CaveLVS_"));
     CHECK(N.MenuTable.empty() && Members(Entry(In, N)) == 6);
     CHECK(Entry(In, N).find("\"ui\"") == std::string::npos && Entry(In, N).find("\"area\"") == std::string::npos);
-    In.Area.clear();
     CHECK(Plan(In, N, E)); // a title battle keeps no story record
     CHECK(std::string(StockParent(Menu::TitleBattle)) == "SD_CaveLVS" && std::string(StockParent(Menu::Challenge)) == "SD_Cave");
 
@@ -125,11 +123,6 @@ int main() {
     In = Riverbank(); In.Sublevels.push_back("/Game/Mods/example_course/Stages/RIVERBANK_light"); CHECK(Plan(In, N, E));
     In = Riverbank(); In.Sublevels.push_back(In.Sublevels[0]); CHECK(Refused(In, "stage-sublevel"));
     In = Riverbank(); In.PackageRoot = "/Game/Mods/example.course"; CHECK(Refused(In, "stage-folder"));
-    // The area: a game area's level name or a mod's map ID.
-    In = Riverbank(); In.Area = "example.course:course"; CHECK(Plan(In, N, E) && Entry(In, N).find("\"area\":\"example.course:course\"") != std::string::npos);
-    for (const char* Bad : {"", "Area001", "Area01_P", "AreaABC_P", "area001_p", "course", ":course", "Example:course", "a:b:c"}) {
-        In = Riverbank(); In.Area = Bad; CHECK(Refused(In, "stage-area"));
-    }
 
     // A section joins its stages and refuses a repeated ID or level.
     std::vector<Input> Stages{Riverbank(), Riverbank()};
@@ -173,7 +166,7 @@ int main() {
         CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty");
         M.Difficulty = 3;
         CHECK(Plan(M, N, E));
-        M.Kind = Menu::TitleBattle; M.Area.clear(); M.Difficulty = 0; // a title battle has no menu row
+        M.Kind = Menu::TitleBattle; M.Difficulty = 0; // a title battle has no menu row
         CHECK(Plan(M, N, E));
     }
     // The menu's time from the level's clock.

@@ -71,7 +71,6 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     Form->DisplayName = TEXT("Riverbank");
     Form->Level = Level.World;
     Form->From = TEXT("CaveSP003");
-    Form->Area = TEXT("Area001_P");
 
     FP4DandoriStagePlan Plan;
     const bool Planned = P4PlanDandoriStage(Form, Mod, Plan, Error);
@@ -82,7 +81,7 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     TestEqual(TEXT("The plan names the level's one sublevel"), Plan.Sublevels.Num(), 1);
     TestTrue(TEXT("The entry is a challenge with a menu row and its area"),
         Plan.Entry.Contains(TEXT("\"kind\":\"challenge\"")) && Plan.Entry.Contains(TEXT("\"ui\":{")) &&
-            Plan.Entry.Contains(TEXT("\"area\":\"Area001_P\"")));
+            Plan.Entry.Contains(TEXT("\"area\":\"Area500_P\"")));
 
     FString Json;
     TArray<FP4DandoriStagePlan> Plans;
@@ -102,8 +101,6 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     };
     Refused(TEXT("A stage from a battle's donor is refused for a challenge"),
         [&] { Form->From = TEXT("CaveVS001"); }, [&] { Form->From = TEXT("CaveSP003"); });
-    Refused(TEXT("A hub stage without an area is refused"), [&] { Form->Area.Empty(); },
-        [&] { Form->Area = TEXT("Area001_P"); });
     Refused(TEXT("A stage with no donor is refused"), [&] { Form->From = NAME_None; }, [&] { Form->From = TEXT("CaveSP003"); });
     Refused(TEXT("An uppercase ID is refused"), [&] { Form->ShortName = TEXT("Riverbank"); },
         [&] { Form->ShortName = TEXT("riverbank"); });
@@ -167,7 +164,6 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     Form->DisplayName = TEXT("Pond");
     Form->Level = Level.World;
     Form->From = TEXT("CaveSP003");
-    Form->Area = TEXT("Area001_P");
     Form->StartingPikmin.Red = 0;
     Form->StartingPikmin.Blue = 15;
     Form->StartingPikmin.Bloom = EP4PikminBloom::Flower;
@@ -289,7 +285,6 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
     Form->DisplayName = TEXT("Meadow");
     Form->Level = Level.World;
     Form->From = TEXT("CaveSP003");
-    Form->Area = TEXT("Area001_P");
     Form->Difficulty = 4;
     Form->BronzeScore = 100;
     Form->SilverScore = 150;

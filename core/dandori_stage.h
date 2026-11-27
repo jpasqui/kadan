@@ -7,6 +7,11 @@
 
 namespace P4MapKit { namespace DandoriStage {
 
+// The area whose story record keeps a hub stage's results. Tsuchi takes only the Rescue Command Post's, whose stage
+// records the Explore menu's cave list never shows: records in a story area overflowed that list's seven cave widgets
+// and crashed the game (Tsuchi session, 2026-11-27).
+inline constexpr const char* kHubArea = "Area500_P";
+
 // The menu the stage joins: the title screen's Dandori Battle, Corgwin's Dandori Battle or Jin's Dandori Challenge.
 enum class Menu { TitleBattle, HubBattle, Challenge };
 
@@ -17,7 +22,6 @@ struct Input {
     std::string Name;        // the stage's display name, UTF-8
     std::string PackageRoot; // the mod's content folder, a package path such as /Game/Mods/example_course
     std::string World;       // the stage's persistent level, a package path
-    std::string Area;        // hub stages: the area whose story record keeps the stage's results, Area000_P or mod:map
     std::vector<std::string> Sublevels; // package paths of the world's sublevels
     int Difficulty = 1;      // hub stages: the menu's difficulty, 1 to 5
     long Bronze = 0, Silver = 0, Gold = 0; // challenges: the score each medal takes, or all 0 for none
@@ -157,9 +161,6 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
                 std::string("The game reserves \"") + Word +
                     "\" in stage names. Choose a mod ID and stage ID that do not contain it.");
 
-    if (In.Kind != Menu::TitleBattle && !AreaId(In.Area))
-        return Fail(E, "stage-area",
-            "Choose the area that keeps the stage's results: one of the game's, such as Area001_P, or a mod's map, such as example.course:course.");
     if (!Export::PackageName(In.World))
         return Fail(E, "stage-world", "Choose the stage's level.");
     if (In.World.compare(0, In.PackageRoot.size() + 1, In.PackageRoot + "/") != 0)
@@ -225,7 +226,7 @@ inline std::string Entry(const Input& In, const Names& N) {
         ",\"scene\":" + Quote(N.Scene) + ",\"floor\":" + Quote(N.Floor) + ",\"world\":" + Quote(In.World) +
         ",\"preset\":{\"table\":" + Quote(N.Preset) + ",\"row\":" + Quote(N.PresetRow) + "}";
     if (In.Kind != Menu::TitleBattle)
-        J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "},\"area\":" + Quote(In.Area);
+        J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "},\"area\":" + Quote(kHubArea);
     return J + "}";
 }
 

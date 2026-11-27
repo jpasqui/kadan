@@ -292,3 +292,4 @@ compiler/spirv_front.h
 core/dandori_stage.h
 core/new_area.h
 core/explore_counts.h
+core/new_level.h

@@ -351,7 +351,7 @@ bool FP4ExportRun::BuildDestinationPlacements(
         if (!Level || !Level->PersistentLevel)
             return Fail(Package + TEXT(" could not be loaded."));
         for (AActor* Actor : Level->PersistentLevel->Actors)
-            if (IsValid(Actor) && P4IsGameplayActor(Actor))
+            if (IsValid(Actor) && P4IsGameplayActor(Actor) && !P4IsCaptain(Actor))
             {
                 Placed.Add(Actor);
                 LeftOutOfCook.FindOrAdd(Package).Add(Actor);
