@@ -5,6 +5,7 @@
 #include "P4GameNames.h"
 #include "P4AddedContent.h"
 #include "P4LevelChanges.h"
+#include "P4MapKitCore/explore_counts.h"
 #include "P4MapKitCore/placement_params.h"
 #include "P4MapKitCore/property_decoder.h"
 #include "Components/ActorComponent.h"

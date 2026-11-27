@@ -29,6 +29,10 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   Area005_P_Objects`), which a `maps` entry gives that level, and the cooked level leaves them out. Tsuchi's
   `add-a-map.md` names this route (a `maps` entry for the map's world), and the list's mark row lets the save keep
   what becomes of them. Test status: `P4MapKit.Export.NewAreaPlacements` is an editor automation test.
+- Each row of that list names what it counts for in the area's exploration, and the build's counts are what the
+  list makes: its rows' kinds, its creatures and what its objects always drop (`explore_counts.md`). Test status:
+  `P4MapKit.Export.NewAreaPlacements` and `P4MapKit.Export.PlacementCounts` are editor automation tests, and
+  `explore_counts_test.cpp` is a host test.
 
 ## Caves
 

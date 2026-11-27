@@ -205,11 +205,50 @@ bool FileNames(const FString& File, const FString& Text)
             return true;
     return false;
 }
+
+// A game class at its game path: the project's, or a Blueprint of GActor made here, as the player's game has it.
+struct FGameClassHere
+{
+    UClass* Class = nullptr;
+    UBlueprint* Made = nullptr;
+    UPackage* MadePackage = nullptr;
+    FGameClassHere(UClass* GActor, const FString& Package, const TCHAR* Name)
+    {
+        if (FPackageName::DoesPackageExist(Package) || FindPackage(nullptr, *Package))
+            Class = LoadObject<UClass>(nullptr, *(Package + TEXT(".") + Name + TEXT("_C")));
+        else
+        {
+            MadePackage = CreatePackage(*Package);
+            Made = FKismetEditorUtilities::CreateBlueprint(GActor, MadePackage, Name, BPTYPE_Normal,
+                UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+            Class = Made ? *Made->GeneratedClass : nullptr;
+        }
+    }
+    ~FGameClassHere()
+    {
+        if (!Made)
+            return;
+        Made->ClearFlags(RF_Public | RF_Standalone);
+        MadePackage->SetDirtyFlag(false);
+        MadePackage->MarkPendingKill();
+    }
+};
+
+// Whether a placed object's AI component is a creature's.
+bool IsCreature(const AActor* Actor)
+{
+    TInlineComponentArray<UActorComponent*> Components(Actor);
+    for (const UActorComponent* Component : Components)
+        for (const UClass* Class = Component ? Component->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
+            if (Class->GetName() == TEXT("TekiAIComponent"))
+                return true;
+    return false;
+}
 } // namespace
 
 // A gameplay object placed in a new area's Objects sublevel goes into the build level's own placement list, which a
 // "maps" entry gives the level, so that the game saves what becomes of it. The cooked sublevel leaves it out; the
-// saved one keeps it.
+// saved one keeps it. A treasure's row counts for treasures, and the build's counts say what the list makes.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportNewAreaPlacementsTest, "P4MapKit.Export.NewAreaPlacements",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
@@ -226,29 +265,13 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     if (!Request(*this, TEXT("test.newareaplaced"), TEXT("New area placements"), RequestData, Names))
         return false;
 
-    // The game's Bulborb Blueprint: the project's, or one made here at the game's path, as the player's game has it.
+    // The game's Bulborb and a treasure of the game's (the persimmon).
     const FString ClassPackage = TEXT("/Game/Carrot4/Placeables/Teki/GKochappy");
-    UClass* Bulborb = nullptr;
-    UBlueprint* Made = nullptr;
-    UPackage* MadePackage = nullptr;
-    if (FPackageName::DoesPackageExist(ClassPackage) || FindPackage(nullptr, *ClassPackage))
-        Bulborb = LoadObject<UClass>(nullptr, *(ClassPackage + TEXT(".GKochappy_C")));
-    else
-    {
-        MadePackage = CreatePackage(*ClassPackage);
-        Made = FKismetEditorUtilities::CreateBlueprint(GActor, MadePackage, TEXT("GKochappy"), BPTYPE_Normal,
-            UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
-        Bulborb = Made ? *Made->GeneratedClass : nullptr;
-    }
-    ON_SCOPE_EXIT
-    {
-        if (!Made)
-            return;
-        Made->ClearFlags(RF_Public | RF_Standalone);
-        MadePackage->SetDirtyFlag(false);
-        MadePackage->MarkPendingKill();
-    };
-    if (!TestNotNull(TEXT("The Bulborb's class is there"), Bulborb))
+    const FGameClassHere BulborbClass(GActor, ClassPackage, TEXT("GKochappy"));
+    const FGameClassHere TreasureClass(GActor, TEXT("/Game/Carrot4/Placeables/Objects/Otakara/GOtaKaki"), TEXT("GOtaKaki"));
+    UClass* Bulborb = BulborbClass.Class;
+    if (!TestNotNull(TEXT("The Bulborb's class is there"), Bulborb) ||
+        !TestNotNull(TEXT("The treasure's class is there"), TreasureClass.Class))
         return false;
 
     const FString WorldName = Names.PackageRoot / TEXT("Maps/Area005_P");
@@ -262,8 +285,13 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     Spawn.Name = TEXT("P4AreaKochappy");
     const FTransform Place(FRotator(0.f, 90.f, 0.f), FVector(120.f, -40.f, 10.f));
     AActor* Placed = Objects.World->SpawnActor(Bulborb, &Place, Spawn);
-    if (!TestTrue(TEXT("A gameplay object is placed in the Objects sublevel"), Placed && P4IsGameplayActor(Placed)))
+    Spawn.Name = TEXT("P4AreaKaki");
+    const FTransform TreasurePlace(FVector(300.f, 60.f, 10.f));
+    AActor* Treasure = Objects.World->SpawnActor(TreasureClass.Class, &TreasurePlace, Spawn);
+    if (!TestTrue(TEXT("Gameplay objects are placed in the Objects sublevel"),
+            Placed && P4IsGameplayActor(Placed) && Treasure && P4IsGameplayActor(Treasure)))
         return false;
+    const bool Creature = IsCreature(Placed);
 
     const FString FormName = Names.PackageRoot / TEXT("Areas/NA_Placed");
     UPackage* FormPackage = CreatePackage(*FormName);
@@ -304,8 +332,21 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     const FString List = FPackageName::GetLongPackagePath(Build.ScenePackage) / TEXT("Placements/Area005_P_Objects");
     TestTrue(TEXT("The level's placement list ships: ") + FString::Join(Exported.Placements, TEXT(", ")),
         Exported.Placements == TArray<FString>{List});
-    TestTrue(TEXT("The list has the Bulborb's row"),
-        Exported.PlacementRows.Num() == 1 && Exported.PlacementRows[0].Actor == TEXT("P4AreaKochappy"));
+    const FP4PlacementRow* BulborbRow = Exported.PlacementRows.FindByPredicate(
+        [](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4AreaKochappy"); });
+    const FP4PlacementRow* TreasureRow = Exported.PlacementRows.FindByPredicate(
+        [](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4AreaKaki"); });
+    TestTrue(TEXT("The list has the Bulborb's row and the treasure's"),
+        Exported.PlacementRows.Num() == 2 && BulborbRow && TreasureRow);
+    if (BulborbRow && TreasureRow)
+    {
+        TestEqual(TEXT("The treasure's row counts for treasures"), TreasureRow->Kind, FString(TEXT("Otakara")));
+        TestEqual(TEXT("The Bulborb's row counts for nothing, as the game's creature rows"), BulborbRow->Kind, FString());
+    }
+    const FString Counted = FString::Printf(TEXT("Area005_P counts for exploration: %s."),
+        Creature ? TEXT("1 creatures, 1 treasures") : TEXT("1 treasures"));
+    TestTrue(TEXT("Export tells the build's counts: ") + FString::Join(Exported.Told, TEXT(" | ")),
+        Exported.Told.Contains(Counted));
     for (const FString& Package : {WorldName, ObjectsName, Build.ScenePackage, Build.CountsPackage})
         TestTrue(TEXT("Ships ") + Package, Exported.Packages.Contains(Package));
     TestFalse(TEXT("The Bulborb's class is the player's game's and does not ship"), Exported.Packages.Contains(ClassPackage));
@@ -353,6 +394,50 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     IFileManager::Get().DeleteDirectory(*Scratch, false, true);
     TestFalse(TEXT("The scope leaves the Bulborb as it was"), Placed->HasAnyFlags(RF_Transient));
     ObjectsPackage->SetDirtyFlag(false);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportPlacementCountsTest, "P4MapKit.Export.PlacementCounts",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportPlacementCountsTest::RunTest(const FString&)
+{
+    UClass* CountsClass = P4GameClassNamed(TEXT("ActorPlacedNumAsset"));
+    if (!CountsClass)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    UObject* Counts = NewObject<UObject>(GetTransientPackage(), CountsClass);
+    FString Error;
+    const TMap<FString, int32> Of{{TEXT("Otakara"), 2}, {TEXT("TekiDay"), 5}};
+    if (!TestTrue(TEXT("The counts are written: ") + Error, P4WriteCounts(Counts, 8626647386ull, Of, Error)))
+        return false;
+    TSharedPtr<FJsonObject> Values;
+    FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(UP4AuthoringTools::NativeAssetValuesJson(Counts)), Values);
+    const TSharedPtr<FJsonObject>* Info = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
+    if (!TestTrue(TEXT("The counts read back"), Values.IsValid() &&
+            Values->TryGetObjectField(TEXT("ActorPlacedNumInfo"), Info) &&
+            (*Info)->TryGetArrayField(TEXT("ExploreRateActorNum"), Entries)))
+        return false;
+    TMap<FString, int32> Read;
+    for (const TSharedPtr<FJsonValue>& Entry : *Entries)
+    {
+        const TArray<TSharedPtr<FJsonValue>>& Pair = Entry->AsArray();
+        if (Pair.Num() == 2)
+        {
+            FString Name = Pair[0]->AsString();
+            Name.Split(TEXT("::"), nullptr, &Name);
+            Read.Add(Name, int32(Pair[1]->AsNumber()));
+        }
+    }
+    TestEqual(TEXT("Every category of the game's is there"), Read.Num(), 8);
+    TestEqual(TEXT("Treasures"), Read.FindRef(TEXT("Otakara")), 2);
+    TestEqual(TEXT("Creatures"), Read.FindRef(TEXT("TekiDay")), 5);
+    TestTrue(TEXT("The others are 0"), Read.Contains(TEXT("Kinkai")) && Read.FindRef(TEXT("Kinkai")) == 0 &&
+        Read.FindRef(TEXT("Survivor")) == 0);
+    TestFalse(TEXT("A category the game does not have is refused"),
+        P4WriteCounts(Counts, 8626647386ull, {{TEXT("Bogus"), 1}}, Error));
     return !HasAnyErrors();
 }
 #endif

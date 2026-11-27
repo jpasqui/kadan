@@ -62,6 +62,8 @@ struct FP4ExportModRequest
 struct FP4PlacementRow
 {
     FString Actor, Class;
+    // What the row counts for in the area's exploration totals (its ExploreRateType), or empty for none.
+    FString Kind;
     uint64 Id = 0;
     FTransform Transform;
     TMap<FString, TArray<uint8>> Blobs;

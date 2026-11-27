@@ -291,3 +291,4 @@ core/sage_own_map.h
 compiler/spirv_front.h
 core/dandori_stage.h
 core/new_area.h
+core/explore_counts.h

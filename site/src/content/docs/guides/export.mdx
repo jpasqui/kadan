@@ -222,7 +222,7 @@ in that mod so your export refers to its content through the dependency.
 Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
 the game only once a quest unlocks it. Kadan writes that quest for an area built for one free area,
 and Tsuchi adds it on game version 1.1.1 only. An area built for more than one free area gets no
-quest yet. The area's placement counts are all 0 for now.
+quest yet.
 :::
 
 Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
@@ -243,7 +243,11 @@ right-click in your mod's content folder and choose **Miscellaneous > New area**
   game's `UnlockArea002`, and adds it to `DT_QuestEtc` in `mod.json`'s `tables`.
 
 You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
-for each level when you export. Add the area to your mod's selection. Kadan includes its levels and
+for each level when you export. The counts are what the game measures the area's exploration
+against. Kadan counts what you placed in the level: treasures, castaways, Onion items, gold nugget
+and bridge stations, creatures, and the treasures that a creature or an object always drops. A drop
+that may not come isn't counted. Kadan leaves holes uncounted. When the export ends, it lists
+each level's counts. Add the area to your mod's selection. Kadan includes its levels and
 the sublevels they stream, and **Review export** says what to change.
 
 ## Dandori stages

@@ -164,6 +164,11 @@ bool P4WriteGameScene(UObject* Scene, UObject* Parent, const FString& WorldPacka
 
 bool P4WriteEmptyCounts(UObject* Counts, uint64 Version, FString& Error)
 {
+    return P4WriteCounts(Counts, Version, TMap<FString, int32>(), Error);
+}
+
+bool P4WriteCounts(UObject* Counts, uint64 Version, const TMap<FString, int32>& Of, FString& Error)
+{
     FStructProperty* CountInfo =
         IsValid(Counts) ? FindFProperty<FStructProperty>(Counts->GetClass(), TEXT("ActorPlacedNumInfo")) : nullptr;
     FMapProperty* CountMap =
@@ -177,10 +182,19 @@ bool P4WriteEmptyCounts(UObject* Counts, uint64 Version, FString& Error)
         Error = TEXT("The game's placement counts format is unavailable.");
         return false;
     }
+    for (const TPair<FString, int32>& Count : Of)
+        if (!Categories.Contains(Count.Key) || Count.Value < 0)
+        {
+            Error = TEXT("The game's placement counts have no category ") + Count.Key + TEXT(".");
+            return false;
+        }
     TArray<TSharedPtr<FJsonValue>> Entries;
     for (const FString& Category : Categories)
-        Entries.Add(MakeShared<FJsonValueArray>(
-            TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueString>(Category), MakeShared<FJsonValueNumber>(0)}));
+    {
+        const int32* Count = Of.Find(Category);
+        Entries.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{
+            MakeShared<FJsonValueString>(Category), MakeShared<FJsonValueNumber>(Count ? *Count : 0)}));
+    }
     auto Info = MakeShared<FJsonObject>();
     Info->SetNumberField(TEXT("AssetVersion"), double(Version));
     Info->SetArrayField(TEXT("ExploreRateActorNum"), Entries);

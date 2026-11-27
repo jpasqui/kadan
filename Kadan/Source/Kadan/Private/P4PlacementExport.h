@@ -23,10 +23,14 @@ struct FP4PlacementList
     TArray<FP4PlacementRow> Rows;
     // What the creator set that the rows do not hold, one line each, for the export's notices.
     TArray<FString> Told;
+    // How many of each exploration category the placed objects make, as core/explore_counts.h counts them: the
+    // rows' kinds, the creatures (TekiDay) and what the objects drop for sure. Only categories with some are named.
+    TMap<FString, int32> Counts;
 };
 
 // Builds the list for the gameplay objects placed in the edits of MapPackage. Each row names its class by
-// path, takes the actor's place, team and generator settings, and gets a placement number of the mod's own.
+// path, takes the actor's place, team and generator settings, what it counts for in exploration, and gets a
+// placement number of the mod's own.
 // A blob is written only when the creator changed one of its options, in full, from the actor's values.
 KADAN_API bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
     const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error);

@@ -856,8 +856,26 @@ bool FP4ExportRun::BuildDestinations()
         if (!AreaAssets.Last()->Create(Plan, Template.CountsVersion, Error))
             return Fail(Plan.Id + TEXT(": ") + Error);
         for (const FP4NewAreaBuild& Build : Plan.Builds)
+        {
+            const int32 Lists = PlacementLists.Num();
             if (!BuildDestinationPlacements(Build.World, Build.Sublevels, FPackageName::GetLongPackagePath(Build.ScenePackage)))
                 return false;
+            if (PlacementLists.Num() == Lists)
+                continue;
+            // The build's counts: what its placement list makes (core/explore_counts.h), so the area's exploration
+            // reaches its end when the player has found it all.
+            const TMap<FString, int32>& Counts = PlacementLists.Last()->Counts;
+            UObject* Asset = FindObject<UObject>(nullptr, *P4ObjectPathOf(Build.CountsPackage));
+            if (!Asset || !P4WriteCounts(Asset, Template.CountsVersion, Counts, Error))
+                return Fail(Plan.Id + TEXT(": ") + (Asset ? Error : Build.CountsPackage + TEXT(" was not made.")));
+            TArray<FString> Parts;
+            for (const TPair<FString, int32>& Count : Counts)
+                Parts.Add(FString::Printf(TEXT("%d %s"), Count.Value,
+                    UTF8_TO_TCHAR(P4MapKit::ExploreCounts::Words(TCHAR_TO_UTF8(*Count.Key)).c_str())));
+            Parts.Sort();
+            Result.Told.Add(FString::Printf(TEXT("%s counts for exploration: %s."), *FPackageName::GetShortName(Build.World),
+                Parts.Num() ? *FString::Join(Parts, TEXT(", ")) : TEXT("nothing")));
+        }
     }
     return true;
 }

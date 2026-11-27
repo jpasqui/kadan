@@ -44,3 +44,6 @@ KADAN_API bool P4WriteGameScene(
 // Writes placement counts with every explore category at zero, as the game's counts assets hold them; the game
 // indexes each category without checking it. Version is the game's counts format version.
 KADAN_API bool P4WriteEmptyCounts(UObject* Counts, uint64 Version, FString& Error);
+// The same with how many of each category a level holds, by the category's name (Otakara, TekiDay); a category it
+// does not name is 0, and a name the game does not have is refused. core/explore_counts.h says what counts.
+KADAN_API bool P4WriteCounts(UObject* Counts, uint64 Version, const TMap<FString, int32>& Of, FString& Error);
