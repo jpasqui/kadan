@@ -160,8 +160,8 @@ bool FP4ExportRun::WriteManifest()
             Result.Told.Add(TEXT("The manifest declares your new treasures and creatures."));
         for (const FP4NewAreaPlan& Plan : AreaPlans)
             Result.Told.Add(FString::Printf(
-                TEXT("The area %s is declared with %d builds, each with its scene and placement counts made for it. Gameplay objects in its levels are not kept in the player's save yet, and the area opens only once a quest unlocks it."),
-                *Plan.Id, Plan.Builds.Num()));
+                TEXT("The area %s is declared, with its scene and placement counts made for it, and opens once the quest Kadan wrote for it ends."),
+                *Plan.Id));
         for (const FP4DandoriStagePlan& Plan : StagePlans)
             Result.Told.Add(FString::Printf(
                 TEXT("The Dandori stage %s is declared, with its scenes, starting Pikmin and menu entry made for it."),

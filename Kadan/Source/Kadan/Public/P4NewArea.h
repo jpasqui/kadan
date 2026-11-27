@@ -35,8 +35,8 @@ public:
     UPROPERTY(EditAnywhere, Category = "Area", meta = (ToolTip = "The name the area list and travel screens show."))
     FString DisplayName;
     UPROPERTY(EditAnywhere, Category = "Area",
-        meta = (ToolTip = "One level for each of the game's free areas the map is built for, named for its area: Area005_P, Area007_P, Area008_P or Area009_P. Name each sublevel so it contains the area's name, such as Area005_Ground. Building for all four lets the area run beside three other added areas."))
-    TArray<TSoftObjectPtr<UWorld>> Levels;
+        meta = (ToolTip = "The area's level, named for one number the game has no area of: Area005_P, Area007_P, Area008_P, Area009_P, or Area013_P to Area031_P. Name each sublevel so it contains the area's name, such as Area005_Ground. When another area has the number, Tsuchi gives yours another one as the game loads it."))
+    TSoftObjectPtr<UWorld> Level;
 
     UPROPERTY(EditAnywhere, Category = "Pictures", meta = (ToolTip = "The area's picture in the area list."))
     TSoftObjectPtr<UTexture2D> Preview;
@@ -108,7 +108,7 @@ struct KADAN_API FP4NewAreaPlan
     TArray<FP4NewAreaBuild> Builds;
     FString Entry; // the area's entry under "new_maps", JSON
     TArray<FP4NewAreaQuest> Quests;
-    FString NoQuest; // why the area has no quest, when it has none
+
 };
 
 // The object path of the game's DT_QuestEtc, the table an area's quest goes into.

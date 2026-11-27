@@ -341,7 +341,11 @@ void AddSureDropsOf(const UScriptStruct* Type, const void* Data, Explore::Totals
         Spawn ? CastField<FClassProperty>(Spawn->Struct->FindPropertyByName(TEXT("DropActor"))) : nullptr;
     const FIntProperty* Least = CastField<FIntProperty>(Type->FindPropertyByName(TEXT("MinNum")));
     const FFloatProperty* Ratio = CastField<FFloatProperty>(Type->FindPropertyByName(TEXT("DropRatio")));
+    const FArrayProperty* Conditions = CastField<FArrayProperty>(Type->FindPropertyByName(TEXT("DropConditions")));
     if (!Actor || !Least || !Ratio)
+        return;
+    // A drop with conditions may not come.
+    if (Conditions && FScriptArrayHelper(Conditions, Conditions->ContainerPtrToValuePtr<void>(Data)).Num() > 0)
         return;
     const void* Mini = Spawn->ContainerPtrToValuePtr<void>(Data);
     const UClass* Class = Cast<UClass>(Actor->GetObjectPropertyValue(Actor->ContainerPtrToValuePtr<void>(Mini)));
@@ -385,7 +389,7 @@ void CountPlaced(AActor* Actor, const FString& Kind, bool Teki, int32 Made, Expl
         if (Component)
             AddSureDrops(Component->GetClass(), Component, Drops, 0);
     for (const auto& Drop : Drops.Of)
-        Out.Add(Drop.first, Drop.second * Made);
+        Out.Add(Drop.first, Drop.second * (long long)Made);
 }
 
 // The drops of a value's fields get their generator numbers, in field order. Drops that are generators of their
@@ -478,7 +482,7 @@ FString P4PlacementIssue(const AActor* Actor)
 }
 
 bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error)
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore)
 {
     Out = FP4PlacementList();
     if (!IsInGameThread())
@@ -561,7 +565,7 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         FP4PlacementRow Told;
         Told.Actor = Actor->GetName();
         Told.Class = Class->GetPathName();
-        Told.Kind = ExploreKindOf(Class);
+        Told.Kind = Explore ? ExploreKindOf(Class) : FString();
         Told.Id = Id;
         Told.Transform = Actor->GetActorTransform();
         if (!CommonRow(Row, Id, Teki, Error))
@@ -750,7 +754,7 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         Out.Rows.Add(MoveTemp(Told));
     }
     for (const auto& Count : Totals.Of)
-        Out.Counts.Add(Wide(Count.first), int32(FMath::Min<long>(Count.second, MAX_int32)));
+        Out.Counts.Add(Wide(Count.first), int32(FMath::Min<long long>(Count.second, MAX_int32)));
     // The list asset of the map, holding the placement list.
     UPackage* MadeList = CreatePackage(*ListPackage);
     UObject* Holder = NewObject<UObject>(

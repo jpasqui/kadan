@@ -69,7 +69,7 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     UP4NewArea* Form = NewObject<UP4NewArea>(FormPackage, TEXT("NA_Course"), RF_Public | RF_Standalone);
     Form->ShortName = TEXT("course");
     Form->DisplayName = TEXT("Terrain Course");
-    Form->Levels.Add(Level.World);
+    Form->Level = Level.World;
     Form->Pikmin = {EP4AreaPikmin::Red, EP4AreaPikmin::Ice};
     Form->Treasures = 3;
     FAssetRegistryModule::AssetCreated(Form);
@@ -108,7 +108,7 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
         TestFalse(FString(What) + TEXT(" says what to change"), Why.IsEmpty());
         Undo();
     };
-    Refused(TEXT("An area without levels is refused"), [&] { Form->Levels.Reset(); }, [&] { Form->Levels.Add(Level.World); });
+    Refused(TEXT("An area without a level is refused"), [&] { Form->Level.Reset(); }, [&] { Form->Level = Level.World; });
     Refused(TEXT("A sublevel not named for the area is refused"),
         [&] { Level.Stream(Names.PackageRoot / TEXT("Maps/Lighting")); },
         [&] { Level.World->RemoveStreamingLevel(Level.World->GetStreamingLevels().Last()); });
@@ -143,13 +143,9 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
         !TestTrue(TEXT("The area is under its ID"), (*Maps)->TryGetObjectField(TEXT("course"), Entry)))
         return false;
     TestEqual(TEXT("The area's name"), (*Entry)->GetStringField(TEXT("name")), FString(TEXT("Terrain Course")));
-    const TArray<TSharedPtr<FJsonValue>>* Builds = nullptr;
-    if (TestTrue(TEXT("One build is declared"), (*Entry)->TryGetArrayField(TEXT("builds"), Builds) && Builds->Num() == 1))
-    {
-        const TSharedPtr<FJsonObject> First = (*Builds)[0]->AsObject();
-        TestEqual(TEXT("The build names the level"), First->GetStringField(TEXT("world")), WorldName);
-        TestEqual(TEXT("The build names the scene"), First->GetStringField(TEXT("scene")), Build.Scene);
-    }
+    TestFalse(TEXT("The entry has no builds, which Tsuchi refuses"), (*Entry)->HasField(TEXT("builds")));
+    TestEqual(TEXT("The entry names the level"), (*Entry)->GetStringField(TEXT("world")), WorldName);
+    TestEqual(TEXT("The entry names the scene"), (*Entry)->GetStringField(TEXT("scene")), Build.Scene);
     const TArray<TSharedPtr<FJsonValue>>* Kinds = nullptr;
     TestTrue(TEXT("The area list shows red and ice Pikmin"), (*Entry)->TryGetArrayField(TEXT("pikmin"), Kinds) &&
         Kinds->Num() == 2 && (*Kinds)[1]->AsString() == TEXT("ice"));
@@ -161,30 +157,33 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     if (TestTrue(TEXT("The manifest adds the area's quest to DT_QuestEtc"),
             Manifest->TryGetObjectField(TEXT("tables"), Tables) &&
             (*Tables)->TryGetObjectField(P4NewAreaQuestTablePath(), Quests) &&
-            (*Quests)->TryGetObjectField(RequestData.Mod.Id + TEXT(":unlock_course_area005"), Quest)))
+            (*Quests)->TryGetObjectField(RequestData.Mod.Id + TEXT(":unlock_course"), Quest)))
     {
         TestEqual(TEXT("The quest copies UnlockArea002"), (*Quest)->GetStringField(TEXT("from")), FString(TEXT("UnlockArea002")));
         const TSharedPtr<FJsonObject>* Waits = nullptr;
         const TSharedPtr<FJsonObject>* Ends = nullptr;
-        double Area = 0, After = -1;
+        double After = -1;
+        FString Area;
         TestTrue(TEXT("It waits for the quest the form names"),
             (*Quest)->TryGetObjectField(TEXT("JudgeEventNames"), Waits) &&
             (*Waits)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
             (*Waits)->GetObjectField(TEXT("entries"))->TryGetNumberField(TEXT("Main_02_Kira_Child_01"), After) && After == 0);
-        TestTrue(TEXT("It opens free area 5"),
+        TestTrue(TEXT("It opens the area by its map's ID, for Tsuchi to put in the number it gave"),
             (*Quest)->TryGetObjectField(TEXT("EndEventNames"), Ends) &&
             (*Ends)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
-            (*Ends)->GetObjectField(TEXT("entries"))->TryGetNumberField(TEXT("UnlockArea"), Area) && Area == 5);
+            (*Ends)->GetObjectField(TEXT("entries"))->TryGetStringField(TEXT("UnlockArea"), Area) &&
+            Area == RequestData.Mod.Id + TEXT(":course"));
     }
-    // An area built for two free areas gets no quest, as both would open.
+    // A level named for a number the game has an area of is refused.
     {
-        const FString SecondName = Names.PackageRoot / TEXT("Maps/Area007_P");
-        FAreaWorld Second(SecondName);
-        Form->Levels.Add(Second.World);
-        FP4NewAreaPlan Two;
-        TestTrue(TEXT("The two-build area plans: ") + Error, P4PlanNewArea(Form, RequestData.Mod, Two, Error));
-        TestTrue(TEXT("It has no quest, and says why"), !Two.Quests.Num() && Two.NoQuest.Contains(TEXT("more than one")));
-        Form->Levels.Pop();
+        const FString TakenName = Names.PackageRoot / TEXT("Maps/Area006_P");
+        FAreaWorld Taken(TakenName);
+        Form->Level = Taken.World;
+        FP4NewAreaPlan Refuse;
+        FString Why;
+        TestFalse(TEXT("A level for area 6 is refused"), P4PlanNewArea(Form, RequestData.Mod, Refuse, Why));
+        TestTrue(TEXT("The refusal names the free numbers: ") + Why, Why.Contains(TEXT("13 to 31")));
+        Form->Level = Level.World;
     }
     TestNull(TEXT("The generated scene is released after export"), FindPackage(nullptr, *Build.ScenePackage));
     return !HasAnyErrors();
@@ -298,7 +297,7 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     UP4NewArea* Form = NewObject<UP4NewArea>(FormPackage, TEXT("NA_Placed"), RF_Public | RF_Standalone);
     Form->ShortName = TEXT("placed");
     Form->DisplayName = TEXT("Placed Course");
-    Form->Levels.Add(Level.World);
+    Form->Level = Level.World;
     Form->Pikmin = {EP4AreaPikmin::Red};
     FAssetRegistryModule::AssetCreated(Form);
     ON_SCOPE_EXIT

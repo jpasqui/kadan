@@ -169,10 +169,12 @@ int main() {
         M = Riverbank();
         M.Difficulty = 6;
         CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty");
+        M.Difficulty = 0;
+        CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty");
         M.Difficulty = 3;
         CHECK(Plan(M, N, E));
-        M.Kind = Menu::TitleBattle; M.Area.clear();
-        CHECK(!Plan(M, N, E) && E.Code == "stage-difficulty-menu");
+        M.Kind = Menu::TitleBattle; M.Area.clear(); M.Difficulty = 0; // a title battle has no menu row
+        CHECK(Plan(M, N, E));
     }
     // The menu's time from the level's clock.
     CHECK(MenuSeconds(7, 0, false) == 420 && MenuSeconds(4, 30, false) == 270 && MenuSeconds(5, -1, false) == 300);

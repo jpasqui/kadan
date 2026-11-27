@@ -69,7 +69,7 @@ int main(int Count,char** Args) {
     C.Occupied={{7,"other.mod:floor"}}; CHECK(Refused("definition-map-slot-occupied")); C=OriginalContext;
     C.Occupied={{7,"example.authors:floor"}}; CHECK(Build(Mod,S,C,Out,E)); C=OriginalContext;
     S.Maps[0].Builds[0].Scene.Path=S.Maps[0].Builds[0].World.Path; CHECK(Refused("definition-map-build-name")); S=Original;
-    S.Maps[0].Builds.push_back(S.Maps[0].Builds[0]); CHECK(Refused("definition-map-slot")); S=Original;
+    S.Maps[0].Builds.push_back(S.Maps[0].Builds[0]); CHECK(Refused("definition-map-builds")); S=Original;
     S.Maps[0].MapRadar.Value.Limits.Value={{2,1,1,0}}; CHECK(Refused("definition-radar-limits")); S=Original;
     S.Maps[0].MapRadar.Value.Scale.Value=0; CHECK(Refused("definition-radar-number")); S=Original;
     S.Maps[0].Counts.Value.Treasures.Value=10001; CHECK(Refused("definition-integer")); S=Original;

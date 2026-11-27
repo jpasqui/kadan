@@ -152,6 +152,14 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     FStageLevel Level(Names.PackageRoot / TEXT("Stages/Pond_P"));
     if (!TestNotNull(TEXT("The stage's level is created"), Level.World))
         return false;
+    // The level's game rule, with the clock the menu shows.
+    UClass* RuleClass = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    AActor* Rule = RuleClass ? Level.World->SpawnActor(RuleClass) : nullptr;
+    FStructProperty* Settings = RuleClass ? FindFProperty<FStructProperty>(RuleClass, TEXT("GameSettings")) : nullptr;
+    FFloatProperty* Minutes = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Minutes")) : nullptr;
+    if (!TestTrue(TEXT("A game rule with a clock is placed"), Rule && Minutes))
+        return false;
+    Minutes->SetPropertyValue_InContainer(Settings->ContainerPtrToValuePtr<void>(Rule), 7.f);
     UPackage* FormPackage = CreatePackage(*(Names.PackageRoot / TEXT("Stages/DS_Pond")));
     UP4DandoriStage* Form = NewObject<UP4DandoriStage>(FormPackage, TEXT("DS_Pond"), RF_Public | RF_Standalone);
     Form->Menu = EP4DandoriMenu::Challenge;
@@ -228,6 +236,8 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
         TestTrue(TEXT("The menu row has the stage's FixedNum"),
             MenuRows.Contains(FString::Printf(TEXT("\"FixedNum\":%d"), P4DandoriStageFixedNum(Plan.Key))));
         TestTrue(TEXT("The menu recommends the form's Pikmin"), MenuRows.Contains(TEXT("\"RecommendPikmin\":30")));
+        TestTrue(TEXT("The menu shows the level's clock"), MenuRows.Contains(TEXT("\"Timer\":420")));
+        TestTrue(TEXT("The menu shows the form's difficulty"), MenuRows.Contains(TEXT("\"Difiiculity\":1")));
         FP4DandoriStageAssets Again;
         FString Busy;
         TestFalse(TEXT("A second set can't take the same paths"), Again.Create(Form, Plan, 1, Menu, Busy));

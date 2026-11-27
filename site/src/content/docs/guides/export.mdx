@@ -220,9 +220,8 @@ in that mod so your export refers to its content through the dependency.
 
 :::caution[WIP]
 Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
-the game only once a quest unlocks it. Kadan writes that quest for an area built for one free area,
-and Tsuchi adds it on game version 1.1.1 only. An area built for more than one free area gets no
-quest yet.
+the game only once a quest unlocks it. Kadan writes that quest, and Tsuchi adds it on game version
+1.1.1 only.
 :::
 
 Follow [Create a map](/guides/create-a-map/) to build the area's levels. To declare the area,
@@ -231,9 +230,11 @@ right-click in your mod's content folder and choose **Miscellaneous > New area**
 - **Short name**: a lowercase ID for the area, such as `course`. Other mods and `story.travel` name the
   area by your mod's ID and this one, such as `example.course:course`.
 - **Display name**: the name the area list and travel screens show.
-- **Levels**: one level for each of the game's free areas the map is built for, named for its area:
-  `Area005_P`, `Area007_P`, `Area008_P` or `Area009_P`. Name each sublevel so it contains the area's
-  name, such as `Area005_Ground`. A map built for all four can run beside three other added areas.
+- **Level**: the area's level, named for one number the game has no area of: `Area005_P`,
+  `Area007_P`, `Area008_P`, `Area009_P`, or `Area013_P` to `Area031_P`. Name each sublevel so it
+  contains the area's name, such as `Area005_Ground`. When another added area already has that
+  number, Tsuchi gives yours another one as the game loads it, so you build it only once. Build each
+  area of your mod for a different number.
 - **Preview** and **Radar**: the area list's picture, and the radar's picture with its size and place.
 - **Pikmin**, **Treasures**, **Castaways** and **Flarlic**: what the area list shows. Leave a total at
   -1 to leave it out.
@@ -243,12 +244,14 @@ right-click in your mod's content folder and choose **Miscellaneous > New area**
   game's `UnlockArea002`, and adds it to `DT_QuestEtc` in `mod.json`'s `tables`.
 
 You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
-for each level when you export. The counts are what the game measures the area's exploration
+when you export. The counts are what the game measures the area's exploration
 against. Kadan counts what you placed in the level: treasures, castaways, Onion items, gold nugget
 and bridge stations, creatures, and the treasures that a creature or an object always drops. A drop
 that may not come isn't counted. Kadan leaves holes uncounted. When the export ends, it lists
-each level's counts. Add the area to your mod's selection. Kadan includes its levels and
-the sublevels they stream, and **Review export** says what to change.
+the level's counts. Treasures you add to one of the game's own maps don't count toward its
+exploration, as the game's totals for that map stay as they are. Add the area to your mod's
+selection. Kadan includes its level and the sublevels it streams, and **Review export** says what
+to change.
 
 ## Dandori stages
 
@@ -275,7 +278,7 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
   the same unless you give them other Pikmin.
 - **Recommended Pikmin**: the number the challenge menu recommends, or 0 to keep the stage you start
   from.
-- **Difficulty**: the difficulty the menu shows, from 1 to 5, or 0 to keep the stage you start from.
+- **Difficulty**: the difficulty the menu shows, from 1 to 5.
 - **Medals**: for a challenge, the score that earns each of the bronze, silver and gold medals. The
   game's own challenges ask from 120 to 300 for gold. Leave all three at 0 to give the challenge no
   medal scores of its own.
@@ -283,7 +286,7 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
 Your level holds the stage's game rule and its clock, as the game's own stages do. Import the map of
 the stage you start from, and copy its game rule actor and start points into your level. To change
 how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds** under
-**Game Settings**. The menu shows that time, and a challenge's medals go to that game rule actor
+**Game Settings**. A challenge or a Corgwin battle needs that clock, as its menu shows it. The menu shows that time, and a challenge's medals go to that game rule actor
 when you export.
 
 You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them

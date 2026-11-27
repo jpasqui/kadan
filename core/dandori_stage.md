@@ -64,9 +64,9 @@ world, and the game opens the floor scene's fixed level (agreed with the Tsuchi 
 - The game's stage rows (`CaveSP003`) leave `Timer` and `Difiiculity` at 0. They are in rows named after each
   stage's world: `Cave029_F00_P` (the level `CaveSP003_F00` opens) has `Timer` 420 and difficulty 2. Tsuchi's
   `ui_lookup` gives a mod stage's one row for both its key and its world's name, so Kadan writes both values
-  into that row: `Timer` from the level's game rule (`GameSettings.Minutes` times 60 plus `Seconds`, skipped
-  when `bDisableTimer` is set or the minutes are -1, as the game's rule Blueprints have them), and
-  `Difiiculity` from the form (0 keeps the stock row's).
+  into that row: `Timer` from the level's game rule (`GameSettings.Minutes` times 60 plus `Seconds`), and
+  `Difiiculity` from the form, 1 to 5. A hub stage whose level has no game rule with a clock (`bDisableTimer`
+  set, or minutes at -1 as the game's rule Blueprints have them) is refused.
 - Medals are rows of `/Game/Carrot4/Core/Cave/CaveOtakaraCollectRankTable` (`CaveOtakaraCollectRank`: `Gold`,
   `Silver`, `Copper`), named after the world: `Cave029_F00_P` takes 220, 190 and 160. 106 rows, gold from 30 to
   1800. `BP_CarrotGameRuleStoryCaveOtakaraCollect` names the table in its `CaveOtakaraCollectRankTable`, a field

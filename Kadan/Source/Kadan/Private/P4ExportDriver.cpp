@@ -180,8 +180,6 @@ bool FP4ExportRun::ReadDeclarations()
     // The quests that open the areas, beside the creator's own changes to the game's quest table.
     for (const FP4NewAreaPlan& Plan : AreaPlans)
     {
-        if (!Plan.NoQuest.IsEmpty())
-            Result.Told.Add(Plan.Id + TEXT(": ") + Plan.NoQuest);
         if (!Plan.Quests.Num())
             continue;
         const FString QuestTable = P4NewAreaQuestTablePath();
@@ -363,7 +361,7 @@ bool FP4ExportRun::BuildDestinationPlacements(
         return true;
     PlacementLists.Add(MakeUnique<FP4PlacementList>());
     FP4PlacementList& Placements = *PlacementLists.Last();
-    if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error))
+    if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, true))
         return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
     if (!PlacedClassesShip(Placements))
         return false;
@@ -1074,6 +1072,8 @@ bool FP4ExportRun::CookOwnPackages()
                 FP4LeaveOutOfSave Leave(Left ? *Left : TArray<TWeakObjectPtr<AActor>>());
                 // A challenge's game rule names the stage's medal table in the cooked level only.
                 const auto* Medal = MedalTables.Find(Package);
+                if (Medal && !Medal->Key.IsValid())
+                    return Fail(Package + TEXT(" lost the game rule that names its challenge's medals. Export again."));
                 FP4PointRuleAtMedals Point(Medal ? Medal->Key.Get() : nullptr, Medal ? Medal->Value : nullptr);
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)

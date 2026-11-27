@@ -83,9 +83,9 @@ public:
             EditCondition = "Menu == EP4DandoriMenu::Challenge"))
     int32 RecommendedPikmin = 0;
     UPROPERTY(EditAnywhere, Category = "Menu",
-        meta = (ToolTip = "The difficulty the menu shows, from 1 to 5. Leave it at 0 to keep the stage you start from. The menu's time is the clock of your level's game rule.",
-            ClampMin = "0", ClampMax = "5", EditCondition = "Menu != EP4DandoriMenu::TitleBattle"))
-    int32 Difficulty = 0;
+        meta = (ToolTip = "The difficulty the menu shows, from 1 to 5. The menu's time is the clock of your level's game rule.",
+            ClampMin = "1", ClampMax = "5", EditCondition = "Menu != EP4DandoriMenu::TitleBattle"))
+    int32 Difficulty = 1;
 
     UPROPERTY(EditAnywhere, Category = "Medals",
         meta = (ToolTip = "The score that earns the bronze medal. Leave all three at 0 to give the challenge no medal scores of its own.",

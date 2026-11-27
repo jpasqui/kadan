@@ -107,11 +107,11 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
     TArray<TArray<FString>> Streamed;
-    for (const TSoftObjectPtr<UWorld>& Level : Form->Levels)
     {
+        const TSoftObjectPtr<UWorld>& Level = Form->Level;
         const FSoftObjectPath Path = Level.ToSoftObjectPath();
         if (Path.IsNull() || !Path.GetSubPathString().IsEmpty())
-            return Fail(Error, TEXT("Choose the area's level in each of its build slots, or remove the empty slot."));
+            return Fail(Error, TEXT("Choose the area's level."));
         UWorld* World = Level.LoadSynchronous();
         if (!World || !World->PersistentLevel)
             return Fail(Error, TEXT("Save the area's level ") + FPackageName::GetShortName(Path.GetLongPackageName()) +
@@ -158,15 +158,13 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     if (!Area::Plan(In, Builds, Why))
         return Fail(Error, Wide(Why.Message));
     std::vector<Area::Quest> Quests;
-    std::string NoQuest;
-    if (!Area::Quests(In, Builds, Quests, NoQuest, Why))
+    if (!Area::Quests(In, Quests, Why))
         return Fail(Error, Wide(Why.Message));
     FP4NewAreaPlan Plan;
     Plan.Id = Form->ShortName;
     Plan.Entry = Wide(Area::Entry(In, Builds));
     for (const Area::Quest& Quest : Quests)
         Plan.Quests.Add({Wide(Quest.Row), Wide(Quest.Json)});
-    Plan.NoQuest = Wide(NoQuest);
     for (const Area::Build& B : Builds)
     {
         FP4NewAreaBuild Build;
@@ -236,11 +234,11 @@ bool P4IsNewAreaLevel(const UWorld* World, const FString& PackageRoot)
     {
         if (!IsValid(Form) || !Form->GetOutermost()->GetName().StartsWith(PackageRoot + TEXT("/")))
             return false;
-        for (const TSoftObjectPtr<UWorld>& Level : Form->Levels)
         {
+            const TSoftObjectPtr<UWorld>& Level = Form->Level;
             const FSoftObjectPath Path = Level.ToSoftObjectPath();
             if (Path.IsNull())
-                continue;
+                return false;
             if (Path.GetLongPackageName() == Package)
                 return true;
             const UWorld* Build = Level.Get() ? Level.Get() : Level.LoadSynchronous();

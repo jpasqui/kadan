@@ -121,7 +121,7 @@ lighting, rebuild the affected data before you export again.
 
 ## Area
 
-Set the area's display name and include each world/scene pair as a build. You can also give the
+Set the area's display name and its world and scene. You can also give the
 area a preview texture and a radar texture. The radar's size is the width of the pictured world
 in centimeters, and its offset and rotation align the picture with your level.
 
@@ -131,7 +131,7 @@ white, and ice Pikmin. The declared totals help the area list display your area,
 scene's counts and the save determine placements and collected progress.
 
 Kadan writes the area under `new_maps` in your mod's `mod.json`. For example, a minimal declaration
-for one build is:
+is:
 
 ```json
 {
@@ -141,10 +141,8 @@ for one build is:
   "new_maps": {
     "course": {
       "name": "Terrain Course",
-      "builds": [{
-        "world": "/Game/Mods/example_course/Maps/Area005_P",
-        "scene": "/Game/Mods/example_course/Maps/SD_Area005.SD_Area005"
-      }]
+      "world": "/Game/Mods/example_course/Maps/Area005_P",
+      "scene": "/Game/Mods/example_course/Maps/SD_Area005.SD_Area005"
     }
   }
 }

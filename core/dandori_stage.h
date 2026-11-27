@@ -19,7 +19,7 @@ struct Input {
     std::string World;       // the stage's persistent level, a package path
     std::string Area;        // hub stages: the area whose story record keeps the stage's results, Area000_P or mod:map
     std::vector<std::string> Sublevels; // package paths of the world's sublevels
-    int Difficulty = 0;      // hub stages: the menu's difficulty, 1 to 5, or 0 to keep the stock stage's
+    int Difficulty = 1;      // hub stages: the menu's difficulty, 1 to 5
     long Bronze = 0, Silver = 0, Gold = 0; // challenges: the score each medal takes, or all 0 for none
 };
 
@@ -180,10 +180,10 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
             return Fail(E, "stage-sublevel", "The stage's level streams the sublevel " + Leaf(Sublevel) + " twice.");
     }
 
-    if (In.Difficulty < 0 || In.Difficulty > 5)
-        return Fail(E, "stage-difficulty", "Give the stage a difficulty from 1 to 5, or 0 to keep the stage you start from.");
-    if (In.Difficulty && In.Kind == Menu::TitleBattle)
-        return Fail(E, "stage-difficulty-menu", "A title-screen battle has no menu entry. Set its difficulty to 0.");
+    // The game's stage rows leave the difficulty at 0 and keep it in a row named after the stage's level, so a
+    // hub stage's own row needs one.
+    if (In.Kind != Menu::TitleBattle && (In.Difficulty < 1 || In.Difficulty > 5))
+        return Fail(E, "stage-difficulty", "Give the stage a difficulty from 1 to 5.");
     const bool Medals = In.Bronze || In.Silver || In.Gold;
     if (Medals && In.Kind != Menu::Challenge)
         return Fail(E, "stage-medals-menu", "Only Jin's Dandori Challenges give medals. Set the medal scores to 0.");

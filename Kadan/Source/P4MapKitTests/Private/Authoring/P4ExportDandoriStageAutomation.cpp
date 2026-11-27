@@ -2,6 +2,12 @@
 #include "P4ExportDriverTestShared.h"
 #include "P4DandoriStage.h"
 #include "P4DandoriStageAssets.h"
+#include "P4ExportWork.h"
+#include "P4GameNames.h"
+#include "Engine/DataTable.h"
+#include "HAL/FileManager.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/StructOnScope.h"
 
 namespace
 {
@@ -137,6 +143,129 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
             TestTrue(TEXT("The refusal says to import DT_UICaveInfo: ") + Why, Why.Contains(TEXT("DT_UICaveInfo")));
         }
     }
+    return !HasAnyErrors();
+}
+
+// A Jin's Dandori Challenge exported with medal scores: the menu row takes the level's clock and the form's
+// difficulty, the medal table ships with one row named after the level, the cooked level's game rule names that
+// table, and the creator's level keeps the table its rule named before.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportDandoriChallengeTest, "P4MapKit.Export.DandoriChallenge",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UScriptStruct* MenuRow = FindObject<UScriptStruct>(nullptr, *(Game + TEXT("UICaveInfoTable")));
+    UClass* RuleClass = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    if (!MenuRow || !RuleClass)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FP4ExportModRequest RequestData;
+    FP4ModNames Names;
+    if (!Request(*this, TEXT("test.dandorichallenge"), TEXT("Dandori challenge"), RequestData, Names))
+        return false;
+
+    // The game's menu table: the project's, or one made here at the game's path with the stock row.
+    const FString MenuPackageName = TEXT("/Game/Carrot4/Core/Cave/DT_UICaveInfo");
+    UPackage* MadeMenuPackage = nullptr;
+    UDataTable* MadeMenu = nullptr;
+    if (!FPackageName::DoesPackageExist(MenuPackageName) && !FindPackage(nullptr, *MenuPackageName))
+    {
+        MadeMenuPackage = CreatePackage(*MenuPackageName);
+        MadeMenu = NewObject<UDataTable>(MadeMenuPackage, TEXT("DT_UICaveInfo"), RF_Public | RF_Standalone);
+        MadeMenu->RowStruct = MenuRow;
+        FStructOnScope Row(MenuRow);
+        MadeMenu->AddRow(TEXT("CaveSP003"), *reinterpret_cast<const FTableRowBase*>(Row.GetStructMemory()));
+    }
+    ON_SCOPE_EXIT
+    {
+        if (!MadeMenu)
+            return;
+        MadeMenu->ClearFlags(RF_Public | RF_Standalone);
+        MadeMenuPackage->SetDirtyFlag(false);
+        MadeMenuPackage->MarkPendingKill();
+    };
+
+    const FString WorldName = Names.PackageRoot / TEXT("Stages/Grove_P");
+    FStageWorld Level(WorldName);
+    if (!TestNotNull(TEXT("The stage's level is created"), Level.World))
+        return false;
+    AActor* Rule = Level.World->SpawnActor(RuleClass);
+    FStructProperty* Settings = FindFProperty<FStructProperty>(RuleClass, TEXT("GameSettings"));
+    FFloatProperty* Minutes = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Minutes")) : nullptr;
+    FFloatProperty* Seconds = Settings ? FindFProperty<FFloatProperty>(Settings->Struct, TEXT("Seconds")) : nullptr;
+    FObjectPropertyBase* MedalField = P4GameRuleMedalField(Rule);
+    if (!TestTrue(TEXT("A game rule with a clock and a medal table is placed"), Rule && Minutes && Seconds && MedalField))
+        return false;
+    Minutes->SetPropertyValue_InContainer(Settings->ContainerPtrToValuePtr<void>(Rule), 5.f);
+    Seconds->SetPropertyValue_InContainer(Settings->ContainerPtrToValuePtr<void>(Rule), 0.f);
+    UObject* RuleTableBefore = MedalField->GetObjectPropertyValue_InContainer(Rule);
+
+    const FString FormName = Names.PackageRoot / TEXT("Stages/DS_Grove");
+    UPackage* FormPackage = CreatePackage(*FormName);
+    UP4DandoriStage* Form = NewObject<UP4DandoriStage>(FormPackage, TEXT("DS_Grove"), RF_Public | RF_Standalone);
+    Form->Menu = EP4DandoriMenu::Challenge;
+    Form->ShortName = TEXT("grove");
+    Form->DisplayName = TEXT("Grove");
+    Form->Level = Level.World;
+    Form->From = TEXT("CaveSP003");
+    Form->Area = TEXT("Area001_P");
+    Form->Difficulty = 3;
+    Form->BronzeScore = 90;
+    Form->SilverScore = 120;
+    Form->GoldScore = 150;
+    FAssetRegistryModule::AssetCreated(Form);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(Form);
+        Form->ClearFlags(RF_Public | RF_Standalone);
+        FormPackage->SetDirtyFlag(false);
+        FormPackage->MarkPendingKill();
+    };
+    FP4DandoriStagePlan Plan;
+    FString Error;
+    if (!TestTrue(TEXT("The challenge plans: ") + Error, P4PlanDandoriStage(Form, RequestData.Mod, Plan, Error)))
+        return false;
+    FP4ExportRoot Root;
+    Root.Path = FormName;
+    RequestData.Roots.Add(Root);
+    FP4ExportModResult Exported;
+    if (!TestTrue(TEXT("The challenge exports"), P4ExportMod(RequestData, Exported, Error)))
+    {
+        AddError(Error);
+        for (const FString& Refused : Exported.Refused)
+            AddError(Refused);
+        return false;
+    }
+    for (const FString& Package : {WorldName, Plan.MenuPackage, Plan.MedalsPackage})
+        TestTrue(TEXT("Ships ") + Package, Exported.Packages.Contains(Package));
+    TestTrue(TEXT("The creator's level keeps its rule's table"),
+        MedalField->GetObjectPropertyValue_InContainer(Rule) == RuleTableBefore);
+
+    // The cooked level names the medal table; the cooked menu row names nothing new.
+    const FString Working = P4ExportWorkingDirectory(RequestData.OutputDirectory, RequestData.WorkDirectory,
+        RequestData.Mod.Id, {FPaths::ProjectSavedDir(), FPaths::ProjectContentDir()});
+    TArray<FString> Found;
+    IFileManager::Get().FindFilesRecursive(Found, *(Working / TEXT("cooked")), TEXT("Grove_P.umap"), true, false);
+    std::vector<std::string> Cooked;
+    if (TestEqual(TEXT("The level is cooked once"), Found.Num(), 1) && TestTrue(TEXT("Its names read"), CookedNames(Found[0], Cooked)))
+    {
+        const std::string Table = TCHAR_TO_UTF8(*Plan.MedalsPackage);
+        TestTrue(TEXT("The cooked level names the stage's medal table"), Has(Cooked, Table.c_str()));
+    }
+
+    const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
+    const TSharedPtr<FJsonObject>* Stages = nullptr;
+    const TSharedPtr<FJsonObject>* Entry = nullptr;
+    if (TestTrue(TEXT("The manifest declares the challenge"), Manifest.IsValid() &&
+            Manifest->TryGetObjectField(TEXT("new_stages"), Stages) && (*Stages)->TryGetObjectField(TEXT("grove"), Entry)))
+    {
+        TestEqual(TEXT("A challenge"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("challenge")));
+        TestEqual(TEXT("Eight members, as Tsuchi takes for a hub stage"), (*Entry)->Values.Num(), 8);
+    }
+    Rule->Destroy();
     return !HasAnyErrors();
 }
 #endif

@@ -37,7 +37,7 @@ Its day objects list has 3, 10, 7 and 2 rows of those kinds.
 - **Drops.** Cave033_F00 counts 2 treasures and has 1 treasure row. The other is a jelly's drop: a `GCrushJelly_M`'s
   AI blob drops `GOtaMatDollLB` with `MinNum` 1, `MaxNum` 1, `DropRatio` 1 and `bRegistGenerator` set.
   A drop is a `DropItemParameter`: its class is `SpawnMiniInfo.DropActor`. Kadan counts a drop of a class that
-  counts, `MinNum` times, when its `DropRatio` is 1 or more.
+  counts, `MinNum` times, when its `DropRatio` is 1 or more and it has no `DropConditions`.
 - The 4 treasures Area001 counts beyond its 10 rows are taken to be drops too. They were not decoded.
 - Every kind is in the asset, at 0 when there is none. The game reads each without checking it.
 
@@ -47,3 +47,5 @@ Its day objects list has 3, 10, 7 and 2 rows of those kinds.
 - Survivor classes outside the lists read (`GSurvivorLouie`, `GSurvivorOlimar`) are taken by their folder.
 - A creature dropped by another (a drop that is a creature) is not counted.
 - Dandori stages keep their objects in their level and write zero counts. Stages are not explored.
+- Only a new area's placement list names kinds. The rows Kadan adds to a game map's list count for nothing,
+  as that map's counts asset stays the game's.

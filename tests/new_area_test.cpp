@@ -9,8 +9,7 @@ static Input Course() {
     In.Id = "course";
     In.Name = "Terrain Course";
     In.PackageRoot = "/Game/Mods/example_course";
-    In.Builds = {{"/Game/Mods/example_course/Maps/Area007_P", {"/Game/Mods/example_course/Maps/Area007_Ground"}},
-                 {"/Game/Mods/example_course/Maps/Area005_P", {"/Game/Mods/example_course/Maps/Sublevels/Area005_Ground"}}};
+    In.Builds = {{"/Game/Mods/example_course/Maps/Area005_P", {"/Game/Mods/example_course/Maps/Sublevels/Area005_Ground"}}};
     In.Preview = "/Game/Mods/example_course/UI/T_Course.T_Course";
     In.Map.Texture = "/Game/Mods/example_course/UI/T_CourseRadar.T_CourseRadar";
     In.Map.Size = {true, 12000};
@@ -20,23 +19,26 @@ static Input Course() {
     return In;
 }
 static bool Has(const std::string& Text, const std::string& Part) { return Text.find(Part) != std::string::npos; }
+static std::string& Json0() { static std::string J; return J; }
+static std::vector<std::vector<Build>>& Planned0() { static std::vector<std::vector<Build>> P; return P; }
 
 int main() {
     std::vector<Build> B;
     Refusal E;
     Input In = Course();
     CHECK(Plan(In, B, E));
-    CHECK(B.size() == 2 && B[0].Area == 5 && B[1].Area == 7); // in slot order
+    CHECK(B.size() == 1 && B[0].Area == 5);
     CHECK(B[0].WorldPackage == "/Game/Mods/example_course/Maps/Area005_P");
     CHECK(B[0].World == "/Game/Mods/example_course/Maps/Area005_P.Area005_P");
     CHECK(B[0].Scene == "/Game/Mods/example_course/Areas/course/Area005/SD_Area005.SD_Area005");
-    CHECK(B[1].Counts == "/Game/Mods/example_course/Areas/course/Area007/APN_Area007_P.APN_Area007_P");
-    CHECK(B[1].Token == "Area007");
+    CHECK(B[0].Counts == "/Game/Mods/example_course/Areas/course/Area005/APN_Area005_P.APN_Area005_P");
+    CHECK(B[0].Token == "Area005");
     const std::string J = Entry(In, B);
     // The add-a-map.md example, as Kadan writes it.
     CHECK(Has(J, "\"name\":\"Terrain Course\""));
-    CHECK(Has(J, "\"builds\":[{\"world\":\"/Game/Mods/example_course/Maps/Area005_P\",\"scene\":"
-                 "\"/Game/Mods/example_course/Areas/course/Area005/SD_Area005.SD_Area005\"},{\"world\":"));
+    CHECK(Has(J, "{\"name\":\"Terrain Course\",\"world\":\"/Game/Mods/example_course/Maps/Area005_P\",\"scene\":"
+                 "\"/Game/Mods/example_course/Areas/course/Area005/SD_Area005.SD_Area005\","));
+    CHECK(!Has(J, "builds"));
     CHECK(Has(J, "\"radar\":{\"texture\":\"/Game/Mods/example_course/UI/T_CourseRadar.T_CourseRadar\",\"size\":12000}"));
     CHECK(Has(J, "\"pikmin\":[\"red\",\"ice\"]"));
     CHECK(Has(J, "\"totals\":{\"treasures\":3,\"flarlic\":1}"));
@@ -65,15 +67,18 @@ int main() {
     In = Course(); In.Builds = {}; CHECK(Refused(In, "area-builds"));
     In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Area006_P", {}}}; CHECK(Refused(In, "area-slot"));
     In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Course_P", {}}}; CHECK(Refused(In, "area-slot"));
-    In = Course(); In.Builds = {{"/Game/Mods/example_course/A/Area005_P", {}}, {"/Game/Mods/example_course/B/Area005_P", {}}}; CHECK(Refused(In, "area-slot"));
+    In = Course(); In.Builds = {{"/Game/Mods/example_course/A/Area005_P", {}}, {"/Game/Mods/example_course/B/Area007_P", {}}}; CHECK(Refused(In, "area-builds"));
+    In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Area012_P", {}}}; CHECK(Refused(In, "area-slot"));
+    In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Area032_P", {}}}; CHECK(Refused(In, "area-slot"));
     In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Area005_P", {"/Game/Mods/example_course/Maps/Ground"}}}; CHECK(Refused(In, "area-sublevel-name"));
     In = Course(); In.Builds = {{"/Game/Mods/example_course/Maps/Area005_P", {"/Game/Mods/example_course/Maps/Area007_Ground"}}}; CHECK(Refused(In, "area-sublevel-name"));
     In = Course(); In.Builds = {{"/Game/Mods/other/Area005_P", {}}}; CHECK(Refused(In, "area-level-folder"));
     In = Course(); In.Builds = {{"", {}}}; CHECK(Refused(In, "area-level"));
-    In = Course();
-    In.Builds = {{"/Game/Mods/example_course/M/Area005_P", {}}, {"/Game/Mods/example_course/M/Area007_P", {}},
-                 {"/Game/Mods/example_course/M/Area008_P", {}}, {"/Game/Mods/example_course/M/Area009_P", {}}};
-    CHECK(Plan(In, B, E) && B.size() == 4 && B[3].Token == "Area009");
+    for (const char* Free : {"Area007_P", "Area008_P", "Area009_P", "Area013_P", "Area031_P"}) {
+        In = Course();
+        In.Builds = {{std::string("/Game/Mods/example_course/M/") + Free, {}}};
+        CHECK(Plan(In, B, E) && B.size() == 1 && B[0].Token + "_P" == Free);
+    }
     In = Course(); In.Id = "Course"; CHECK(Refused(In, "area-id"));
     In = Course(); In.Name = ""; CHECK(Refused(In, "area-name"));
     In = Course(); In.Name = std::string(161, 'x'); CHECK(Refused(In, "area-name"));
@@ -93,29 +98,32 @@ int main() {
     In = Course(); In.Explore = false; CHECK(Refused(In, "area-menus"));
     In = Course(); In.PackageRoot = "/Game/Mods/example.course"; CHECK(Refused(In, "area-folder"));
 
-    // The quest that opens the area: Tsuchi's whole-map form, one row for an area with one build.
+    // The quest that opens the area: Tsuchi's whole-map form, naming the map's ID where the area's number goes.
     {
         std::vector<Quest> Q;
-        std::string Why;
         In = Course();
-        CHECK(Plan(In, B, E) && Quests(In, B, Q, Why, E) && Q.empty() && Has(Why, "more than one free area"));
-        In.Builds.pop_back();
-        CHECK(Plan(In, B, E) && B.size() == 1 && B[0].Area == 7);
-        CHECK(Quests(In, B, Q, Why, E) && Q.size() == 1 && Why.empty());
-        CHECK(Q[0].Row == "example.course:unlock_course_area007");
+        CHECK(Quests(In, Q, E) && Q.size() == 1);
+        CHECK(Q[0].Row == "example.course:unlock_course");
         CHECK(Q[0].Json == "{\"from\":\"UnlockArea002\",\"JudgeEventNames\":{\"entries\":{\"Main_02_Kira_Child_01\":0}},"
-                           "\"EndEventNames\":{\"entries\":{\"UnlockArea\":7}}}");
+                           "\"EndEventNames\":{\"entries\":{\"UnlockArea\":\"example.course:course\"}}}");
         In.OpensAfter = "Main_03_Kira";
-        CHECK(Quests(In, B, Q, Why, E) && Has(Q[0].Json, "{\"Main_03_Kira\":0}"));
+        CHECK(Quests(In, Q, E) && Has(Q[0].Json, "{\"Main_03_Kira\":0}"));
         In.OpensAfter = "Main 03\"";
-        CHECK(!Quests(In, B, Q, Why, E) && E.Code == "area-opens-after");
+        CHECK(!Quests(In, Q, E) && E.Code == "area-opens-after");
         In.OpensAfter.clear();
-        CHECK(!Quests(In, B, Q, Why, E) && E.Code == "area-opens-after");
+        CHECK(!Quests(In, Q, E) && E.Code == "area-opens-after");
+        In = Course();
+        In.Id = std::string(40, 'a');
+        CHECK(Quests(In, Q, E) && Q[0].Row.size() - In.ModId.size() - 1 == 47);
+        In.Id = std::string(41, 'a');
+        CHECK(!Quests(In, Q, E) && E.Code == "area-id-length");
         CHECK(std::string(kQuestTable) == "/Game/Carrot4/Core/Quest/DT_QuestEtc.DT_QuestEtc");
     }
 
     std::vector<Input> Areas{Course(), Course()};
     Areas[1].Id = "garden";
+    CHECK(!Section(Areas, Json0(), Planned0(), E) && E.Code == "area-number-twice");
+    Areas[1].Builds = {{"/Game/Mods/example_course/Maps/Area007_P", {}}};
     std::string Json;
     std::vector<std::vector<Build>> Planned;
     CHECK(Section(Areas, Json, Planned, E) && Planned.size() == 2 && Json.find("{\"course\":{") == 0 && Has(Json, ",\"garden\":{"));

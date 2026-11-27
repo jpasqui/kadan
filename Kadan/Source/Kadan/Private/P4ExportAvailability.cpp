@@ -182,10 +182,8 @@ FP4ExportAvailability AssetAvailability(
         if (P4PlanNewArea(NewArea, Mod, Plan, Result.Reason))
         {
             Result.Route = EP4ExportAssetRoute::CreatorContent;
-            Result.Reason = TEXT("The area is declared in the manifest. Export makes each build's scene and placement counts");
-            Result.Reason += Plan.Quests.Num()
-                ? TEXT(", and the quest that opens it, on game version 1.1.1.")
-                : TEXT(". ") + Plan.NoQuest;
+            Result.Reason = TEXT(
+                "The area is declared in the manifest. Export makes its scene and placement counts, and the quest that opens it, on game version 1.1.1.");
         }
         return Result;
     }

@@ -111,7 +111,8 @@ bool P4PlanDandoriStage(
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
     In.Area = Utf8(Form->Area);
-    In.Difficulty = Form->Difficulty;
+    if (Form->Menu != EP4DandoriMenu::TitleBattle)
+        In.Difficulty = Form->Difficulty;
     if (Form->Menu == EP4DandoriMenu::Challenge)
     {
         In.Bronze = Form->BronzeScore;

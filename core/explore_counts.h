@@ -102,13 +102,13 @@ inline std::string Words(const std::string& Kind)
 // How many of each kind a level holds.
 struct Totals
 {
-    std::map<std::string, long> Of;
-    void Add(const std::string& Kind, long Count)
+    std::map<std::string, long long> Of;
+    void Add(const std::string& Kind, long long Count)
     {
         if (!Kind.empty() && Count > 0)
             Of[Kind] += Count;
     }
-    long Get(const std::string& Kind) const
+    long long Get(const std::string& Kind) const
     {
         const auto Found = Of.find(Kind);
         return Found == Of.end() ? 0 : Found->second;
@@ -116,7 +116,8 @@ struct Totals
 };
 
 // How many times a drop is made for sure: its least number when it always drops, else none. A drop that may not
-// come is not counted, so the area can be finished whatever drops.
+// come (a ratio below 1, or conditions, which the caller checks) is not counted, so the area can be finished
+// whatever drops.
 inline long SureDrops(long MinNum, double DropRatio)
 {
     return DropRatio >= 1.0 && MinNum > 0 ? MinNum : 0;

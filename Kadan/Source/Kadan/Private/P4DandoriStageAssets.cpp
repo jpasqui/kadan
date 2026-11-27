@@ -200,10 +200,10 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
         // The game's stage rows leave the time and difficulty at 0 and keep them in a row named after the stage's
         // level; Tsuchi gives this one row for both names. The time is the level's clock.
         const int32 Time = P4DandoriStageMenuSeconds(P4DandoriStageGameRule(Plan.World, Plan.Sublevels));
-        if (Time > 0)
-            Copy->SetNumberField(TEXT("Timer"), Time);
-        if (Form->Difficulty > 0)
-            Copy->SetNumberField(TEXT("Difiiculity"), Form->Difficulty);
+        if (Time <= 0)
+            return Fail(TEXT("Put the game's game rule in the stage's level and give it a clock: Minutes and Seconds under Game Settings. Import the stage you start from to copy its rule."));
+        Copy->SetNumberField(TEXT("Timer"), Time);
+        Copy->SetNumberField(TEXT("Difiiculity"), FMath::Clamp(Form->Difficulty, 1, 5));
         MenuTable->RowStruct = MenuRow;
         if (!UP4AuthoringTools::ImportTableJson(MenuTable,
                 Serialize(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Copy)}))))

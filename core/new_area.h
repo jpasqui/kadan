@@ -1,14 +1,17 @@
 #pragma once
 // A creator's new area, as Tsuchi's "new_maps" section takes it. From the area's settings this names what Kadan
-// generates for each build (one per free area slot: 5, 7, 8, 9) and writes the area's manifest entry. Tsuchi's
-// rules are map_well_formed and radar_well_formed in tsuchi/framework/game/new_maps.cpp.
+// generates for its level (built for one number the game has no area of: 5, 7, 8, 9 or 13 to 31) and writes the
+// area's manifest entry. Tsuchi's rules are map_well_formed and radar_well_formed in
+// tsuchi/framework/game/new_maps.cpp. Tsuchi gives the area its own number when that one is taken and renames
+// the files as they load (Area005_P loads as Area013_P).
 #include "dandori_stage.h"
 #include <cctype>
 #include <iterator>
 
 namespace P4MapKit { namespace NewArea {
 
-constexpr unsigned kSlots[] = {5, 7, 8, 9};
+// The numbers an added area can be built for: the ones the game has no area of.
+inline bool FreeNumber(unsigned Area) { return Area == 5 || Area == 7 || Area == 8 || Area == 9 || (Area >= 13 && Area <= 31); }
 constexpr std::size_t kNights = 3;
 constexpr long kMostTotal = 10000;
 
@@ -39,7 +42,7 @@ struct Level {
 
 struct Input {
     std::string ModId, Id, Name, PackageRoot;
-    std::vector<Level> Builds;                // one level for each free area the map is built for
+    std::vector<Level> Builds;                // the area's one level
     std::string Preview;                      // object path of a texture, or empty
     Radar Map;
     std::vector<std::string> Pikmin;          // red, blue, yellow, rock, wing, purple, white, ice, or another mod's type ID
@@ -100,26 +103,27 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
     const std::string Here = In.PackageRoot + "/Areas/" + Plain;
     if (!Export::PackageName(In.PackageRoot) || !Export::PackageName(Here))
         return Fail(E, "area-folder", "The mod's content folder has no usable path.");
-    if (In.Builds.empty() || In.Builds.size() > 4)
-        return Fail(E, "area-builds", "Build the area for one to four of the game's free areas: 5, 7, 8 and 9.");
+    if (In.Builds.size() != 1)
+        return Fail(E, "area-builds", "Choose the area's level. An area is one level, built for one number the game has no area of.");
     std::vector<Build> All;
     std::set<unsigned> Seen;
     for (const Level& L : In.Builds) {
         if (!Export::PackageName(L.World))
-            return Fail(E, "area-level", "Choose the area's level for each free area it is built for.");
+            return Fail(E, "area-level", "Choose the area's level.");
         if (L.World.compare(0, In.PackageRoot.size() + 1, In.PackageRoot + "/") != 0)
-            return Fail(E, "area-level-folder", "Keep the area's levels in this mod's content folder.");
+            return Fail(E, "area-level-folder", "Keep the area's level in this mod's content folder.");
         const std::string Leaf = DandoriStage::Leaf(L.World);
         unsigned Area = 0;
         const bool Named = Leaf.size() == 9 && Leaf.compare(0, 4, "Area") == 0 && Leaf.compare(7, 2, "_P") == 0 &&
             std::isdigit(static_cast<unsigned char>(Leaf[4])) && std::isdigit(static_cast<unsigned char>(Leaf[5])) &&
             std::isdigit(static_cast<unsigned char>(Leaf[6]));
         if (Named) Area = unsigned(std::stoul(Leaf.substr(4, 3)));
-        if (!Named || std::find(std::begin(kSlots), std::end(kSlots), Area) == std::end(kSlots))
+        if (!Named || !FreeNumber(Area))
             return Fail(E, "area-slot",
-                "Name the area's level for one of the game's free areas, 5, 7, 8 or 9, such as Area005_P. " + Leaf + " is not.");
+                "Name the area's level for a number the game has no area of, 5, 7, 8, 9 or 13 to 31, such as Area005_P. " +
+                    Leaf + " is not.");
         if (!Seen.insert(Area).second)
-            return Fail(E, "area-slot", "Give the area one level for each free area. Two are for area " + std::to_string(Area) + ".");
+            return Fail(E, "area-slot", "Two of the mod's areas are built for area " + std::to_string(Area) + ".");
         const std::string Token = "Area" + Three(Area);
         for (const std::string& Sublevel : L.Sublevels)
             if (!Export::PackageName(Sublevel) || !DandoriStage::Contains(DandoriStage::Leaf(Sublevel), Token))
@@ -195,10 +199,9 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
 // The area's entry under "new_maps".
 inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
     using Export::Quote;
-    std::string J = "{\"name\":" + Quote(In.Name) + ",\"builds\":[";
-    for (std::size_t I = 0; I < Builds.size(); ++I)
-        J += std::string(I ? "," : "") + "{\"world\":" + Quote(Builds[I].WorldPackage) + ",\"scene\":" + Quote(Builds[I].Scene) + "}";
-    J += "]";
+    std::string J = "{\"name\":" + Quote(In.Name);
+    if (!Builds.empty())
+        J += ",\"world\":" + Quote(Builds[0].WorldPackage) + ",\"scene\":" + Quote(Builds[0].Scene);
     if (!In.Preview.empty()) J += ",\"preview\":" + Quote(In.Preview);
     const Radar& R = In.Map;
     if (!R.Texture.empty()) {
@@ -242,7 +245,8 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
 
 // The quest that opens an area: a row Tsuchi adds to the game's DT_QuestEtc while the mod runs, a copy of the
 // game's UnlockArea002 (a quest that waits for another to end, then runs UnlockArea with the area's number), with
-// both of its maps held whole: it waits for OpensAfter and opens the build's free area.
+// both of its maps held whole: it waits for OpensAfter and opens the area. Where UnlockArea takes the number it
+// names the map's ID, and Tsuchi puts in the number it gave the area.
 constexpr char kQuestTable[] = "/Game/Carrot4/Core/Quest/DT_QuestEtc.DT_QuestEtc";
 constexpr char kQuestFrom[] = "UnlockArea002";
 
@@ -255,34 +259,28 @@ inline bool QuestName(const std::string& Name) {
 }
 
 struct Quest {
-    std::string Row;                          // "<mod id>:unlock_<area id>_area005"
+    std::string Row;                          // "<mod id>:unlock_<area id>"
     std::string Json;                         // the row's override under the table's object path
 };
 
-// The quests that open the area. Every row of a mod's manifest is added while the mod runs, and each one would open
-// its free area, so only an area built for one free area gets its quest: an area with more builds would open the
-// numbers it is not given, which can be another mod's. Why says so when there is none.
-inline bool Quests(const Input& In, const std::vector<Build>& Builds, std::vector<Quest>& Out, std::string& Why, Refusal& E) {
+// The quest that opens the area.
+inline bool Quests(const Input& In, std::vector<Quest>& Out, Refusal& E) {
     E = {};
     Out.clear();
-    Why.clear();
     if (!QuestName(In.OpensAfter))
         return Fail(E, "area-opens-after", "Name the game's quest whose end opens the area, such as Main_02_Kira_Child_01.");
-    if (Builds.size() != 1) {
-        Why = "The area is built for more than one free area, and a quest of each would open them all. Build it for one "
-              "free area to have Kadan write the quest that opens it.";
-        return true;
-    }
-    const Build& B = Builds[0];
     Quest Q;
-    Q.Row = In.ModId + ":unlock_" + In.Id + "_area" + B.Number;
+    Q.Row = In.ModId + ":unlock_" + In.Id;
+    if (Q.Row.size() - In.ModId.size() - 1 > DandoriStage::kIdBytes || Q.Row.size() > 95)
+        return Fail(E, "area-id-length", "Use a shorter area ID: the quest that opens the area is named after it, and that name is too long.");
     Q.Json = std::string("{\"from\":") + Export::Quote(kQuestFrom) + ",\"JudgeEventNames\":{\"entries\":{" +
-        Export::Quote(In.OpensAfter) + ":0}},\"EndEventNames\":{\"entries\":{\"UnlockArea\":" + std::to_string(B.Area) + "}}}";
+        Export::Quote(In.OpensAfter) + ":0}},\"EndEventNames\":{\"entries\":{\"UnlockArea\":" +
+        Export::Quote(In.ModId + ":" + In.Id) + "}}}";
     Out.push_back(std::move(Q));
     return true;
 }
 
-// The "new_maps" section of a mod's areas. Two areas may not share an ID.
+// The "new_maps" section of a mod's areas. Two areas may not share an ID, or be built for the same number.
 inline bool Section(const std::vector<Input>& Areas, std::string& Json, std::vector<std::vector<Build>>& Planned, Refusal& E) {
     E = {};
     std::string J = "{";
@@ -292,6 +290,10 @@ inline bool Section(const std::vector<Input>& Areas, std::string& Json, std::vec
         std::vector<Build> Builds;
         if (!Plan(In, Builds, E)) return false;
         if (!Ids.insert(In.Id).second) return Fail(E, "area-id-twice", "Two areas use the ID " + In.Id + ". Give each its own.");
+        for (const auto& Other : All)
+            if (!Other.empty() && !Builds.empty() && Other[0].Area == Builds[0].Area)
+                return Fail(E, "area-number-twice", "Two of the mod's areas are built for area " +
+                    std::to_string(Builds[0].Area) + ". Build each for a different number.");
         if (All.size()) J += ',';
         J += Export::Quote(In.Id) + ':' + Entry(In, Builds);
         All.push_back(std::move(Builds));

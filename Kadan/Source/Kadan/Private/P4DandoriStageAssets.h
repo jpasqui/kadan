@@ -18,7 +18,12 @@ public:
     // DT_UICaveInfo, from which a hub stage's menu row is copied; a title battle needs none.
     bool Create(const UP4DandoriStage* Form, const FP4DandoriStagePlan& Plan, uint64 CountsVersion,
         UDataTable* Menu, FString& Error);
-    void Release() { Generated.Release(); }
+    void Release()
+    {
+        Generated.Release();
+        Medals = nullptr;
+        Rule.Reset();
+    }
 
     // The generated objects, in the order: parent scene, floor, counts, starting Pikmin, menu (hub stages), medals
     // (a challenge with medal scores).
