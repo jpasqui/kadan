@@ -28,11 +28,14 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
 - A mod's quest row does not run on a save that has never had it, whatever its `TriggerTypes`: the quest save keeps
   `ActiveQuests` and `EndList` by name, and an unknown row is neither. Seen by the Tsuchi session (1.1.1, fixture 4,
   a story-complete save, 2026-11-28): a registered row judging `TalkNpc` on Yonny opened area 7's first base only
-  after Lua called `SequenceEvent:SeqEventCreateQuest`. So Kadan's `OnFirstGame` copy opens nothing on a save past
-  the start until something creates it. The Tsuchi session proposes that Tsuchi create a mod's quest missing from
-  both lists, through the game's own create path, which would leave Kadan's row as it is. **Unlocked from the start**
-  does not depend on the quest. Whether a copy that judges `QuestEndAnd` on a story quest a save already ended ever
-  fires is not tested.
+  after Lua called `SequenceEvent:SeqEventCreateQuest`. Tsuchi now does that step itself (its local main, not yet
+  committed; DESIGN.md "A quest starts listening in saves made before the mod"): when a story world loads, it puts
+  each `OnFirstGame` row a manifest added that the save has neither active nor ended on the save's
+  `ReservedCreateNames`, once per save, as `SeqEventCreateQuest` does. Seen in the game (1.1.1, fixture 4, the same
+  save, nothing created by hand): a row of Kadan's shape, judging `QuestEndAnd` on `TriggerUI_Area002_Complete_Area`,
+  which that save had long ended, opened its area by the time the hub loaded. A quest waiting on an ended quest fires
+  as soon as the game takes it on. Kadan's row needs no change. A brand-new save, other builds and Olimar's quest
+  tables are not checked.
 - Kadan's scratch-level Play already makes a creator's level into a playable area for a free number. It clones
   the level under the area's names, builds its navigation, prepares its World Settings, writes a root world from
   the game's template with the first base, player stream and arrival demo, and makes the scene and counts
