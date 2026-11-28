@@ -269,7 +269,7 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
         Mesh->PostEditChangeChainProperty(ChainEvent);
         FTicker::GetCoreTicker().Tick(0.f);
         const TArray<UStaticMeshComponent*> Pieces = P4GateWallPreviewPieces(Gate);
-        return Pieces.Num() == Expected.Num() && !Pieces.ContainsByPredicate([&](UStaticMeshComponent* Piece)
+        return Pieces.Num() == Drawn.Num() && !Pieces.ContainsByPredicate([&](UStaticMeshComponent* Piece)
         {
             return Piece->bReceivesDecals != bReceivesDecals;
         });
