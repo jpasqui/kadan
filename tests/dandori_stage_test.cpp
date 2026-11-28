@@ -76,6 +76,15 @@ int main() {
     CHECK(Plan(In, N, E) && N.Key == "CaveLVS_example_course_riverbank" && TsuchiKey(N.Scene, N.Floor, "CaveLVS_"));
     CHECK(N.MenuTable.empty() && Members(Entry(In, N)) == 6);
     CHECK(Entry(In, N).find("\"ui\"") == std::string::npos && Entry(In, N).find("\"area\"") == std::string::npos);
+    // Unlocked from the start adds one member to either kind, and none without it.
+    CHECK(Entry(In, N).find("unlocked") == std::string::npos);
+    In.Unlocked = true;
+    CHECK(Members(Entry(In, N)) == 7 && Entry(In, N).find(",\"unlocked\":true}") != std::string::npos);
+    In.Kind = Menu::Challenge;
+    CHECK(Plan(In, N, E) && Members(Entry(In, N)) == 9);
+    In.Kind = Menu::TitleBattle;
+    In.Unlocked = false;
+    CHECK(Plan(In, N, E));
     CHECK(Plan(In, N, E)); // a title battle keeps no story record
     CHECK(std::string(StockParent(Menu::TitleBattle)) == "SD_CaveLVS" && std::string(StockParent(Menu::Challenge)) == "SD_Cave");
 

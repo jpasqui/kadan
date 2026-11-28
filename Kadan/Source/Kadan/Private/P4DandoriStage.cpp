@@ -110,6 +110,7 @@ bool P4PlanDandoriStage(
     In.Id = Utf8(Form->ShortName);
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
+    In.Unlocked = Form->bUnlocked;
     if (Form->Menu != EP4DandoriMenu::TitleBattle)
         In.Difficulty = Form->Difficulty;
     if (Form->Menu == EP4DandoriMenu::Challenge)

@@ -151,6 +151,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
             *Into[Index] = {true, long(Totals[Index])};
     In.Explore = Form->bExplore;
     In.Olimar = Form->bOlimar;
+    In.Unlocked = Form->bUnlocked;
     In.OpensAfter = Utf8(Form->OpensAfter.ToString());
 
     std::vector<Area::Build> Builds;

@@ -82,6 +82,10 @@ public:
         meta = (ToolTip = "The difficulty the menu shows, from 1 to 5. The menu's time is the clock of your level's game rule.",
             ClampMin = "1", ClampMax = "5", EditCondition = "Menu != EP4DandoriMenu::TitleBattle"))
     int32 Difficulty = 1;
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (DisplayName = "Unlocked from the start",
+            ToolTip = "List the stage at once. Otherwise Corgwin and Jin list it once the player has won it, and a title-screen battle unlocks after the battle before it is won. A save that already has the stage keeps its state."))
+    bool bUnlocked = false;
 
     UPROPERTY(EditAnywhere, Category = "Medals",
         meta = (ToolTip = "The score that earns the bronze medal. Leave all three at 0 to give the challenge no medal scores of its own.",

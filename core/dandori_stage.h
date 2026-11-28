@@ -25,6 +25,7 @@ struct Input {
     std::vector<std::string> Sublevels; // package paths of the world's sublevels
     int Difficulty = 1;      // hub stages: the menu's difficulty, 1 to 5
     long Bronze = 0, Silver = 0, Gold = 0; // challenges: the score each medal takes, or all 0 for none
+    bool Unlocked = false;   // Tsuchi's record of the stage starts won (hub) or unlocked (title battle)
 };
 
 // What Kadan generates for a stage, and where. Every path is in the stage's folder of the mod's content.
@@ -219,7 +220,7 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
 }
 
 // The stage's entry under "new_stages", a JSON object with exactly the members Tsuchi takes for its kind: six for
-// a title battle, eight for a hub stage (with "ui" and "area").
+// a title battle, eight for a hub stage (with "ui" and "area"), and "unlocked" when the stage starts unlocked.
 inline std::string Entry(const Input& In, const Names& N) {
     using Export::Quote;
     std::string J = "{\"kind\":" + Quote(Manifest(In.Kind)) + ",\"name\":" + Quote(In.Name) +
@@ -227,6 +228,7 @@ inline std::string Entry(const Input& In, const Names& N) {
         ",\"preset\":{\"table\":" + Quote(N.Preset) + ",\"row\":" + Quote(N.PresetRow) + "}";
     if (In.Kind != Menu::TitleBattle)
         J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "},\"area\":" + Quote(kHubArea);
+    if (In.Unlocked) J += ",\"unlocked\":true";
     return J + "}";
 }
 

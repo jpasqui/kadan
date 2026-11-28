@@ -42,7 +42,11 @@ int main() {
     CHECK(Has(J, "\"radar\":{\"texture\":\"/Game/Mods/example_course/UI/T_CourseRadar.T_CourseRadar\",\"size\":12000}"));
     CHECK(Has(J, "\"pikmin\":[\"red\",\"ice\"]"));
     CHECK(Has(J, "\"totals\":{\"treasures\":3,\"flarlic\":1}"));
-    CHECK(!Has(J, "explore") && !Has(J, "olimar") && !Has(J, "night"));
+    CHECK(!Has(J, "explore") && !Has(J, "olimar") && !Has(J, "night") && !Has(J, "unlocked"));
+    // Unlocked from the start: Tsuchi's record of the area starts with its first base open.
+    In.Unlocked = true;
+    CHECK(Has(Entry(In, B), ",\"unlocked\":true}"));
+    In.Unlocked = false;
 
     // The radar's optional numbers, written so they read back the same.
     In.Map.Offset = {true, {{-150.5, 20}}};

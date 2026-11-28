@@ -71,6 +71,10 @@ public:
     UPROPERTY(EditAnywhere, Category = "Story",
         meta = (ToolTip = "The game's quest that opens the area when it ends. The game's second area opens after Main_02_Kira_Child_01."))
     FName OpensAfter = TEXT("Main_02_Kira_Child_01");
+    UPROPERTY(EditAnywhere, Category = "Story",
+        meta = (DisplayName = "Unlocked from the start",
+            ToolTip = "Open the area's first base from the start, so the area is listed at once without waiting for the quest above. A save that already has the area keeps its state."))
+    bool bUnlocked = false;
 };
 
 UCLASS(HideCategories = Object, CollapseCategories)

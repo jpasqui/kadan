@@ -48,6 +48,7 @@ struct Input {
     std::vector<std::string> Pikmin;          // red, blue, yellow, rock, wing, purple, white, ice, or another mod's type ID
     Maybe<long> Treasures, Castaways, Flarlic;
     bool Explore = true, Olimar = false;
+    bool Unlocked = false;                    // Tsuchi's record of the area starts with its first base open
     std::vector<Night> Nights;
     std::string CampName;                     // the first camp's name in the night picker, or empty
     std::string OpensAfter = "Main_02_Kira_Child_01"; // the game's quest row whose end opens the area
@@ -232,6 +233,7 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
     }
     if (!In.Explore) J += ",\"explore\":false";
     if (In.Olimar) J += ",\"olimar\":true";
+    if (In.Unlocked) J += ",\"unlocked\":true";
     if (!In.Nights.empty()) {
         J += ",\"night\":[";
         for (std::size_t I = 0; I < In.Nights.size(); ++I)
