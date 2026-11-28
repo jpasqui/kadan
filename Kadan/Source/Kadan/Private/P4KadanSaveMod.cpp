@@ -79,6 +79,10 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
             else if (Row.AssetClass == TEXT("SoundWave"))
                 Out.Creator.Blockers.Add(Row.Package + TEXT(": your sounds play through the sound bank Tsuchi loads. "
                                                             "Export this mod for Tsuchi, or remove the sound."));
+            else if (Row.AssetClass == TEXT("P4NewArea") || Row.AssetClass == TEXT("P4DandoriStage"))
+                Out.Creator.Blockers.Add(Row.Package + TEXT(": new areas and Dandori stages need Tsuchi, which gives "
+                                                            "them their number, menu and save record. Export this mod "
+                                                            "for Tsuchi, or remove the form."));
         }
     const bool CreatorLevel = Out.Creator.Rows.ContainsByPredicate([](const FP4ExportSelectionRow& Row)
         { return Row.Disposition == EP4ExportDisposition::CreatorPackage && Row.AssetClass == TEXT("World"); });

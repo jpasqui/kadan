@@ -99,7 +99,7 @@ TSharedRef<SWidget> FKadanModsPage::Build()
                     .ToolTipText(FText::FromString(TEXT(
                         "Cook the mod as game files that load without Tsuchi: copy its romfs folder over the game's. "
                         "Edited levels and tables ship whole, so a mod that edits the same level or table replaces this "
-                        "one. New treasure and creature kinds and sounds need Tsuchi.")))
+                        "one. New treasure and creature kinds, sounds, new areas and Dandori stages need Tsuchi.")))
                     .IsChecked_Lambda([this]() { return Native ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
                     .OnCheckStateChanged_Lambda(
                         [this](ECheckBoxState State)
