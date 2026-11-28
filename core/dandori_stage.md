@@ -91,6 +91,25 @@ stage runs under a cave or battle rule. The manifest gets the `new_stages` secti
 Test status: `P4MapKit.Kadan.DandoriStageForm`, `P4MapKit.Kadan.DandoriStageAssets` and
 `P4MapKit.Export.DandoriStage` are editor automation tests. No exported stage has been played in the game.
 
+## Without Tsuchi
+
+A mod cooked without Tsuchi is a container in the game's `Paks` folder with no manifest. Its new stage ships,
+but the game does not find its scenes:
+
+- `GameSceneMgr` keeps its scenes in `GameSceneLib` (+0x90), which it fills the first time a scene is looked up
+  (`0x1F44A50`). It makes an object library of `GameSceneData` and loads every asset the asset registry lists under
+  `/Game/Carrot4/GameScene` (`0x1F45030`; the path is the literal `Carrot4/GameScene` at `0x80C2F9C`). A scene
+  outside that folder is never in it.
+- Eden (1.1.1, fixture 3, 2026-11-28): a container in a LayeredFS mod's `romfs/Carrot4/Content/Paks` held two copies
+  of `SD_CaveSP003`, at `/Game/Carrot4/GameScene/Game/Cave/KadanProbe/SD_KadanProbeIn` and
+  `/Game/Mods/kadan_probe/SD_KadanProbeOut`. The game mounted it (the first package loaded by its path), and
+  `GameSceneLib` held 205 scenes with the stock `SD_CaveSP003` and neither copy. The cooked asset registry does not
+  learn a mounted container's packages, so a new scene reaches the list only through Tsuchi, which adds it.
+- Replacing a stock stage is an edit of its level (or of a stock scene at its own path), which ships whole and is
+  found as the game's own.
+- The hub menus list cleared cave records, which the game makes from scenes; the title battles list rows of
+  `DT_DDBLocalLevelTable` with an unlock entry in the config save. Both need the scene in the list.
+
 ## Open
 
 - The creator's level needs a game-rule actor and start points. The easiest way to get them is from

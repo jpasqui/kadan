@@ -177,10 +177,12 @@ bool FP4ExportRun::ReadDeclarations()
         if (Changes->Values.Num())
             Tables->SetObjectField(P4ObjectPathOf(Package), Changes);
     }
-    // The quests that open the areas, beside the creator's own changes to the game's quest table.
+    // The quests that open the areas, beside the creator's own changes to the game's quest table. A quest names its
+    // area by the map's ID, which only Tsuchi turns into the area's number, so a mod cooked without Tsuchi has none:
+    // it would otherwise ship the whole quest table for a row the game cannot use.
     for (const FP4NewAreaPlan& Plan : AreaPlans)
     {
-        if (!Plan.Quests.Num())
+        if (!Plan.Quests.Num() || Request.Native)
             continue;
         const FString QuestTable = P4NewAreaQuestTablePath();
         TSharedPtr<FJsonObject> Rows = Tables->HasTypedField<EJson::Object>(QuestTable)

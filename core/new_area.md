@@ -25,6 +25,14 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   only. Kadan writes `<mod>:unlock_<area>` (`NewArea::Quests`) with `"UnlockArea": "<mod>:<area>"`, the map's ID
   where the number goes; Tsuchi puts in the number it gave the area. The row's name is at most 47 bytes after
   the colon (Tsuchi's ID rule), so an area ID is at most 40 characters.
+- A mod's quest row does not run on a save that has never had it, whatever its `TriggerTypes`: the quest save keeps
+  `ActiveQuests` and `EndList` by name, and an unknown row is neither. Seen by the Tsuchi session (1.1.1, fixture 4,
+  a story-complete save, 2026-11-28): a registered row judging `TalkNpc` on Yonny opened area 7's first base only
+  after Lua called `SequenceEvent:SeqEventCreateQuest`. So Kadan's `OnFirstGame` copy opens nothing on a save past
+  the start until something creates it. The Tsuchi session proposes that Tsuchi create a mod's quest missing from
+  both lists, through the game's own create path, which would leave Kadan's row as it is. **Unlocked from the start**
+  does not depend on the quest. Whether a copy that judges `QuestEndAnd` on a story quest a save already ended ever
+  fires is not tested.
 - Kadan's scratch-level Play already makes a creator's level into a playable area for a free number. It clones
   the level under the area's names, builds its navigation, prepares its World Settings, writes a root world from
   the game's template with the first base, player stream and arrival demo, and makes the scene and counts
@@ -38,6 +46,15 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   `P4MapKit.Export.NewAreaPlacements` and `P4MapKit.Export.PlacementCounts` are editor automation tests, and
   `explore_counts_test.cpp` is a host test. The rows of a game map's list count for nothing: the game's counts
   asset for that map is not changed.
+
+## Without Tsuchi
+
+The game's menus of areas (Explore, Night Expeditions, Olimar's tale and about 40 other readers) take their area
+numbers from one array at `0x93754C8`, which only a static initializer (`_INIT_235`) writes. No table or asset adds
+a number to it, so a mod cooked without Tsuchi cannot add an area. Its New area form still ships the levels and
+scene, and export says the game will not list them. Replacing one of the game's areas is an edit of its level, which
+ships whole. The game also finds an area's scene only through its asset registry, which a mod's container is not in
+(`dandori_stage.md`, Without Tsuchi). Read in the 1.1.1 binary, 2026-11-28.
 
 ## Caves
 

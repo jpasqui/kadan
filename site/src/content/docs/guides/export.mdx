@@ -243,6 +243,9 @@ in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 - **Opens after**: the game's quest whose end opens the area. The game's second area opens after
   `Main_02_Kira_Child_01`. Kadan writes a quest for your area that waits for this one, a copy of the
   game's `UnlockArea002`, and adds it to `DT_QuestEtc` in `mod.json`'s `tables`.
+- **Unlocked from the start**: the area's first base is open from the start, so the area is listed at
+  once without waiting for the quest. It's off by default. A save that already has the area keeps
+  its state.
 
 You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
 when you export. The counts are what the game measures the area's exploration
@@ -287,7 +290,9 @@ level** makes a stage's level with its rule, captain, base, a starter floor and 
 To change how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds**
 under **Game Settings**. A challenge or a Corgwin battle needs that clock, as its menu shows it, and
 a challenge's medals go to that game rule actor when you export. Jin and Corgwin list your stage once
-the player has won it.
+the player has won it, and a title-screen battle unlocks after the battle before it is won. Check
+**Unlocked from the start** in the stage's form to list it at once instead. It's off by default, and a
+save that already has the stage keeps its state.
 
 You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
 when you export, and names them from your mod's ID and the stage's short name. A challenge or a
@@ -372,12 +377,19 @@ game loads it when it starts. Your assets ship at their paths. Each game map or 
 edited ships whole at the game's path, so another mod that edits the same map or table replaces
 yours.
 
-Some parts of a mod need Tsuchi. With this option on, What ships lists them as things that can't ship:
+Everything in your mod ships. Some parts of it do nothing in the game without Tsuchi, and the
+Output Log names each of them when you review and export:
 
 - New treasure and creature kinds. Tsuchi gives them their IDs and keeps them in the save.
 - Your own sounds. They play through the sound bank that Tsuchi loads.
-- Directional light functions. Tsuchi keeps a shadow channel for them.
-- New areas and Dandori stages. Tsuchi gives them their number, menu and save record.
+- Directional light functions. Tsuchi keeps a shadow channel for them, so they may not draw as
+  they do in the editor.
+- New areas. The game's list of areas is fixed in its code, and only Tsuchi adds to it.
+- New Dandori stages. The game finds its scenes through its own list of the files it shipped with,
+  which a mod's files aren't in, so only Tsuchi gives it a new stage's scenes.
+
+To replace one of the game's areas or stages instead, [edit its map](/guides/edit-a-map/). The
+edited level ships whole at the game's path, without Tsuchi.
 
 If you add a mesh to an edited level, or move or remove one of the game's lit objects, Kadan
 rebakes the map's lighting with the level as you left it, and the level ships with its new

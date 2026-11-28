@@ -25,8 +25,9 @@ bool FP4ExportRun::WriteManifest()
         if (!Materials->Release(Error))
             return Fail(Error);
         if (Materials->HasDirectionalLightFunctions())
-            return Fail(TEXT("A directional light function needs Tsuchi, which keeps a shadow channel for it. Export "
-                             "this mod for Tsuchi, or use the light function on a spot or point light."));
+            Result.Told.Add(TEXT("A directional light function ships, but the game keeps a shadow channel for it only "
+                                 "with Tsuchi, so it may not draw as it does in the editor. Use it on a spot or point "
+                                 "light, or export this mod for Tsuchi."));
         Metadata = Prepared / TEXT("romfs/" P4_GAME_PROJECT "/Content/Paks");
         Result.Told.Add(TEXT("The mod is cooked for the game without Tsuchi: copy its romfs folder over the game's. "
                              "Edited levels keep the navigation they hold."));
