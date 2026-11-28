@@ -363,6 +363,7 @@ bool FP4ExportRun::BuildDestinationPlacements(
     FP4PlacementList& Placements = *PlacementLists.Last();
     if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, true))
         return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
+    Result.Told.Append(Placements.Told);
     if (!PlacedClassesShip(Placements))
         return false;
     DestinationPlacements.Emplace(World, Placements.Package);
