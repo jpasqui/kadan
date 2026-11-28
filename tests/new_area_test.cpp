@@ -47,6 +47,16 @@ int main() {
     In.Unlocked = true;
     CHECK(Has(Entry(In, B), ",\"unlocked\":true}"));
     In.Unlocked = false;
+    // Collin's message, broken into lines of about 45 characters. It shows only in Explore.
+    In.Message = "The leaves here are wide enough to land on, and the stream below them never stops singing.";
+    CHECK(Plan(In, B, E));
+    CHECK(Has(Entry(In, B), ",\"message\":\"The leaves here are wide enough to land on,\\u000aand the stream below them never stops\\u000asinging.\"}"));
+    In.Explore = false;
+    CHECK(!Plan(In, B, E) && E.Code == "area-message");
+    In.Explore = true;
+    In.Message = std::string(601, 'a');
+    CHECK(!Plan(In, B, E) && E.Code == "area-message");
+    In.Message.clear();
 
     // The radar's optional numbers, written so they read back the same.
     In.Map.Offset = {true, {{-150.5, 20}}};

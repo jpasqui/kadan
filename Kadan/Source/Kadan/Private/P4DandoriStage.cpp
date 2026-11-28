@@ -6,6 +6,7 @@
 #include "AssetRegistryModule.h"
 #include "AssetTypeCategories.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -111,6 +112,17 @@ bool P4PlanDandoriStage(
     In.Name = Utf8(Form->DisplayName);
     In.PackageRoot = Utf8(Names.PackageRoot);
     In.Unlocked = Form->bUnlocked;
+    if (Form->Menu != EP4DandoriMenu::Challenge)
+        In.Description = Utf8(Form->Description.Replace(TEXT("\r"), TEXT("")));
+    for (const TSoftObjectPtr<UTexture2D>& Picture : Form->Pictures)
+    {
+        const FSoftObjectPath Path = Picture.ToSoftObjectPath();
+        if (Path.IsNull())
+            continue;
+        if (!Path.GetSubPathString().IsEmpty() || !P4IsModContentPath(Names.PackageRoot, Path.GetLongPackageName()))
+            return Fail(Error, TEXT("Choose textures of this mod's own for the stage's pictures."));
+        In.Pictures.push_back(Utf8(Path.ToString()));
+    }
     if (Form->Menu != EP4DandoriMenu::TitleBattle)
         In.Difficulty = Form->Difficulty;
     if (Form->Menu == EP4DandoriMenu::Challenge)

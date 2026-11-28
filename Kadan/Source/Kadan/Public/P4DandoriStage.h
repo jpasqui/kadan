@@ -4,6 +4,7 @@
 #include "Factories/Factory.h"
 #include "P4DandoriStage.generated.h"
 
+class UTexture2D;
 class UWorld;
 struct FP4ModDescriptor;
 
@@ -86,6 +87,13 @@ public:
         meta = (DisplayName = "Unlocked from the start",
             ToolTip = "List the stage at once. Otherwise Corgwin and Jin list it once the player has won it, and a title-screen battle unlocks after the battle before it is won. A save that already has the stage keeps its state."))
     bool bUnlocked = false;
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (MultiLine = "true", EditCondition = "Menu != EP4DandoriMenu::Challenge",
+            ToolTip = "The text under the battle's name in Corgwin's or the title screen's list, up to 600 characters. Jin's list shows none. Leave it empty for none."))
+    FString Description;
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (ToolTip = "One to three pictures of this mod's own for the stage's panel. With fewer than three they repeat. Leave it empty to keep the picture of the stage you start from."))
+    TArray<TSoftObjectPtr<UTexture2D>> Pictures;
 
     UPROPERTY(EditAnywhere, Category = "Medals",
         meta = (ToolTip = "The score that earns the bronze medal. Leave all three at 0 to give the challenge no medal scores of its own.",

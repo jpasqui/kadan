@@ -152,6 +152,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     In.Explore = Form->bExplore;
     In.Olimar = Form->bOlimar;
     In.Unlocked = Form->bUnlocked;
+    In.Message = Utf8(Form->Message.Replace(TEXT("\r"), TEXT("")));
     In.OpensAfter = Utf8(Form->OpensAfter.ToString());
 
     std::vector<Area::Build> Builds;

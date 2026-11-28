@@ -26,6 +26,8 @@ struct Input {
     int Difficulty = 1;      // hub stages: the menu's difficulty, 1 to 5
     long Bronze = 0, Silver = 0, Gold = 0; // challenges: the score each medal takes, or all 0 for none
     bool Unlocked = false;   // Tsuchi's record of the stage starts won (hub) or unlocked (title battle)
+    std::string Description; // battles: the text under the stage's name in the menu, UTF-8, or empty
+    std::vector<std::string> Pictures; // one to three textures' object paths for the stage's panel, or none
 };
 
 // What Kadan generates for a stage, and where. Every path is in the stage's folder of the mod's content.
@@ -47,6 +49,7 @@ struct Refusal { std::string Code, Message; };
 constexpr std::size_t kIdBytes = 47;        // Tsuchi's longest ID
 constexpr std::size_t kKeyBytes = 63;       // Tsuchi keeps a key and its terminator in 64 bytes
 constexpr std::size_t kNameUnits = 160;     // UTF-16 units of a display name
+constexpr std::size_t kTextUnits = 600;     // UTF-16 units of a menu's message or description, line breaks included
 constexpr long kMostScore = 100000;         // the highest medal score Kadan takes; the game's highest is 1800
 
 inline const char* Manifest(Menu Kind) {
@@ -116,6 +119,60 @@ inline long Units(const std::string& Text) {
     }
     return Count;
 }
+// The UTF-16 units of text whose lines are broken with '\n' (each break counts one), or -1 as Units gives.
+inline long TextUnits(const std::string& Text) {
+    long Count = 0;
+    for (std::size_t Start = 0;;) {
+        const std::size_t End = Text.find('\n', Start);
+        const std::string Line = Text.substr(Start, End == std::string::npos ? std::string::npos : End - Start);
+        const long Of = Line.empty() ? 0 : Units(Line);
+        if (Of < 0) return -1;
+        Count += Of;
+        if (End == std::string::npos) return Count;
+        ++Count;
+        Start = End + 1;
+    }
+}
+// Text broken at spaces into lines of at most Width characters, as the game's menu panels need: they do not wrap.
+// The creator's own line breaks stay, and a word longer than a line has a line of its own.
+inline std::string Lines(const std::string& Text, std::size_t Width) {
+    std::string Clean;
+    for (std::size_t I = 0; I < Text.size(); ++I)
+        if (Text[I] != '\r') Clean += Text[I];
+        else if (I + 1 >= Text.size() || Text[I + 1] != '\n') Clean += '\n';
+    auto Characters = [](const std::string& Word) {
+        std::size_t Count = 0;
+        for (unsigned char C : Word) Count += (C >> 6) != 2;
+        return Count;
+    };
+    std::string Out;
+    for (std::size_t Start = 0;;) {
+        const std::size_t End = Clean.find('\n', Start);
+        const std::string Para = Clean.substr(Start, End == std::string::npos ? std::string::npos : End - Start);
+        std::string Line;
+        std::size_t Length = 0;
+        for (std::size_t At = 0; At <= Para.size();) {
+            const std::size_t Space = Para.find(' ', At);
+            const std::string Word = Para.substr(At, Space == std::string::npos ? std::string::npos : Space - At);
+            At = Space == std::string::npos ? Para.size() + 1 : Space + 1;
+            if (Word.empty()) continue;
+            const std::size_t Of = Characters(Word);
+            if (!Length) Line = Word, Length = Of;
+            else if (Length + 1 + Of <= Width) Line += ' ' + Word, Length += 1 + Of;
+            else Out += Line + '\n', Line = Word, Length = Of;
+        }
+        Out += Line;
+        if (End == std::string::npos) return Out;
+        Out += '\n';
+        Start = End + 1;
+    }
+}
+// An object path of a package's object, such as /Game/Mods/example_course/UI/T_Course.T_Course.
+inline bool ObjectPath(const std::string& Path) {
+    const auto Dot = Path.rfind('.');
+    return Dot != std::string::npos && Dot > Path.rfind('/') && Export::PackageName(Path.substr(0, Dot)) &&
+        Export::Plain(Path.substr(Dot + 1));
+}
 
 // The menu's time in seconds from the level's game rule (GameSettings Minutes and Seconds), or -1 when the rule
 // gives none: its timer is off, or its minutes are unset (-1, as the game's rule Blueprints have them).
@@ -142,6 +199,17 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     const long Units = DandoriStage::Units(In.Name);
     if (Units < 1 || std::size_t(Units) > kNameUnits)
         return Fail(E, "stage-name", "Give the stage a display name of up to 160 characters.");
+    if (!In.Description.empty()) {
+        if (In.Kind == Menu::Challenge)
+            return Fail(E, "stage-description", "Jin's list shows no description. Leave it empty for a challenge.");
+        const long Of = TextUnits(In.Description);
+        if (Of < 0 || std::size_t(Of) > kTextUnits)
+            return Fail(E, "stage-description", "Give the stage a description of up to 600 characters.");
+    }
+    if (In.Pictures.size() > 3)
+        return Fail(E, "stage-pictures", "Choose up to three pictures for the stage's panel.");
+    for (const std::string& Picture : In.Pictures)
+        if (!ObjectPath(Picture)) return Fail(E, "stage-pictures", "Choose a texture for each of the stage's pictures.");
     // Each stage's assets go in a folder named after its ID. A package path takes no dot.
     std::string Plain = In.Id;
     for (char& C : Plain) if (C == '.') C = '_';
@@ -220,7 +288,7 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
 }
 
 // The stage's entry under "new_stages", a JSON object with exactly the members Tsuchi takes for its kind: six for
-// a title battle, eight for a hub stage (with "ui" and "area"), and "unlocked" when the stage starts unlocked.
+// a title battle, eight for a hub stage (with "ui" and "area"), then "unlocked", "description" and "pictures" when set.
 inline std::string Entry(const Input& In, const Names& N) {
     using Export::Quote;
     std::string J = "{\"kind\":" + Quote(Manifest(In.Kind)) + ",\"name\":" + Quote(In.Name) +
@@ -229,6 +297,12 @@ inline std::string Entry(const Input& In, const Names& N) {
     if (In.Kind != Menu::TitleBattle)
         J += ",\"ui\":{\"table\":" + Quote(N.MenuTable) + ",\"row\":" + Quote(N.MenuRow) + "},\"area\":" + Quote(kHubArea);
     if (In.Unlocked) J += ",\"unlocked\":true";
+    if (!In.Description.empty()) J += ",\"description\":" + Quote(In.Description);
+    if (!In.Pictures.empty()) {
+        J += ",\"pictures\":[";
+        for (std::size_t I = 0; I < In.Pictures.size(); ++I) J += (I ? "," : "") + Quote(In.Pictures[I]);
+        J += "]";
+    }
     return J + "}";
 }
 

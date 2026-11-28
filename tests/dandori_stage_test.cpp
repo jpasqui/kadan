@@ -85,6 +85,40 @@ int main() {
     In.Kind = Menu::TitleBattle;
     In.Unlocked = false;
     CHECK(Plan(In, N, E));
+
+    // A battle's description and the panel's pictures, each one more member. Jin's list shows no description.
+    In.Description = "Two teams.\nOne garden.";
+    In.Pictures = {"/Game/Mods/example_course/UI/T_Riverbank.T_Riverbank"};
+    CHECK(Plan(In, N, E) && Members(Entry(In, N)) == 8);
+    CHECK(Entry(In, N).find(",\"description\":\"Two teams.\\u000aOne garden.\",\"pictures\":[\"/Game/Mods/example_course/UI/"
+                            "T_Riverbank.T_Riverbank\"]}") != std::string::npos);
+    In.Kind = Menu::HubBattle;
+    In.Unlocked = true;
+    CHECK(Plan(In, N, E) && Members(Entry(In, N)) == 11);
+    In.Kind = Menu::Challenge;
+    CHECK(!Plan(In, N, E) && E.Code == "stage-description");
+    In.Description.clear();
+    In.Pictures.assign(4, "/Game/Mods/example_course/UI/T_Riverbank.T_Riverbank");
+    CHECK(!Plan(In, N, E) && E.Code == "stage-pictures");
+    In.Pictures = {"T_Riverbank"};
+    CHECK(!Plan(In, N, E) && E.Code == "stage-pictures");
+    In.Pictures.clear();
+    In.Kind = Menu::HubBattle;
+    In.Description = std::string(601, 'a');
+    CHECK(!Plan(In, N, E) && E.Code == "stage-description");
+    In.Description = std::string(600, 'a');
+    CHECK(Plan(In, N, E));
+    In.Description.clear();
+    In.Unlocked = false;
+    In.Kind = Menu::TitleBattle;
+    CHECK(Plan(In, N, E));
+
+    // Lines breaks text at spaces for panels that do not wrap, and keeps the creator's own breaks.
+    CHECK(Lines("aaa bbb ccc", 7) == "aaa bbb\nccc");
+    CHECK(Lines("aaa\r\nbbb ccc", 3) == "aaa\nbbb\nccc");
+    CHECK(Lines("abcdefghij k", 4) == "abcdefghij\nk");
+    CHECK(Lines("caf\xc3\xa9 caf\xc3\xa9", 9) == "caf\xc3\xa9 caf\xc3\xa9"); // characters, not bytes
+    CHECK(TextUnits("ab\ncd") == 5 && TextUnits("ab\tcd") == -1);
     CHECK(Plan(In, N, E)); // a title battle keeps no story record
     CHECK(std::string(StockParent(Menu::TitleBattle)) == "SD_CaveLVS" && std::string(StockParent(Menu::Challenge)) == "SD_Cave");
 

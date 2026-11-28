@@ -49,6 +49,7 @@ struct Input {
     Maybe<long> Treasures, Castaways, Flarlic;
     bool Explore = true, Olimar = false;
     bool Unlocked = false;                    // Tsuchi's record of the area starts with its first base open
+    std::string Message;                      // Collin's line beside the area in Explore before the first visit, UTF-8
     std::vector<Night> Nights;
     std::string CampName;                     // the first camp's name in the night picker, or empty
     std::string OpensAfter = "Main_02_Kira_Child_01"; // the game's quest row whose end opens the area
@@ -89,6 +90,10 @@ inline std::string Number(double X) {
     }
     return Long;
 }
+
+// Collin's message as the Explore panel shows it: broken into lines of about 45 characters, as the game's own
+// lines are, since the panel does not wrap (Tsuchi session, 2026-11-28).
+inline std::string MessageLines(const Input& In) { return DandoriStage::Lines(In.Message, 45); }
 
 // The names of every build, or a refusal that says what to change.
 inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
@@ -153,6 +158,13 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
     };
     if (!In.Preview.empty() && !ObjectPath(In.Preview))
         return Fail(E, "area-preview", "Choose a texture for the area's preview picture.");
+    if (!In.Message.empty()) {
+        if (!In.Explore)
+            return Fail(E, "area-message", "Collin's message shows in Explore. Offer the area in Explore, or leave the message empty.");
+        const long Of = DandoriStage::TextUnits(MessageLines(In));
+        if (Of < 0 || std::size_t(Of) > DandoriStage::kTextUnits)
+            return Fail(E, "area-message", "Give the area a message of up to 600 characters, line breaks included.");
+    }
     const Radar& R = In.Map;
     if (!R.Texture.empty()) {
         if (!ObjectPath(R.Texture)) return Fail(E, "area-radar", "Choose a texture for the area's radar.");
@@ -234,6 +246,7 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
     if (!In.Explore) J += ",\"explore\":false";
     if (In.Olimar) J += ",\"olimar\":true";
     if (In.Unlocked) J += ",\"unlocked\":true";
+    if (!In.Message.empty()) J += ",\"message\":" + Quote(MessageLines(In));
     if (!In.Nights.empty()) {
         J += ",\"night\":[";
         for (std::size_t I = 0; I < In.Nights.size(); ++I)

@@ -64,6 +64,11 @@ public:
     UPROPERTY(EditAnywhere, Category = "Area list", meta = (ClampMin = "-1", ClampMax = "10000"))
     int32 Flarlic = -1;
 
+    UPROPERTY(EditAnywhere, Category = "Area list",
+        meta = (MultiLine = "true",
+            ToolTip = "Collin's line beside the area in the Explore list before the player's first visit, up to 600 characters. Kadan breaks it into lines of about 45 characters, as the game's own are. Leave it empty for none."))
+    FString Message;
+
     UPROPERTY(EditAnywhere, Category = "Story", meta = (ToolTip = "Offer the area in daytime Explore and story.travel."))
     bool bExplore = true;
     UPROPERTY(EditAnywhere, Category = "Story", meta = (ToolTip = "Offer the area in Olimar's Shipwreck Tale."))
