@@ -115,7 +115,7 @@ bool FP4ExportRun::WriteManifest()
         Neutral["mod.json"] = "{\"id\":" + P4MapKit::Export::Quote(Mod.Id) +
             ",\"name\":" + P4MapKit::Export::Quote(Mod.Name) + ",\"version\":" + P4MapKit::Export::Quote(Mod.Version) +
             ",\"framework\":" + std::to_string(P4MapKit::Export::MinimumFrameworkApi) + "}";
-    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty() || !NewMaps.IsEmpty())
+    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty() || !NewMaps.IsEmpty() || !NewCaves.IsEmpty())
     {
         TSharedPtr<FJsonObject> Manifest;
         FString ManifestText = UTF8_TO_TCHAR(Neutral["mod.json"].c_str());
@@ -151,6 +151,13 @@ bool FP4ExportRun::WriteManifest()
                 return Fail(TEXT("The Dandori stages could not be declared."));
             Manifest->SetObjectField(TEXT("new_stages"), Section);
         }
+        if (!NewCaves.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewCaves), Section) || !Section.IsValid())
+                return Fail(TEXT("The new caves could not be declared."));
+            Manifest->SetObjectField(TEXT("new_caves"), Section);
+        }
         ManifestText = P4TableManifestJson(Manifest);
         if (ManifestText.IsEmpty())
             return Fail(TEXT("The table changes could not be written."));
@@ -166,6 +173,10 @@ bool FP4ExportRun::WriteManifest()
         for (const FP4DandoriStagePlan& Plan : StagePlans)
             Result.Told.Add(FString::Printf(
                 TEXT("The Dandori stage %s is declared, with its scenes, starting Pikmin and menu entry made for it."),
+                *Plan.Id));
+        for (const FP4NewCavePlan& Plan : CavePlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The cave %s is declared, with its scenes, each floor's placement counts and its screen entry made for it."),
                 *Plan.Id));
     }
     if (Materials->HasDirectionalLightFunctions())

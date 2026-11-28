@@ -328,9 +328,6 @@ UObject* MakeForm(EP4LevelKind Kind, const FString& Package, const FString& Id, 
         Stage->Menu = Kind == EP4LevelKind::Challenge ? EP4DandoriMenu::Challenge
             : Kind == EP4LevelKind::HubBattle        ? EP4DandoriMenu::HubBattle
                                                      : EP4DandoriMenu::TitleBattle;
-        Stage->From = Kind == EP4LevelKind::Challenge ? TEXT("CaveSP000")
-            : Kind == EP4LevelKind::HubBattle        ? TEXT("CaveVS001")
-                                                     : TEXT("CaveLVS000");
         Form = Stage;
     }
     FAssetRegistryModule::AssetCreated(Form);

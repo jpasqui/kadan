@@ -12,6 +12,7 @@
 #include "P4KadanAssetPolicy.h"
 #include "P4DandoriStage.h"
 #include "P4NewArea.h"
+#include "P4NewCave.h"
 
 namespace P4Export
 {
@@ -92,8 +93,9 @@ FP4ExportAvailability AssetAvailability(
     const UWorld* StageWorld = Cast<UWorld>(Asset);
     const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
     const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
+    const bool CaveLevel = StageWorld && !StageLevel && !AreaLevel && P4IsNewCaveLevel(StageWorld, Names.PackageRoot);
     if (const UWorld* World = Cast<UWorld>(Asset))
-        if (World->PersistentLevel && !StageLevel && !AreaLevel)
+        if (World->PersistentLevel && !StageLevel && !AreaLevel && !CaveLevel)
             for (const AActor* Actor : World->PersistentLevel->Actors)
                 if (P4IsGameplayActor(Actor))
                 {
@@ -103,7 +105,7 @@ FP4ExportAvailability AssetAvailability(
                         *Actor->GetName());
                     return Result;
                 }
-    if (StageWorld && StageWorld->PersistentLevel && (StageLevel || AreaLevel))
+    if (StageWorld && StageWorld->PersistentLevel && (StageLevel || AreaLevel || CaveLevel))
         for (const AActor* Actor : StageWorld->PersistentLevel->Actors)
             if (P4IsGameplayActor(Actor))
             {
@@ -176,6 +178,16 @@ FP4ExportAvailability AssetAvailability(
         }
         return Result;
     }
+    if (const UP4NewCave* NewCave = Cast<UP4NewCave>(Asset))
+    {
+        FP4NewCavePlan Plan;
+        if (P4PlanNewCave(NewCave, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
+            Result.Reason = TEXT("The cave is declared in the manifest. Export makes its scenes, each floor's counts and its screen entry.");
+        }
+        return Result;
+    }
     if (const UP4NewArea* NewArea = Cast<UP4NewArea>(Asset))
     {
         FP4NewAreaPlan Plan;
@@ -215,6 +227,8 @@ FP4ExportAvailability AssetAvailability(
             ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
             : AreaLevel
             ? TEXT("Your area's level ships whole. Its gameplay objects go into the level's placement list, and the game saves what becomes of them.")
+            : CaveLevel
+            ? TEXT("Your cave's floor ships whole. Its gameplay objects go into the floor's placement list, and the game saves what becomes of them.")
             : TEXT("Your level and its level script can be loaded by the selected game map.");
         return Result;
     }

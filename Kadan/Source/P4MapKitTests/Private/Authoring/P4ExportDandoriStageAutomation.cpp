@@ -68,7 +68,6 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     Form->ShortName = TEXT("arena");
     Form->DisplayName = TEXT("Arena");
     Form->Level = Level.World;
-    Form->From = TEXT("CaveLVS000");
     FAssetRegistryModule::AssetCreated(Form);
     ON_SCOPE_EXIT
     {
@@ -130,7 +129,6 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     if (!FPackageName::DoesPackageExist(TEXT("/Game/Carrot4/Core/Cave/DT_UICaveInfo")))
     {
         Form->Menu = EP4DandoriMenu::Challenge;
-        Form->From = TEXT("CaveSP003");
         FP4ExportModRequest Hub;
         FP4ModNames HubNames;
         if (Request(*this, TEXT("test.dandoristage"), TEXT("Dandori stage"), Hub, HubNames))
@@ -209,7 +207,6 @@ bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
     Form->ShortName = TEXT("grove");
     Form->DisplayName = TEXT("Grove");
     Form->Level = Level.World;
-    Form->From = TEXT("CaveSP003");
     Form->Difficulty = 3;
     Form->BronzeScore = 90;
     Form->SilverScore = 120;

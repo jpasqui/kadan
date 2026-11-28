@@ -87,6 +87,9 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
                                                                "areas, import its map and edit it."));
             // The game finds scenes only through its asset registry, which a mod's container is not in
             // (core/dandori_stage.md).
+            else if (Row.AssetClass == TEXT("P4NewCave"))
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the cave's levels and scenes ship, but the game finds "
+                                                               "no new scene without Tsuchi, and keeps no record of a new cave."));
             else if (Row.AssetClass == TEXT("P4DandoriStage"))
                 Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the stage's levels and scenes ship, but the game finds "
                                                                "no new scene without Tsuchi. To replace one of the game's "

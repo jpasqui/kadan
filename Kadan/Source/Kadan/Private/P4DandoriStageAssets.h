@@ -14,10 +14,9 @@ class UDataTable;
 class KADAN_API FP4DandoriStageAssets
 {
 public:
-    // CountsVersion is the format version of the game's placement counts assets. Menu is the game's
-    // DT_UICaveInfo, from which a hub stage's menu row is copied; a title battle needs none.
-    bool Create(const UP4DandoriStage* Form, const FP4DandoriStagePlan& Plan, uint64 CountsVersion,
-        UDataTable* Menu, FString& Error);
+    // CountsVersion is the format version of the game's placement counts assets. A hub stage's menu row is written
+    // whole from the form (core/cave_info.h); a title battle has none.
+    bool Create(const UP4DandoriStage* Form, const FP4DandoriStagePlan& Plan, uint64 CountsVersion, FString& Error);
     void Release()
     {
         Generated.Release();
@@ -78,6 +77,10 @@ private:
     UObject* Before = nullptr;
 };
 
+// The Pikmin types of a list, one bit each in the game's order (core/cave_info.h).
+KADAN_API uint32 P4AreaPikminMask(const TArray<EP4AreaPikmin>& Types);
+// Writes a UICaveInfoTable row given as UE's data table JSON (core/cave_info.h, Row) into a table of the mod's own.
+KADAN_API bool P4WriteCaveInfoRow(UDataTable* Table, const FString& Json, FString& Error);
 // The menu row's FixedNum for a stage key: the same for a key on every export, and kept apart from the game's
 // stages, which use -1 or their cave number.
 KADAN_API int32 P4DandoriStageFixedNum(const FString& Key);

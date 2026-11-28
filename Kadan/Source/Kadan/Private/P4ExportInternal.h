@@ -46,6 +46,8 @@
 #include "P4NewArea.h"
 #include "P4GeneratedScene.h"
 #include "P4NewAreaAssets.h"
+#include "P4NewCave.h"
+#include "P4NewCaveAssets.h"
 #include "P4GamePreviewTemplate.h"
 #include "P4TextureCookProof.h"
 #include "P4CreatorSource.h"
@@ -222,6 +224,9 @@ private:
     // The scenes, counts and tables of the mod's Dandori stages and new areas, made in memory, then cooked
     // (P4DandoriStageAssets.h, P4NewAreaAssets.h).
     bool BuildDestinations();
+    // The mod's caves: their section and plans, their floors' levels, and their entrances and holes pointed at the
+    // floors (Portals). Run in ReadDeclarations, before any placement list is built.
+    bool ReadCaves(const TArray<const UP4NewCave*>& Caves);
     // The gameplay objects of an area build's level and the sublevels it streams, put into a placement list in
     // Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
     // becomes of them in the save. The cooked level leaves them out; the saved level keeps them. A Dandori stage's
@@ -255,7 +260,7 @@ private:
     TSet<FString> ContentClasses;
     TArray<FString> ContentDefinitions;
     // The mod's Dandori stages: their forms, plans and levels, the "new_stages" section, and what export made.
-    // StageDefinitions holds the area forms too, and DestinationLevels the levels of both, shipped whole.
+    // StageDefinitions holds the area and cave forms too, and DestinationLevels the levels of all three, shipped whole.
     TArray<FString> StageDefinitions;
     TArray<const UP4DandoriStage*> StageForms;
     TArray<FP4DandoriStagePlan> StagePlans;
@@ -266,6 +271,13 @@ private:
     TArray<FP4NewAreaPlan> AreaPlans;
     FString NewMaps;
     TArray<TUniquePtr<FP4NewAreaAssets>> AreaAssets;
+    // The mod's new caves: their plans, the "new_caves" section and each cave's generated scenes, counts and menu row.
+    // Their floors' levels are in DestinationLevels. Portals holds the cave's entrance and each floor's holes pointed at
+    // the floors' keys for the length of the run (FP4PointPortals), so every placement list and cooked level names them.
+    TArray<FP4NewCavePlan> CavePlans;
+    FString NewCaves;
+    TArray<TUniquePtr<FP4NewCaveAssets>> CaveAssets;
+    FP4PointPortals Portals;
     TArray<FString> DestinationPackages;
     // Each area level with gameplay objects: the level's package and its placement list's package.
     TArray<TPair<FString, FString>> DestinationPlacements;

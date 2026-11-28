@@ -291,5 +291,7 @@ core/sage_own_map.h
 compiler/spirv_front.h
 core/dandori_stage.h
 core/new_area.h
+core/new_cave.h
+core/cave_info.h
 core/explore_counts.h
 core/new_level.h

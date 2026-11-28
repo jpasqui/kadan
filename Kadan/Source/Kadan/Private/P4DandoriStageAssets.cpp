@@ -2,6 +2,7 @@
 #include "P4AuthoringRows.h"
 #include "P4GamePaths.h"
 #include "P4MapKitCore/dandori_stage.h"
+#include "P4MapKitCore/cave_info.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -120,8 +121,45 @@ FObjectPropertyBase* P4GameRuleMedalField(const AActor* Rule)
     return Rule ? FindFProperty<FObjectPropertyBase>(Rule->GetClass(), TEXT("CaveOtakaraCollectRankTable")) : nullptr;
 }
 
+// The Pikmin types a player starts with, one bit each in the game's order (core/cave_info.h), and in that order.
+static uint32 StartingTypes(const FP4StagePikmin& Pikmin)
+{
+    const int32 Counts[8] = {Pikmin.Red, Pikmin.Blue, Pikmin.Yellow, Pikmin.Rock, Pikmin.Winged, Pikmin.Purple,
+        Pikmin.White, Pikmin.Ice};
+    uint32 Mask = 0;
+    for (uint32 Type = 0; Type < 8; ++Type)
+        if (Counts[Type] > 0)
+            Mask |= P4MapKit::CaveInfo::Bit(Type);
+    return Mask;
+}
+
+uint32 P4AreaPikminMask(const TArray<EP4AreaPikmin>& Types)
+{
+    uint32 Mask = 0;
+    for (EP4AreaPikmin Type : Types)
+        Mask |= P4MapKit::CaveInfo::Bit(uint32(Type));
+    return Mask;
+}
+
+bool P4WriteCaveInfoRow(UDataTable* Table, const FString& Json, FString& Error)
+{
+    UScriptStruct* RowStruct = P4GameStructNamed(TEXT("UICaveInfoTable"));
+    if (!Table || !RowStruct)
+    {
+        Error = TEXT("The game's cave screen table type is unavailable.");
+        return false;
+    }
+    Table->RowStruct = RowStruct;
+    if (!UP4AuthoringTools::ImportTableJson(Table, Json))
+    {
+        Error = TEXT("The screen entry ") + Table->GetName() + TEXT(" could not be written.");
+        return false;
+    }
+    return true;
+}
+
 bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4DandoriStagePlan& Plan, uint64 CountsVersion,
-    UDataTable* Menu, FString& Error)
+    FString& Error)
 {
     Error.Reset();
     if (!IsInGameThread() || !IsValid(Form) || !Generated.IsEmpty())
@@ -131,18 +169,13 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
     }
     UClass* SceneClass = P4GameClassNamed(TEXT("GameSceneData"));
     UClass* CountsClass = P4GameClassNamed(TEXT("ActorPlacedNumAsset"));
-    UScriptStruct* MenuRow = P4GameStructNamed(TEXT("UICaveInfoTable"));
-    if (!SceneClass || !CountsClass || !MenuRow || !P4GameStructNamed(TEXT("PresetPikminDataTable")))
+    if (!SceneClass || !CountsClass || !P4GameStructNamed(TEXT("UICaveInfoTable")) ||
+        !P4GameStructNamed(TEXT("PresetPikminDataTable")))
     {
         Error = TEXT("This project lacks the game's scene, counts or table types. Import a map first.");
         return false;
     }
     const bool Hub = Form->Menu != EP4DandoriMenu::TitleBattle;
-    if (Hub && (!Menu || Menu->RowStruct != MenuRow))
-    {
-        Error = TEXT("Import the game's DT_UICaveInfo table, from which the stage's menu entry is copied.");
-        return false;
-    }
     auto Fail = [&](const FString& Why)
     {
         if (!Why.IsEmpty())
@@ -176,38 +209,32 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
     if (!P4WriteStartingPikmin(Preset, Plan.PresetRow, Form->StartingPikmin, Second, -1, 0, Error))
         return Fail(FString());
 
-    // A hub stage's menu row: the chosen stock row with the stage's own name and FixedNum.
+    // A hub stage's menu row, written whole from the form: the types it starts with are shown, marked found and
+    // suggested, with the form's other types shown beside them, and the time is the level's clock. The game's stage
+    // rows leave the time and difficulty at 0 and keep them in a row named after the stage's level; Tsuchi gives this
+    // one row for both names.
     if (Hub)
     {
-        TArray<TSharedPtr<FJsonValue>> Rows;
-        const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(UP4AuthoringTools::NativeTableRowsJson(Menu));
-        if (!FJsonSerializer::Deserialize(Reader, Rows))
-            return Fail(TEXT("The game's DT_UICaveInfo could not be read."));
-        TSharedPtr<FJsonObject> Row;
-        for (const TSharedPtr<FJsonValue>& Each : Rows)
-            if (Each.IsValid() && Each->Type == EJson::Object &&
-                Each->AsObject()->GetStringField(TEXT("Name")) == Form->From.ToString())
-                Row = Each->AsObject();
-        if (!Row.IsValid())
-            return Fail(TEXT("The game's DT_UICaveInfo has no row ") + Form->From.ToString() +
-                TEXT(". Choose one of the game's stages."));
-        auto Copy = MakeShared<FJsonObject>(*Row);
-        Copy->SetStringField(TEXT("Name"), Plan.MenuRow);
-        Copy->SetNumberField(TEXT("FixedNum"), P4DandoriStageFixedNum(Plan.Key));
-        Copy->SetBoolField(TEXT("bUnlock"), true);
-        if (Form->RecommendedPikmin > 0)
-            Copy->SetNumberField(TEXT("RecommendPikmin"), Form->RecommendedPikmin);
-        // The game's stage rows leave the time and difficulty at 0 and keep them in a row named after the stage's
-        // level; Tsuchi gives this one row for both names. The time is the level's clock.
         const int32 Time = P4DandoriStageMenuSeconds(P4DandoriStageGameRule(Plan.World, Plan.Sublevels));
         if (Time <= 0)
-            return Fail(TEXT("Put the game's game rule in the stage's level and give it a clock: Minutes and Seconds under Game Settings. Import the stage you start from to copy its rule."));
-        Copy->SetNumberField(TEXT("Timer"), Time);
-        Copy->SetNumberField(TEXT("Difiiculity"), FMath::Clamp(Form->Difficulty, 1, 5));
-        MenuTable->RowStruct = MenuRow;
-        if (!UP4AuthoringTools::ImportTableJson(MenuTable,
-                Serialize(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Copy)}))))
-            return Fail(TEXT("The stage's menu entry could not be written."));
+            return Fail(TEXT("Put the game's game rule in the stage's level and give it a clock: Minutes and Seconds under Game Settings."));
+        P4MapKit::CaveInfo::Input Row;
+        Row.Row = TCHAR_TO_UTF8(*Plan.MenuRow);
+        Row.Kind = Form->Menu == EP4DandoriMenu::Challenge ? P4MapKit::CaveInfo::Rule::Challenge : P4MapKit::CaveInfo::Rule::Battle;
+        uint32 Starting = StartingTypes(Form->StartingPikmin);
+        if (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge)
+            Starting |= StartingTypes(Form->OpponentStartingPikmin);
+        Row.Found = Starting;
+        Row.Shown = Starting | P4AreaPikminMask(Form->OtherPikmin);
+        for (uint32 Type = 0; Type < 8; ++Type)
+            if (Starting & P4MapKit::CaveInfo::Bit(Type))
+                Row.Suggested.push_back(Type);
+        Row.RecommendPikmin = Form->Menu == EP4DandoriMenu::Challenge ? FMath::Max(0, Form->RecommendedPikmin) : 0;
+        Row.Difficulty = FMath::Clamp(Form->Difficulty, 1, 5);
+        Row.Timer = Time;
+        Row.FixedNum = P4DandoriStageFixedNum(Plan.Key);
+        if (!P4WriteCaveInfoRow(MenuTable, UTF8_TO_TCHAR(P4MapKit::CaveInfo::Row(Row).c_str()), Error))
+            return Fail(FString());
     }
 
     // A challenge's medal scores: a table of the mod's own with one row named after the level, which the level's

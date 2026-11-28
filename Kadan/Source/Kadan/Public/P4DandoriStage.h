@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Factories/Factory.h"
+#include "P4NewArea.h"
 #include "P4DandoriStage.generated.h"
 
 class UTexture2D;
@@ -61,9 +62,6 @@ public:
     UPROPERTY(EditAnywhere, Category = "Stage",
         meta = (ToolTip = "The stage's persistent level, named with _P at the end. Name each of its sublevels so it contains the level's name without _P."))
     TSoftObjectPtr<UWorld> Level;
-    UPROPERTY(EditAnywhere, Category = "Stage",
-        meta = (ToolTip = "The game's stage whose menu entry this one starts from, such as CaveSP003 for a challenge. Its picture, rule icon and the menu settings you leave unchanged are copied. Import that stage's map to copy its game rule and start points into your level."))
-    FName From;
 
     UPROPERTY(EditAnywhere, Category = "Starting Pikmin", meta = (ToolTip = "The Pikmin the player starts with."))
     FP4StagePikmin StartingPikmin;
@@ -94,6 +92,10 @@ public:
     UPROPERTY(EditAnywhere, Category = "Menu",
         meta = (ToolTip = "One to three pictures of this mod's own for the stage's panel. With fewer than three they repeat. Leave it empty to keep the picture of the stage you start from."))
     TArray<TSoftObjectPtr<UTexture2D>> Pictures;
+    UPROPERTY(EditAnywhere, Category = "Menu",
+        meta = (DisplayName = "Other Pikmin",
+            ToolTip = "Pikmin types the player finds in the stage besides the ones they start with. The menu shows them beside the starting types, and suggests only the starting ones."))
+    TArray<EP4AreaPikmin> OtherPikmin;
 
     UPROPERTY(EditAnywhere, Category = "Medals",
         meta = (ToolTip = "The score that earns the bronze medal. Leave all three at 0 to give the challenge no medal scores of its own.",

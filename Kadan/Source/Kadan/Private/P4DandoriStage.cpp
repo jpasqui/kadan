@@ -30,20 +30,6 @@ Stage::Menu MenuOf(EP4DandoriMenu Menu)
         : Menu == EP4DandoriMenu::HubBattle    ? Stage::Menu::HubBattle
                                                : Stage::Menu::Challenge;
 }
-// The game's own stages are named by their menu: CaveSP for challenges, CaveVS for Corgwin's battles and CaveLVS
-// for the title screen's, followed by letters and digits.
-bool StockStage(EP4DandoriMenu Menu, const FString& Name)
-{
-    const TCHAR* Prefix = Menu == EP4DandoriMenu::TitleBattle ? TEXT("CaveLVS")
-        : Menu == EP4DandoriMenu::HubBattle                   ? TEXT("CaveVS")
-                                                              : TEXT("CaveSP");
-    if (!Name.StartsWith(Prefix, ESearchCase::CaseSensitive) || Name.Len() == FCString::Strlen(Prefix) || Name.Len() > 63)
-        return false;
-    for (int32 At = FCString::Strlen(Prefix); At < Name.Len(); ++At)
-        if (!FChar::IsAlnum(Name[At]))
-            return false;
-    return true;
-}
 bool Pikmin(const FP4StagePikmin& Counts)
 {
     for (int32 Count : {Counts.Red, Counts.Blue, Counts.Yellow, Counts.Rock, Counts.Winged, Counts.Purple,
@@ -93,17 +79,11 @@ bool P4PlanDandoriStage(
         return Fail(Error, Error.IsEmpty() ? TEXT("A Dandori stage needs the editor and a saved mod.") : Error);
     if (!P4IsModContentPath(Names.PackageRoot, Form->GetOutermost()->GetName()))
         return Fail(Error, TEXT("The Dandori stage is in another mod's folder. Give this mod its own outside that folder."));
-    if (Form->From.IsNone() || !StockStage(Form->Menu, Form->From.ToString()))
-        return Fail(Error, Form->Menu == EP4DandoriMenu::Challenge
-                ? TEXT("Name the game's challenge stage this one starts from, such as CaveSP003.")
-                : Form->Menu == EP4DandoriMenu::HubBattle
-                ? TEXT("Name the game's Corgwin battle stage this one starts from, such as CaveVS001.")
-                : TEXT("Name the game's title-screen battle stage this one starts from, such as CaveLVS000."));
     if (!Pikmin(Form->StartingPikmin) ||
         (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge && !Pikmin(Form->OpponentStartingPikmin)))
         return Fail(Error, TEXT("A player starts with at most 100 Pikmin."));
     if (Form->RecommendedPikmin < 0 || Form->RecommendedPikmin > 100)
-        return Fail(Error, TEXT("Recommend from 1 to 100 Pikmin, or 0 to keep the stage you start from."));
+        return Fail(Error, TEXT("Recommend from 1 to 100 Pikmin, or 0 for no recommendation."));
 
     Stage::Input In;
     In.Kind = MenuOf(Form->Menu);

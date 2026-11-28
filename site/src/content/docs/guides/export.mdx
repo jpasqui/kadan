@@ -277,17 +277,16 @@ Battle, right-click in your mod's content folder and choose **Miscellaneous > Da
 - **Level**: your stage's persistent level, named with `_P` at the end, such as `Riverbank_P`. Name each
   of its sublevels so it contains the level's name without `_P`, such as `Riverbank_Player`. The game
   hides a stage's sublevels whose names don't.
-- **From**: the game's stage whose menu entry yours starts from, such as `CaveSP003` for a challenge.
-  Its picture, rule icon and every menu setting you leave unchanged are copied from it.
 - **Starting Pikmin**: the Pikmin the player starts with. In a battle, the second player starts with
   the same unless you give them other Pikmin.
-- **Recommended Pikmin**: the number the challenge menu recommends, or 0 to keep the stage you start
-  from.
+- **Recommended Pikmin**: the number the challenge menu recommends, or 0 for none.
 - **Difficulty**: the difficulty the menu shows, from 1 to 5.
 - **Description**: for a battle, the text under its name in Corgwin's or the title screen's list, up
   to 600 characters. Jin's list shows none, so a challenge has no description.
 - **Pictures**: one to three textures of your mod's own for the stage's panel. With fewer than three,
-  they repeat. Leave it empty to keep the picture of the stage you start from.
+  they repeat. Leave it empty for no picture.
+- **Other Pikmin**: Pikmin types the player finds in the stage besides the ones they start with. The
+  menu shows the starting types and these, and suggests the starting types.
 - **Medals**: for a challenge, the score that earns each of the bronze, silver and gold medals. The
   game's own challenges ask from 120 to 300 for gold. Leave all three at 0 to give the challenge no
   medal scores of its own.
@@ -303,9 +302,7 @@ the player has won it, and a title-screen battle unlocks after the battle before
 save that already has the stage keeps its state.
 
 You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
-when you export, and names them from your mod's ID and the stage's short name. A challenge or a
-Corgwin battle copies its menu entry from the game's `DT_UICaveInfo` table, so import that table
-into your project first.
+when you export, from your form alone, and names them from your mod's ID and the stage's short name.
 
 Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
 streams, so you don't need to add those too. [What ships](#what-ships) says what to change. The stage's
@@ -315,6 +312,38 @@ Drag the Blueprints for enemies, treasures and gates into the stage's level or i
 ship inside the level. The game keeps no save of a stage, and Tsuchi gives placement lists only
 during the story, so a stage doesn't use one. Whether the game runs objects placed directly in the
 level hasn't been checked in the game yet.
+
+## New caves
+
+:::caution[WIP]
+Kadan exports a cave, but no exported cave has been played in the game yet, and Kadan > New level
+doesn't make a cave's floors yet.
+:::
+
+A cave is one level for each floor, from the top down, and an entrance that leads into it. Build
+each floor as its own level in your mod's folder, and place a hole (`GDownPortal`) on each floor
+but the last. Place an entrance (`GMadoriRuins`) in one of your areas' Objects sublevel, or in a
+game map you edit. Then right-click in your mod's content folder and choose **Miscellaneous > New
+cave**. Fill in:
+
+- **Short name**: a lowercase ID for the cave, such as `hollow`.
+- **Display name**: the name the cave screen and the results show.
+- **Floors**: the floors' levels, from the top down, one to sixteen.
+- **Entrance**: the entrance you placed. Export points it at the first floor and each floor's holes
+  at the next floor, so you don't set where they lead yourself.
+- **Area**: one of your mod's new areas, whose story record keeps the cave's, up to seven caves
+  each. Leave it empty to keep the cave's record in the Rescue Command Post.
+- **Pikmin shown** and **Pikmin found here**: the Pikmin types the cave screen shows for the cave, and
+  the ones it marks as found there.
+- **Dark**: the cave screen shows the cave as dark.
+- **Pictures**: one to three textures of your mod's own for the top of the cave screen. With fewer
+  than three, they repeat.
+
+Add the cave to your mod's selection. Kadan includes the floors and the sublevels they stream.
+Gameplay objects on a floor go into the floor's own placement list, as an area's do, so the game
+saves what becomes of them. When the export ends, it lists what each floor counts for the cave. The
+cave screen's treasures and castaways for each floor are what you placed on it.
+What ships tells you about a floor but the last with no hole, and a last floor with one.
 
 ## Lighting and navigation
 
@@ -393,6 +422,7 @@ Output Log names each of them when you review and export:
 - Directional light functions. Tsuchi keeps a shadow channel for them, so they may not draw as
   they do in the editor.
 - New areas. The game's list of areas is fixed in its code, and only Tsuchi adds to it.
+- New caves. Tsuchi gives the game a new cave's scenes, its record in the story and its screen entry.
 - New Dandori stages. The game finds its scenes through its own list of the files it shipped with,
   which a mod's files aren't in, so only Tsuchi gives it a new stage's scenes.
 

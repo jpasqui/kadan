@@ -74,5 +74,4 @@ ships whole. The game also finds an area's scene only through its asset registry
   `Cave001_F00`, `Cave002_F00`, `Cave002_F02`, `Cave004_F00`, `Cave004_F01`, `Cave005_F00`, `Cave033_F00`, and the
   stages `CaveSP001_F00` and `CaveVS000_F00`.
 - `DT_UICaveInfo` has a row per story cave (`Cave033`: picture, treasures, castaways, rule, log book).
-- The runtime side of new caves (a `new_caves` manifest section, the save record, entrance travel, the cave
-  list) is the Tsuchi session's. The manifest's shape is to be settled with it.
+- Tsuchi's `new_caves` section adds a cave of a mod's own, and Kadan's New cave form exports one (`new_cave.md`).

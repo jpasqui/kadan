@@ -44,8 +44,10 @@ All in `<mod content>/Stages/<stage ID>/`:
 - `APN_<Key>`: the floor's placement counts, with every explore category present.
 - `DT_<Key>_Pikmin`, row `Start`: the starting Pikmin, a `PresetPikminDataTable` row with all ten
   color keys in both players' maps, `NightStartCampId` -1 and `MaxNightPoint` 0.
-- `DT_<Key>_Menu`, row `<Key>`: for hub stages, a copy of the chosen stock stage's
-  `DT_UICaveInfo` row with the creator's changes and a `FixedNum` of its own.
+- `DT_<Key>_Menu`, row `<Key>`: for hub stages, a `DT_UICaveInfo` row written whole from the form
+  (`cave_info.md`): the rule of its menu, the starting types shown, marked found and suggested, the form's other
+  types shown beside them, the level's clock, the form's difficulty and recommended Pikmin, and a `FixedNum` of
+  its own. Nothing is copied from a stock stage's row.
 - `DT_<Key>_Medals`, row `<world>`: for a challenge with medal scores, its bronze, silver and gold scores
   (see Menu time, difficulty and medals).
 
@@ -112,8 +114,7 @@ but the game does not find its scenes:
 
 ## Open
 
-- The creator's level needs a game-rule actor and start points. The easiest way to get them is from
-  the stock stage the stage starts from.
+- The creator's level needs a game-rule actor and start points. **Kadan > New level** places both.
 - The game's own stages place their gameplay objects through placement lists in the level's World
   Settings. Whether the game runs objects placed directly in a stage's level is to be checked in Eden.
   If it doesn't, Kadan either names a list in the cooked level's World Settings or Tsuchi extends its rule

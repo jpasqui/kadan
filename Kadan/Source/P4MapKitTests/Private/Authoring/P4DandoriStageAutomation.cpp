@@ -70,7 +70,6 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     Form->ShortName = TEXT("riverbank");
     Form->DisplayName = TEXT("Riverbank");
     Form->Level = Level.World;
-    Form->From = TEXT("CaveSP003");
 
     FP4DandoriStagePlan Plan;
     const bool Planned = P4PlanDandoriStage(Form, Mod, Plan, Error);
@@ -99,9 +98,6 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
         TestFalse(FString(What) + TEXT(" says what to change"), Why.IsEmpty());
         Undo();
     };
-    Refused(TEXT("A stage from a battle's donor is refused for a challenge"),
-        [&] { Form->From = TEXT("CaveVS001"); }, [&] { Form->From = TEXT("CaveSP003"); });
-    Refused(TEXT("A stage with no donor is refused"), [&] { Form->From = NAME_None; }, [&] { Form->From = TEXT("CaveSP003"); });
     Refused(TEXT("An uppercase ID is refused"), [&] { Form->ShortName = TEXT("Riverbank"); },
         [&] { Form->ShortName = TEXT("riverbank"); });
     Refused(TEXT("A stage without a name is refused"), [&] { Form->DisplayName.Empty(); },
@@ -114,7 +110,6 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
         [&] { Level.Stream(Names.PackageRoot / TEXT("Stages/Lighting")); },
         [&] { Level.World->RemoveStreamingLevel(Level.World->GetStreamingLevels().Last()); });
     Form->Menu = EP4DandoriMenu::TitleBattle;
-    Form->From = TEXT("CaveLVS000");
     TestTrue(TEXT("A title-screen battle plans: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error));
     TestTrue(TEXT("A title-screen battle has no menu row"), Plan.MenuTable.IsEmpty() && !Plan.Entry.Contains(TEXT("\"ui\"")));
     TestEqual(TEXT("A title-screen battle inherits from SD_CaveLVS"), Plan.StockParent, FString(TEXT("SD_CaveLVS")));
@@ -163,7 +158,6 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     Form->ShortName = TEXT("pond");
     Form->DisplayName = TEXT("Pond");
     Form->Level = Level.World;
-    Form->From = TEXT("CaveSP003");
     Form->StartingPikmin.Red = 0;
     Form->StartingPikmin.Blue = 15;
     Form->StartingPikmin.Bloom = EP4PikminBloom::Flower;
@@ -172,19 +166,12 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     if (!TestTrue(TEXT("The form plans its stage: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error)))
         return false;
 
-    // The game's menu table, with one stock row.
-    UDataTable* Menu = NewObject<UDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
-    Menu->RowStruct = MenuRow;
-    {
-        FStructOnScope Row(MenuRow);
-        Menu->AddRow(TEXT("CaveSP003"), *reinterpret_cast<const FTableRowBase*>(Row.GetStructMemory()));
-    }
     const bool ProjectHasStock =
         FindObject<UObject>(nullptr, TEXT("/Game/Carrot4/GameScene/Game/SD_Cave.SD_Cave")) ||
         FPackageName::DoesPackageExist(TEXT("/Game/Carrot4/GameScene/Game/SD_Cave"));
     {
         FP4DandoriStageAssets Assets;
-        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Menu, Error)))
+        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Error)))
             return false;
         const TArray<UObject*> Made = Assets.Objects();
         if (!TestEqual(TEXT("Five assets for a hub stage"), Made.Num(), 5))
@@ -236,7 +223,7 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
         TestTrue(TEXT("The menu shows the form's difficulty"), MenuRows.Contains(TEXT("\"Difiiculity\":1")));
         FP4DandoriStageAssets Again;
         FString Busy;
-        TestFalse(TEXT("A second set can't take the same paths"), Again.Create(Form, Plan, 1, Menu, Busy));
+        TestFalse(TEXT("A second set can't take the same paths"), Again.Create(Form, Plan, 1, Busy));
     }
     TestNull(TEXT("Release frees the scene's path"), FindPackage(nullptr, *Plan.ScenePackage));
     TestNull(TEXT("Release frees the menu's path"), FindPackage(nullptr, *Plan.MenuPackage));
@@ -284,7 +271,6 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
     Form->ShortName = TEXT("meadow");
     Form->DisplayName = TEXT("Meadow");
     Form->Level = Level.World;
-    Form->From = TEXT("CaveSP003");
     Form->Difficulty = 4;
     Form->BronzeScore = 100;
     Form->SilverScore = 150;
@@ -293,18 +279,12 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
     if (!TestTrue(TEXT("The form plans its stage: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error)))
         return false;
     TestEqual(TEXT("The medal row is the level's name"), Plan.MedalsRow, FString(TEXT("Meadow_P")));
-    UDataTable* Menu = NewObject<UDataTable>(GetTransientPackage(), NAME_None, RF_Transient);
-    Menu->RowStruct = MenuRow;
-    {
-        FStructOnScope Row(MenuRow);
-        Menu->AddRow(TEXT("CaveSP003"), *reinterpret_cast<const FTableRowBase*>(Row.GetStructMemory()));
-    }
 
     // Without a game rule in the level there is nothing to name the medals.
     {
         FP4DandoriStageAssets Assets;
         FString Why;
-        TestFalse(TEXT("Medals need the level's game rule"), Assets.Create(Form, Plan, 1, Menu, Why));
+        TestFalse(TEXT("Medals need the level's game rule"), Assets.Create(Form, Plan, 1, Why));
         TestTrue(TEXT("The refusal says so: ") + Why, Why.Contains(TEXT("game rule")));
     }
 
@@ -326,7 +306,7 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
         return false;
     {
         FP4DandoriStageAssets Assets;
-        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Menu, Error)))
+        if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Error)))
             return false;
         const TArray<UObject*> Made = Assets.Objects();
         if (!TestEqual(TEXT("Six assets for a challenge with medals"), Made.Num(), 6))
@@ -355,7 +335,6 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
 
     // A battle has no medals: the form's scores, which it greys out, are left out.
     Form->Menu = EP4DandoriMenu::HubBattle;
-    Form->From = TEXT("CaveVS001");
     TestTrue(TEXT("A battle plans: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error));
     TestTrue(TEXT("A battle has no medal table"), Plan.MedalsPackage.IsEmpty());
     Rule->Destroy();

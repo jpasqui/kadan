@@ -109,9 +109,16 @@ bool FP4ExportRun::ReadDeclarations()
     TSet<FString> ContentNames;
     TArray<const UP4DandoriStage*> Stages;
     TArray<const UP4NewArea*> Areas;
+    TArray<const UP4NewCave*> Caves;
     for (const FString& Package : Preview.CookCandidates)
     {
         UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
+        if (const UP4NewCave* CaveForm = Cast<UP4NewCave>(Asset))
+        {
+            Caves.Add(CaveForm);
+            StageDefinitions.Add(Package);
+            continue;
+        }
         if (const UP4DandoriStage* StageForm = Cast<UP4DandoriStage>(Asset))
         {
             Stages.Add(StageForm);
@@ -168,6 +175,8 @@ bool FP4ExportRun::ReadDeclarations()
                 DestinationLevels.Append(Build.Sublevels);
             }
     }
+    if (Caves.Num() && !ReadCaves(Caves))
+        return false;
     for (const FString& Package : Preview.TableEditCandidates)
     {
         UDataTable* Table = LoadObject<UDataTable>(nullptr, *P4ObjectPathOf(Package));
@@ -202,6 +211,62 @@ bool FP4ExportRun::ReadDeclarations()
                 *Quest.Row));
         }
         Tables->SetObjectField(QuestTable, Rows);
+    }
+    return true;
+}
+
+bool FP4ExportRun::ReadCaves(const TArray<const UP4NewCave*>& Caves)
+{
+    // Each floor's level and its sublevels ship whole; the floor's scene opens its level. Its gameplay objects go into a
+    // placement list of the floor's own, as an area's do: Tsuchi gives a "maps" entry's lists in story caves too.
+    if (!P4NewCaveSection(Caves, Request.Mod, NewCaves, CavePlans, Error))
+        return Fail(Error);
+    for (const FP4NewCavePlan& Plan : CavePlans)
+    {
+        for (const FP4NewCaveFloor& Floor : Plan.Floors)
+        {
+            DestinationLevels.Add(Floor.World);
+            DestinationLevels.Append(Floor.Sublevels);
+        }
+        // The entrance names the first floor and each hole the next, by the floor's key, for the rest of the run: so the
+        // placement lists of the area and the floors, built next, and the cooked levels name them.
+        AActor* Entrance = Cast<AActor>(Plan.Entrance.TryLoad());
+        if (Plan.Entrance.IsNull())
+            Result.Told.Add(FString::Printf(
+                TEXT("The cave %s has no entrance chosen. Set an entrance's PortalTrigger To Level Name to %s."), *Plan.Id,
+                *Plan.Floors[0].Key));
+        else if (!Entrance || !Portals.Point(Entrance, FName(*Plan.Floors[0].Key)))
+            return Fail(FString::Printf(
+                TEXT("The entrance of the cave %s is no actor with a PortalTrigger. Choose a GMadoriRuins you placed, and save its level."),
+                *Plan.Id));
+        for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
+        {
+            const FP4NewCaveFloor& Floor = Plan.Floors[Index];
+            const bool Last = Index + 1 == Plan.Floors.Num();
+            int32 Holes = 0;
+            TArray<FString> Levels{Floor.World};
+            Levels.Append(Floor.Sublevels);
+            for (const FString& Package : Levels)
+            {
+                const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+                if (Level && Level->PersistentLevel)
+                    for (AActor* Actor : Level->PersistentLevel->Actors)
+                        if (IsValid(Actor) && P4IsDownPortal(Actor))
+                        {
+                            ++Holes;
+                            if (!Last)
+                                Portals.Point(Actor, FName(*Plan.Floors[Index + 1].Key));
+                        }
+            }
+            if (!Last && !Holes)
+                Result.Told.Add(FString::Printf(
+                    TEXT("%s has no hole down to the next floor of its cave. Place a GDownPortal in it."),
+                    *FPackageName::GetShortName(Floor.World)));
+            else if (Last && Holes)
+                Result.Told.Add(FString::Printf(
+                    TEXT("%s is the last floor of its cave, and its hole leads nowhere. Remove it, or add a floor."),
+                    *FPackageName::GetShortName(Floor.World)));
+        }
     }
     return true;
 }
@@ -831,7 +896,7 @@ bool FP4ExportRun::CookPlacementLists()
 
 bool FP4ExportRun::BuildDestinations()
 {
-    if (!StagePlans.Num() && !AreaPlans.Num())
+    if (!StagePlans.Num() && !AreaPlans.Num() && !CavePlans.Num())
         return true;
     // The format version of the game's placement counts, from the game's own data.
     FP4KadanImportSettings Settings;
@@ -841,12 +906,10 @@ bool FP4ExportRun::BuildDestinations()
     FP4GamePreviewTemplate Template;
     if (!P4ReadGamePreviewTemplate(Settings, Template, Error))
         return Fail(TEXT("The game's placement counts could not be read for the Dandori stages. ") + Error);
-    UDataTable* Menu = LoadObject<UDataTable>(
-        nullptr, TEXT("/Game/Carrot4/Core/Cave/DT_UICaveInfo.DT_UICaveInfo"), nullptr, LOAD_NoWarn | LOAD_Quiet);
     for (int32 Index = 0; Index < StagePlans.Num(); ++Index)
     {
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
-        if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Menu, Error))
+        if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
         if (AActor* Rule = StageAssets.Last()->GameRule())
             MedalTables.Add(Rule->GetOutermost()->GetName(),
@@ -881,6 +944,43 @@ bool FP4ExportRun::BuildDestinations()
                 Parts.Num() ? *FString::Join(Parts, TEXT(", ")) : TEXT("nothing")));
         }
     }
+    for (const FP4NewCavePlan& Plan : CavePlans)
+    {
+        CaveAssets.Add(MakeUnique<FP4NewCaveAssets>());
+        if (!CaveAssets.Last()->Create(Plan, Template.CountsVersion, Error))
+            return Fail(Plan.Id + TEXT(": ") + Error);
+        // The treasures and castaways on each floor, for the cave screen, from what the floor's list counts.
+        TArray<int32> Treasures, Castaways;
+        Treasures.Init(0, Plan.Floors.Num());
+        Castaways.Init(0, Plan.Floors.Num());
+        for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
+        {
+            const FP4NewCaveFloor& Floor = Plan.Floors[Index];
+            const int32 Lists = PlacementLists.Num();
+            if (!BuildDestinationPlacements(Floor.World, Floor.Sublevels, Floor.ListFolder))
+                return false;
+            if (PlacementLists.Num() == Lists)
+                continue;
+            // A floor counts what its placement list makes, but no creatures: the game's caves count none
+            // (core/explore_counts.md).
+            TMap<FString, int32> Counts = PlacementLists.Last()->Counts;
+            Counts.Remove(TEXT("TekiDay"));
+            Treasures[Index] = Counts.FindRef(TEXT("Otakara"));
+            Castaways[Index] = Counts.FindRef(TEXT("Survivor")) + Counts.FindRef(TEXT("SurvivorLeaf"));
+            UObject* Asset = CaveAssets.Last()->Counts(Index);
+            if (!Asset || !P4WriteCounts(Asset, Template.CountsVersion, Counts, Error))
+                return Fail(Plan.Id + TEXT(": ") + (Asset ? Error : Floor.CountsPackage + TEXT(" was not made.")));
+            TArray<FString> Parts;
+            for (const TPair<FString, int32>& Count : Counts)
+                Parts.Add(FString::Printf(TEXT("%d %s"), Count.Value,
+                    UTF8_TO_TCHAR(P4MapKit::ExploreCounts::Words(TCHAR_TO_UTF8(*Count.Key)).c_str())));
+            Parts.Sort();
+            Result.Told.Add(FString::Printf(TEXT("%s counts for the cave: %s."), *FPackageName::GetShortName(Floor.World),
+                Parts.Num() ? *FString::Join(Parts, TEXT(", ")) : TEXT("nothing")));
+        }
+        if (!CaveAssets.Last()->WriteScreenEntry(Plan, Treasures, Castaways, Error))
+            return Fail(Plan.Id + TEXT(": ") + Error);
+    }
     return true;
 }
 
@@ -890,6 +990,8 @@ bool FP4ExportRun::CookDestinations()
     for (const auto& Assets : StageAssets)
         Generated.Append(Assets->Objects());
     for (const auto& Assets : AreaAssets)
+        Generated.Append(Assets->Objects());
+    for (const auto& Assets : CaveAssets)
         Generated.Append(Assets->Objects());
     for (UObject* Asset : Generated)
     {

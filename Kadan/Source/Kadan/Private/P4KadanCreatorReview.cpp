@@ -1,6 +1,7 @@
 #include "P4KadanCreatorReview.h"
 #include "P4DandoriStage.h"
 #include "P4NewArea.h"
+#include "P4NewCave.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportDriver.h"
@@ -36,7 +37,8 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
         {
             // Declarations are written into the manifest, not cooked: their own references are not followed.
             const UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Row.Package));
-            if (!Cast<UP4AddedContent>(Asset) && !Cast<UP4NewArea>(Asset) && !Cast<UP4DandoriStage>(Asset))
+            if (!Cast<UP4AddedContent>(Asset) && !Cast<UP4NewArea>(Asset) && !Cast<UP4DandoriStage>(Asset) &&
+                !Cast<UP4NewCave>(Asset))
                 CreatorReferences.Packages.AddUnique(Row.Package);
         }
     TArray<FP4ExportMapGroup> Groups;
@@ -61,7 +63,8 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
     const auto DestinationLevel = [&](const UWorld* World)
     {
         return HaveNames && World &&
-            (P4IsDandoriStageLevel(World, ModNames.PackageRoot) || P4IsNewAreaLevel(World, ModNames.PackageRoot));
+            (P4IsDandoriStageLevel(World, ModNames.PackageRoot) || P4IsNewAreaLevel(World, ModNames.PackageRoot) ||
+                P4IsNewCaveLevel(World, ModNames.PackageRoot));
     };
     for (FP4ExportSelectionRow& Row : Result.Rows)
     {
@@ -116,7 +119,7 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
             else if (Availability.Route == EP4ExportAssetRoute::CreatorBlueprint)
                 Row.Reason = TEXT("Your new Blueprint child class is included.");
             else if (Availability.Route == EP4ExportAssetRoute::CreatorContent)
-                Row.Reason = Cast<UP4NewArea>(Asset) || Cast<UP4DandoriStage>(Asset)
+                Row.Reason = Cast<UP4NewArea>(Asset) || Cast<UP4DandoriStage>(Asset) || Cast<UP4NewCave>(Asset)
                     ? Availability.Reason
                     : FString(TEXT("Your new treasure or creature is declared in the manifest."));
             else
