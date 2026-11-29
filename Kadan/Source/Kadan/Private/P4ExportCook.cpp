@@ -1,6 +1,8 @@
 // Cooking a package of the export for the game, and reading back what a cooked package names.
 
 #include "P4ExportInternal.h"
+#include "P4RecoveredLightCook.h"
+#include "P4RecoveredPostProcessCook.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/VolumeTexture.h"
 
@@ -350,9 +352,14 @@ bool CookObject(UObject* Asset, const FString& Stage, FString& Error)
         Error = UTF8_TO_TCHAR(Inventory.Error.Code.c_str());
         return false;
     }
-    if (std::find(Inventory.Names.begin(), Inventory.Names.end(), "P4RecoveredFoliageType") == Inventory.Names.end() &&
-        std::find(Inventory.Names.begin(), Inventory.Names.end(), "P4RecoveredParticleSystem") ==
-            Inventory.Names.end() &&
+    // The classes Kadan keeps the game's own fields in while a package is in the editor. The game has the engine's
+    // classes, so a package that names one is translated below.
+    const auto Names = [&Inventory](const char* Name)
+    {
+        return std::find(Inventory.Names.begin(), Inventory.Names.end(), Name) != Inventory.Names.end();
+    };
+    if (!Names("P4RecoveredFoliageType") && !Names("P4RecoveredParticleSystem") &&
+        !Names("P4RecoveredDirectionalLightComponent") && !Names("P4RecoveredPostProcessComponent") &&
         !P4PackageHasStockEngineFields(Package) && !P4PackageHasGameStockTags(Package) &&
         !P4PackageHasGameNativeTails(Package) && !P4PackageHasGameMaterialModes(Package))
         return true;
@@ -364,8 +371,23 @@ bool CookObject(UObject* Asset, const FString& Stage, FString& Error)
     const auto Before = Header, BeforeBody = Body;
     if (!P4TranslateRecoveredFoliageCook(Header, Body, Error))
         return false;
+    // An environment controller placed in a creator's level has two sun lights and a post-process component of those
+    // classes. Left untranslated, the game cannot load the three components, the controller's links to them are
+    // empty, and it sets neither the sun nor the picture's focus from its environment.
+    if (!P4TranslateRecoveredLightCook(Header, Body, Error))
+        return false;
     if (!P4TranslateRecoveredParticleCook(Header, Body, Error))
         return false;
+    if (!P4TranslateRecoveredPostProcessCook(Header, Body, nullptr, nullptr, false, Error))
+    {
+        // The game's own post-process settings changed on a placed component: writing them takes the order the
+        // game's file has them in, which only a level imported from the game has.
+        if (Error == TEXT("postprocess-cook-original-tag-order-required"))
+            Error = Package->GetName() + TEXT(" changes the game's own post-process settings on a component placed in ") +
+                TEXT("it, which Kadan can only write into a level imported from the game. Set them back to the ") +
+                TEXT("Blueprint's values and choose the environment the controller uses instead.");
+        return false;
+    }
     if (!P4TranslateStockEngineFieldCook(Package, Header, Body, Error))
         return false;
     if (!P4TranslateGameStockTagCook(Package, Header, Body, Error))
