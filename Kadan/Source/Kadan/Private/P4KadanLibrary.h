@@ -10,7 +10,7 @@ struct FP4KadanImportSettings;
 // starts a new one. On by default; P4_KADAN_LIBRARY=0 turns it off, and automation tests use it only with
 // P4_KADAN_LIBRARY=1, so a test of an import still imports. P4_KADAN_LIBRARY_FOLDER names the folder instead of the
 // one for this build, for work on Kadan itself.
-class FP4KadanLibrary
+class KADAN_API FP4KadanLibrary
 {
 public:
     explicit FP4KadanLibrary(const FP4KadanImportSettings& Settings);

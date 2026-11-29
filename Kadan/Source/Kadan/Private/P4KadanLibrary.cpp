@@ -12,6 +12,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectHash.h"
 
 namespace
 {
@@ -127,7 +128,17 @@ FString FP4KadanLibrary::Entry(const FString& Package) const
 
 bool FP4KadanLibrary::InProject(const FString& Package) const
 {
-    return FindPackage(nullptr, *Package) || FPackageName::DoesPackageExist(Package);
+    // A package in memory counts by the asset it holds. Unreal leaves an empty one behind whenever something asks for
+    // an object whose package is not there (ResolveName, under LoadObject): New level asking whether the project has
+    // a class did, and its import then took the class for one the project had and brought nothing.
+    if (const UPackage* Loaded = FindPackage(nullptr, *Package))
+    {
+        bool Holds = false;
+        ForEachObjectWithOuter(Loaded, [&Holds](UObject* Object) { Holds |= !Object->IsPendingKill() && Object->IsAsset(); }, false);
+        if (Holds)
+            return true;
+    }
+    return FPackageName::DoesPackageExist(Package);
 }
 
 bool FP4KadanLibrary::ReadDependencies(const FString& Package, TArray<FString>& Out) const
