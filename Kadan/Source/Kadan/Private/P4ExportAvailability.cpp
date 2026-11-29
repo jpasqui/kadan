@@ -56,12 +56,7 @@ FP4ExportAvailability AssetAvailability(
     }
     if (Original.IsOriginal())
     {
-        if (Asset->IsA<USkeleton>() && !GameReplacement.Package.IsEmpty())
-        {
-            Result.Route = EP4ExportAssetRoute::CreatorSkinned;
-            Result.Reason = TEXT("The edited skeleton is cooked whole at its original game path.");
-        }
-        else if (Asset->IsA<UWorld>())
+        if (Asset->IsA<UWorld>())
         {
             Result.Route = EP4ExportAssetRoute::OriginalLevelChanges;
             Result.Reason = TEXT(

@@ -22,7 +22,6 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
-#include "HAL/FileManager.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/Package.h"
 #include "Engine/SkeletalMesh.h"
@@ -164,9 +163,9 @@ bool FP4ArchivedSkeletonReferencePoseTest::RunTest(const FString&)
     return !HasAnyErrors();
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4RecoveredSkeletonSocketExportTest, "P4MapKit.Skinned.RecoveredSkeletonSocketExport",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4RecoveredSkeletonExportRefusedTest, "P4MapKit.Skinned.RecoveredSkeletonExportRefused",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
+bool FP4RecoveredSkeletonExportRefusedTest::RunTest(const FString&)
 {
     const FString Name = TEXT("KadanSocketTest_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
     const FString GamePath = TEXT("/Game/Carrot4/") + Name;
@@ -204,12 +203,12 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
     Package->SetDirtyFlag(false);
 
     TestTrue(TEXT("A recovered game skeleton is editable"), P4Kadan::GetAssetPolicy(Skeleton.Get()).AllowEdit);
-    TestFalse(TEXT("An unchanged game skeleton does not ship"), P4GameReplacementShips(Skeleton.Get()));
+    TestTrue(TEXT("The original skeleton matches its import baseline"),
+        P4DiagnoseOriginalAsset(Skeleton.Get()).Comparison == EP4OriginalComparison::Equal);
     const FArrayProperty* Sockets = FindFProperty<FArrayProperty>(USkeleton::StaticClass(), TEXT("Sockets"));
     const FObjectPropertyBase* SocketType = Sockets ? CastField<FObjectPropertyBase>(Sockets->Inner) : nullptr;
     if (!TestNotNull(TEXT("A skeleton can own socket objects"), SocketType))
         return false;
-    const bool Dirty = Skeleton->GetOutermost()->IsDirty();
     FScriptArrayHelper SocketList(Sockets, Sockets->ContainerPtrToValuePtr<void>(Skeleton.Get()));
     Skeleton->Modify();
     auto* Socket = NewObject<USkeletalMeshSocket>(Skeleton.Get(), TEXT("KadanSocketFixture"), RF_Transactional);
@@ -218,54 +217,24 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
     Socket->RelativeLocation = FVector(11, 22, 33);
     const int32 Index = SocketList.AddValue();
     SocketType->SetObjectPropertyValue(SocketList.GetRawPtr(Index), Socket);
-    const FString Stage = FPaths::ProjectSavedDir() / TEXT("P4MapKit/SkeletonSocket") /
-        FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    ON_SCOPE_EXIT
-    {
-        SocketList.RemoveValues(Index);
-        Skeleton->GetOutermost()->SetDirtyFlag(Dirty);
-        IFileManager::Get().DeleteDirectory(*Stage, false, true);
-    };
     P4Kadan::FlushReadOnlyGuards();
-    FP4GameReplacement Replacement;
-    if (!TestTrue(TEXT("A socket edit is detected at the original game path"),
-            P4GameReplacementShips(Skeleton.Get(), &Replacement)))
-        return false;
-    TestEqual(TEXT("Replacement keeps the original package"), Replacement.Package, GamePath);
+    // Export also has to refuse a saved edit after the package's dirty flag is cleared.
+    Package->SetDirtyFlag(false);
+    TestTrue(TEXT("The socket edit differs from the import baseline"),
+        P4DiagnoseOriginalAsset(Skeleton.Get()).Comparison == EP4OriginalComparison::Different);
+    TestFalse(TEXT("An edited game skeleton is not a replacement"), P4IsGameReplacement(Skeleton.Get()));
     FP4ModDescriptor Mod;
     Mod.Id = TEXT("test.skeleton");
     Mod.Name = TEXT("Skeleton socket");
     Mod.Version = TEXT("1.0.0");
-    TestTrue(TEXT("Normal export selects the skinned package cook"),
-        P4ExportAssetAvailability(Skeleton.Get(), Mod).Route == EP4ExportAssetRoute::CreatorSkinned);
-
-    FString Base;
-    if (!TestTrue(TEXT("The edited skeleton cooks"), P4CookGameAssetWhole(Skeleton.Get(), Stage, Base, Problem)))
+    FP4ModNames Names;
+    if (!TestTrue(TEXT("The export descriptor is valid"), P4ModDerivedNames(Mod, Names, Problem)))
     {
         AddError(Problem);
         return false;
     }
-    TArray<uint8> Header, Body;
-    if (!TestTrue(TEXT("The cooked skeleton files are readable"),
-            FFileHelper::LoadFileToArray(Header, *(Base + TEXT(".uasset"))) &&
-                FFileHelper::LoadFileToArray(Body, *(Base + TEXT(".uexp")))))
-        return false;
-    const std::vector<uint8> Bytes(Body.GetData(), Body.GetData() + Body.Num());
-    const auto Cooked = P4MapKit::ReadPackage(
-        std::vector<uint8>(Header.GetData(), Header.GetData() + Header.Num()), Bytes);
-    if (!TestTrue(TEXT("The cooked package parses"), Cooked.Error.Code.empty()))
-        return false;
-    bool FoundSocket = false;
-    for (const auto& Export : Cooked.Exports)
-    {
-        std::string Kind;
-        if (Export.Name == "KadanSocketFixture" && Cooked.Reference(Export.Class, Kind) &&
-            Kind == "/Script/Engine.SkeletalMeshSocket" && Export.Outer > 0 &&
-            std::size_t(Export.Outer) <= Cooked.Exports.size() &&
-            Cooked.Exports[std::size_t(Export.Outer - 1)].Name == TCHAR_TO_UTF8(*Name))
-            FoundSocket = true;
-    }
-    TestTrue(TEXT("The socket is cooked as an export owned by the skeleton"), FoundSocket);
+    TestFalse(TEXT("Export has no cook route for the edited game skeleton"),
+        P4ExportAssetAvailability(Skeleton.Get(), Mod).IsAvailable());
     return !HasAnyErrors();
 }
 

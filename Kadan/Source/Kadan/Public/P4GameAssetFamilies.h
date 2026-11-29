@@ -55,7 +55,6 @@ constexpr FGameAssetFamilyPolicy GameAssetFamilies[] = {
     {EGameAssetFamily::ActorBlueprint, EGameAssetShipping::WholePackage},
     // Whole original parameter, texture, base, static-switch and C4 edits observed in game, 2026-10-25.
     {EGameAssetFamily::MaterialInstance, EGameAssetShipping::WholePackage},
-    {EGameAssetFamily::Skeleton, EGameAssetShipping::WholePackage},
 };
 constexpr EGameAssetShipping GameAssetShipping(EGameAssetFamily Family)
 {

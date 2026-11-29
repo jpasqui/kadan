@@ -1,5 +1,4 @@
 #include "P4GameReplacement.h"
-#include "Animation/Skeleton.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4AuthoringRows.h"
@@ -52,29 +51,6 @@ const TCHAR* const GameKeys[] = {TEXT("P4OriginalRecord"), TEXT("P4NativeTexture
 TSet<FName> Replacing;
 const TCHAR* const BlueprintEditKey = TEXT("P4KadanEditedGameBlueprint");
 const TCHAR* const InstanceEditKey = TEXT("P4KadanEditedGameMaterialInstance");
-const TCHAR* const SkeletonEditKind = TEXT("edited-game-skeleton");
-
-bool SkeletonReplacement(const UObject* Asset, FP4GameReplacement* Out)
-{
-    if (P4Kadan::GameAssetShipping(P4Kadan::EGameAssetFamily::Skeleton) != P4Kadan::EGameAssetShipping::WholePackage ||
-        Asset->GetClass() != USkeleton::StaticClass() || P4HasCreatorSource(Asset) ||
-        P4HasIntrinsicGameProxy(Asset))
-        return false;
-    FP4OriginalRecord Record;
-    FString Error;
-    if (!P4ReadOriginalRecord(const_cast<UObject*>(Asset), Record, Error) || Record.ReferenceOnly ||
-        Record.Kind != TEXT("object") || Record.ComparisonSchema != TEXT("object-lines-v1") ||
-        Record.Fidelity != TEXT("exact") || Record.ComparisonDigest.IsEmpty() ||
-        !P4IsContentPackageIgnoringCase(Record.Package) || P4IsModFolderPackage(Record.Package))
-        return false;
-    if (Out)
-    {
-        Out->Package = Record.Package;
-        Out->Class = Record.Class;
-        Out->Kind = SkeletonEditKind;
-    }
-    return true;
-}
 
 bool InstanceReplacement(const UObject* Asset, FP4GameReplacement* Out)
 {
@@ -369,8 +345,6 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
     {
         return true;
     }
-    if (SkeletonReplacement(Asset, Out))
-        return true;
     if (Asset->GetClass() != UTexture2D::StaticClass() && Asset->GetClass() != UStaticMesh::StaticClass())
         return false;
     const TSharedPtr<FJsonObject> Json = ReadRecord(Asset);
@@ -445,9 +419,7 @@ bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
         return true;
     }
     const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Asset);
-    const bool Changed = Out->Kind == SkeletonEditKind ? Compared.Comparison == EP4OriginalComparison::Different
-        : Asset->GetOutermost()->IsDirty() || Compared.Comparison != EP4OriginalComparison::Equal;
-    if (Changed)
+    if (Asset->GetOutermost()->IsDirty() || Compared.Comparison != EP4OriginalComparison::Equal)
     {
         return true;
     }
