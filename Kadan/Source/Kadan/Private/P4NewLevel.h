@@ -35,7 +35,8 @@ struct FP4NewLevelOptions
 {
     // Open the level in the editor and build its navigation there (the menu does; tests do not).
     bool Open = true;
-    // Import the game classes the project lacks from the game's files (the menu does; tests place their own).
+    // Import what the level needs of the game's and the project lacks from the game's files: the classes it places
+    // and the objects its values name (the menu does; tests place their own).
     bool ImportClasses = true;
     // Ask about unsaved changes first, and stop when the creator cancels (the menu does). A test that other tests
     // ran before does not: an editor without anyone at it answers as if they cancelled.
@@ -47,13 +48,15 @@ struct FP4NewLevelOptions
 // Makes a level of the kind in the mod's content: its persistent level and sublevels, the game's actors with the
 // values the game's own levels give them, a starter floor, the world settings, and the matching form (New area,
 // Dandori stage or New cave) pointing at it. A cave gets such a level for each floor, and its first one is left open. Id is the level's short ID, which names the form and, for a stage, the level.
-// Everything made is saved. Error says what to change when nothing could be made.
+// Everything made is saved. Error says what to change when nothing could be made, as when the project lacks one of
+// the game's classes or one of the objects the level's values name (its environment, its sky's material).
 KADAN_API bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id,
     const FP4NewLevelOptions& Options, FP4NewLevelResult& Out, FString& Error);
 
 // Puts into a level what its kind needs and it lacks: the game's actors (counted by class), the navigation bounds
 // and the world settings it has not set, then builds its navigation. Sublevels named so the game hides them are
-// told. The level is left unsaved for the creator to look at.
+// told, and so is a value whose object the project still lacks after the import. The level is left unsaved for the
+// creator to look at.
 KADAN_API bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNavigation, FP4NewLevelResult& Out, FString& Error);
 
 // Places an actor of Class in the open level's sublevel named <base>_<Part> (the level itself for an empty Part) and

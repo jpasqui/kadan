@@ -19,7 +19,7 @@ int main() {
         const Recipe R = RecipeFor(K);
         CHECK(R.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player"}));
         CHECK(Count(R, kEnv) == 1 && Count(R, kSky) == 1 && Count(R, kNavBounds) == 1);
-        CHECK(!R.Floor.empty() && R.FloorSize > 0 && !R.WorldSettings.empty());
+        CHECK(R.FloorSize > 0 && !R.WorldSettings.empty());
         for (const Actor& A : R.Actors) {
             CHECK(!A.Label.empty());
             CHECK(A.Sublevel.empty() || A.Sublevel == "Objects" || A.Sublevel == "Player");
@@ -60,10 +60,25 @@ int main() {
               Find(R, kEnv)->Properties[0].second.find("EP_Cave_Soil_Bright") != std::string::npos);
         CHECK(Count(R, kCaptain) == 1 && Count(R, kShip) == 1 && Count(R, kShipCamp) == 1 && Count(R, kNavBounds) == 1);
         CHECK(Count(R, kHole) == (K == Kind::CaveFloor) && Count(R, kExit) == (K == Kind::CaveLastFloor));
-        CHECK(R.WorldSettings.empty() && !R.Floor.empty());
+        CHECK(R.WorldSettings.empty() && R.FloorSize > 0);
     }
     CHECK(Find(RecipeFor(Kind::CaveFloor), kHole)->Properties[0] ==
           (std::pair<std::string, std::string>{"PortalTrigger.PortalType", "DownPortal"}));
+
+    // The game's objects a recipe's values name, which the project has to hold: each environment, the sky's material
+    // and an area's camera, once each. A value that is not an object's path is none of them.
+    const std::string Env = "/Game/Carrot4/Core/Graphics/GraphicsEnv/";
+    CHECK(Assets(Area) == (std::vector<std::string>{
+              Env + "Area/Area001/EP_Area001_Day.EP_Area001_Day", Env + "Area/Area001/EP_Area001_Night.EP_Area001_Night",
+              "/Game/Carrot4/Terrain/Sky/Area_Common/MI_stg_Area_Common_Day_Sky_Panning_Clouds2.MI_stg_Area_Common_Day_Sky_Panning_Clouds2",
+              "/Game/Carrot4/Core/Camera/BP_CarrotPlayerCamera_Dither.BP_CarrotPlayerCamera_Dither_C"}));
+    CHECK(Assets(Night) == Assets(Area));
+    CHECK(Assets(RecipeFor(Kind::CaveFloor)) == (std::vector<std::string>{
+              Env + "Cave/Cave_Soil/EP_Cave_Soil_Bright.EP_Cave_Soil_Bright",
+              "/Game/Carrot4/MasterMaterial/Unique/Black/M_Black_Master.M_Black_Master"}));
+    CHECK(Assets(Challenge).size() == 2 && Assets(Challenge)[0] == Env + "Cave/Cave_Blocks/Base/EP_Cave_Blocks_Bright.EP_Cave_Blocks_Bright");
+    CHECK(Assets(Battle).size() == 2 && Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright");
+    CHECK(NamesObject("/Game/Carrot4/A.A") && !NamesObject("Poko2") && !NamesObject("(bSuckWasurena=True)"));
 
     // Names.
     Names N;

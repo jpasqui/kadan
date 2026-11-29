@@ -3,6 +3,8 @@
 
 class AActor;
 class UStaticMeshComponent;
+// This engine mesh is in the game's asset registry and has simple box collision.
+inline constexpr TCHAR P4TerrainCubePath[] = TEXT("/Engine/BasicShapes/Cube.Cube");
 struct KADAN_API FP4GroundType
 {
     FString Name;

@@ -2,17 +2,21 @@
 #include "P4NewLevel.h"
 #include "P4DandoriStage.h"
 #include "P4GameNames.h"
+#include "P4GroundTypes.h"
 #include "P4ModDescriptor.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
 #include "P4MapKitCore/new_level.h"
 #include "AssetRegistryModule.h"
+#include "CollisionQueryParams.h"
+#include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/Blueprint.h"
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "FileHelpers.h"
 #include "GameFramework/Actor.h"
@@ -30,7 +34,12 @@
 
 namespace
 {
-// A Blueprint at a game class's path, made here when the project lacks the class.
+bool InProject(const FString& Path)
+{
+    return LoadObject<UObject>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
+}
+
+// A Blueprint at the path of a game class, or of another of the game's objects, made here when the project lacks it.
 struct FStandIn
 {
     UBlueprint* Made = nullptr;
@@ -38,7 +47,7 @@ struct FStandIn
     FStandIn(const FString& ClassPath, UClass* Parent)
     {
         const FString PackageName = FPackageName::ObjectPathToPackageName(ClassPath);
-        if (LoadObject<UClass>(nullptr, *ClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet) || !Parent)
+        if (InProject(ClassPath) || !Parent)
             return;
         Package = CreatePackage(*PackageName);
         Made = FKismetEditorUtilities::CreateBlueprint(Parent, Package, FName(*FPackageName::GetShortName(PackageName)),
@@ -57,6 +66,26 @@ struct FStandIn
         Package->MarkPendingKill();
     }
 };
+
+// Stand-ins for the recipe's classes, or for the game's objects its values name (NL::Assets), that the project lacks.
+void StandInsFor(const P4MapKit::NewLevel::Recipe& Recipe, bool Classes, UClass* RuleParent, UClass* GActor,
+    TSet<FString>& Done, TArray<TUniquePtr<FStandIn>>& Out)
+{
+    TArray<FString> Paths;
+    if (Classes)
+        for (const P4MapKit::NewLevel::Actor& Actor : Recipe.Actors)
+            Paths.Add(UTF8_TO_TCHAR(Actor.Class.c_str()));
+    else
+        for (const std::string& Asset : P4MapKit::NewLevel::Assets(Recipe))
+            Paths.Add(UTF8_TO_TCHAR(Asset.c_str()));
+    for (const FString& Path : Paths)
+    {
+        if (Path.StartsWith(TEXT("/Script/")) || Done.Contains(Path))
+            continue;
+        Done.Add(Path);
+        Out.Add(MakeUnique<FStandIn>(Path, Path.Contains(TEXT("GameRule")) ? RuleParent : GActor));
+    }
+}
 
 // Unreal reports an error when it destroys a data table without a row type, which a new map makes it do. One that
 // another test dropped gets one first, so these tests neither fail on that test's error nor need it: an expected
@@ -136,15 +165,7 @@ bool FP4NewLevelTest::RunTest(const FString&)
     const NL::Recipe Recipe = NL::RecipeFor(NL::Kind::Challenge);
     TArray<TUniquePtr<FStandIn>> StandIns;
     TSet<FString> Done;
-    for (const NL::Actor& Actor : Recipe.Actors)
-    {
-        const FString Path = UTF8_TO_TCHAR(Actor.Class.c_str());
-        if (Path.StartsWith(TEXT("/Script/")) || Done.Contains(Path))
-            continue;
-        Done.Add(Path);
-        StandIns.Add(MakeUnique<FStandIn>(Path, Path.Contains(TEXT("GameRule")) ? RuleParent : GActor));
-    }
-    StandIns.Add(MakeUnique<FStandIn>(UTF8_TO_TCHAR(Recipe.Floor.c_str()), AActor::StaticClass()));
+    StandInsFor(Recipe, true, RuleParent, GActor, Done, StandIns);
 
     FP4ModDescriptor Mod;
     Mod.Id = TEXT("test.newlevel");
@@ -165,6 +186,25 @@ bool FP4NewLevelTest::RunTest(const FString&)
     Options.Open = false;
     Options.ImportClasses = false;
     Options.AskToSave = false;
+    // A level is not made without the game's objects its values name: Unreal would leave those values empty, and the
+    // game would run the level without its environment.
+    TArray<FString> Lacking;
+    for (const std::string& Asset : NL::Assets(Recipe))
+        if (!InProject(UTF8_TO_TCHAR(Asset.c_str())))
+            Lacking.Add(FPackageName::ObjectPathToPackageName(UTF8_TO_TCHAR(Asset.c_str())));
+    if (Lacking.Num())
+    {
+        FP4NewLevelResult None;
+        FString Lacks;
+        TestFalse(TEXT("New level is refused while the project lacks what its values name"),
+            P4MakeNewLevel(EP4LevelKind::Challenge, Mod, TEXT("meadow"), Options, None, Lacks));
+        for (const FString& Package : Lacking)
+            TestTrue(TEXT("The refusal names ") + Package + TEXT(": ") + Lacks, Lacks.Contains(Package));
+        TestFalse(TEXT("A refused level is not made"), FPackageName::DoesPackageExist(Names.PackageRoot + TEXT("/Stages/Meadow_P")));
+    }
+    else
+        AddInfo(TEXT("The project has every object the challenge's values name, so the refusal was not checked."));
+    StandInsFor(Recipe, false, RuleParent, GActor, Done, StandIns);
     FP4NewLevelResult Made;
     if (!TestTrue(TEXT("New level makes a challenge: ") + Error, P4MakeNewLevel(EP4LevelKind::Challenge, Mod, TEXT("meadow"), Options, Made, Error)))
         return false;
@@ -200,7 +240,35 @@ bool FP4NewLevelTest::RunTest(const FString&)
     TestEqual(TEXT("The ship is in the Objects sublevel"), CountIn(TEXT("Meadow_Objects"), UTF8_TO_TCHAR(NL::kShip)), 1);
     TestEqual(TEXT("The ship's camp is in the Objects sublevel"), CountIn(TEXT("Meadow_Objects"), UTF8_TO_TCHAR(NL::kShipCamp)), 1);
     TestEqual(TEXT("The navigation bounds are in the level itself"), CountIn(FString(), TEXT("/Script/NavigationSystem.NavMeshBoundsVolume")), 1);
-    TestTrue(TEXT("The starter floor is in the Ground sublevel"), CountIn(TEXT("Meadow_Ground"), UTF8_TO_TCHAR(Recipe.Floor.c_str())) >= 1);
+    AStaticMeshActor* Floor = nullptr;
+    for (ULevel* Level : World->GetLevels())
+        if (Level && FPackageName::GetShortName(Level->GetOutermost()->GetName()) == TEXT("Meadow_Ground"))
+            for (AActor* Actor : Level->Actors)
+                if (AStaticMeshActor* MeshActor = Cast<AStaticMeshActor>(Actor))
+                    if (MeshActor->GetActorLabel() == TEXT("Starter Floor"))
+                        Floor = MeshActor;
+    if (!TestNotNull(TEXT("The starter floor is in the Ground sublevel"), Floor))
+        return false;
+    FVector Center, Extent;
+    Floor->GetActorBounds(false, Center, Extent);
+    TestTrue(TEXT("The floor spans the recipe area with its top at zero"),
+        Center.Equals(FVector(0, 0, -50.f)) && Extent.Equals(FVector(Recipe.FloorSize / 2, Recipe.FloorSize / 2, 50.f)));
+    UStaticMeshComponent* FloorCollision = nullptr;
+    for (UStaticMeshComponent* Component : TInlineComponentArray<UStaticMeshComponent*>(Floor))
+    {
+        TArray<uint32> Tags;
+        if (P4ReadGroundTags(Component, Tags) && Tags.Num())
+            FloorCollision = Component;
+    }
+    if (!TestNotNull(TEXT("The starter floor has native terrain collision"), FloorCollision))
+        return false;
+    for (const FVector Point : {FVector::ZeroVector, FVector(300, 300, 0), FVector(-300, -300, 0)})
+    {
+        FHitResult Hit;
+        TestTrue(TEXT("The captain can land at ") + Point.ToString(),
+            FloorCollision->LineTraceComponent(Hit, Point + FVector(0, 0, 100), Point - FVector(0, 0, 100),
+                FCollisionQueryParams()) && FMath::IsNearlyZero(Hit.ImpactPoint.Z, 0.1f));
+    }
     // The rule's clock, as the game's own challenge sets it.
     AActor* Rule = nullptr;
     for (AActor* Actor : World->PersistentLevel->Actors)
@@ -265,21 +333,8 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     TArray<TUniquePtr<FStandIn>> StandIns;
     TSet<FString> Done;
     for (const NL::Kind Kind : {NL::Kind::NightArea, NL::Kind::CaveFloor, NL::Kind::CaveLastFloor})
-    {
-        const NL::Recipe Recipe = NL::RecipeFor(Kind);
-        TArray<FString> Paths{UTF8_TO_TCHAR(Recipe.Floor.c_str())};
-        for (const NL::Actor& Actor : Recipe.Actors)
-            Paths.Add(UTF8_TO_TCHAR(Actor.Class.c_str()));
-        for (const FString& Path : Paths)
-        {
-            if (Path.StartsWith(TEXT("/Script/")) || Done.Contains(Path))
-                continue;
-            Done.Add(Path);
-            StandIns.Add(MakeUnique<FStandIn>(Path, Path == Paths[0] ? AActor::StaticClass()
-                    : Path.Contains(TEXT("GameRule"))               ? RuleParent
-                                                                    : GActor));
-        }
-    }
+        for (const bool Classes : {true, false})
+            StandInsFor(NL::RecipeFor(Kind), Classes, RuleParent, GActor, Done, StandIns);
 
     FP4ModDescriptor Mod;
     Mod.Id = TEXT("test.newlevelkinds");

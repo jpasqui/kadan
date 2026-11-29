@@ -6,6 +6,7 @@
 // Cave033_F00_P for a cave's floor, and the game's placement lists for nights and for what each floor of a cave has.
 #include "dandori_stage.h"
 #include "new_area.h"
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,7 +36,6 @@ struct Recipe {
     std::vector<std::string> Sublevels;              // name parts, in streaming order
     std::vector<Actor> Actors;
     std::vector<std::pair<std::string, std::string>> WorldSettings;
-    std::string Floor;                                // class of the starter floor's tile, placed in the Ground sublevel
     double FloorSize = 2000;                          // the starter floor covers this many centimeters square
 };
 
@@ -53,7 +53,6 @@ inline constexpr const char* kExit = "/Game/Carrot4/Placeables/Gimmicks/Portal/G
 inline constexpr const char* kLumiknoll = "/Game/Carrot4/Placeables/Objects/Wasurena/GWasurenagusa.GWasurenagusa_C";
 inline constexpr const char* kGlow = "/Game/Carrot4/Placeables/Objects/Wasurena/GHikariStation.GHikariStation_C";
 inline constexpr const char* kNightPart = "Objects_Night";
-inline constexpr const char* kFloor = "/Game/Carrot4/Terrain/Cave/Type/Soil/BlueprintActor/CMA_T02_CF_1x1_001.CMA_T02_CF_1x1_001_C";
 inline constexpr const char* kNavBounds = "/Script/NavigationSystem.NavMeshBoundsVolume";
 
 inline std::string Rule(const char* Name) { return std::string(kGameRule) + Name + "." + Name + "_C"; }
@@ -74,7 +73,6 @@ inline Recipe RecipeFor(Kind K) {
     Recipe R;
     R.Sublevels = {"Ground", "Objects", "Player"};
     if (K == Kind::NightArea) R.Sublevels.push_back(kNightPart);
-    R.Floor = kFloor;
     const bool Battle = K == Kind::HubBattle || K == Kind::TitleBattle;
     // The environment and sky the game's own level of the kind uses.
     std::string EnvDay, EnvNight, SkyMaterial;
@@ -148,6 +146,22 @@ inline Recipe RecipeFor(Kind K) {
     else if (!IsCave(K))
         R.WorldSettings = {{"PresetStartName", Battle ? "YYB2" : "Poko2"}};
     return R;
+}
+
+// The game's objects the recipe's values name: the environments, the sky's material and the player camera's class.
+// Unreal sets a value that names an object the project lacks to nothing, without an error, and the game then runs
+// the level without it: an environment controller without its environment draws Unreal's own fog and focus
+// (new_level.md).
+inline bool NamesObject(const std::string& Text) { return Text.rfind("/Game/", 0) == 0; }
+inline std::vector<std::string> Assets(const Recipe& R) {
+    std::vector<std::string> Out;
+    const auto Take = [&](const std::string& Text) {
+        if (NamesObject(Text) && std::find(Out.begin(), Out.end(), Text) == Out.end()) Out.push_back(Text);
+    };
+    for (const Actor& A : R.Actors)
+        for (const auto& Value : A.Properties) Take(Value.second);
+    for (const auto& Value : R.WorldSettings) Take(Value.second);
+    return Out;
 }
 
 // The names of a new level. An area is named for its number (Area005_P, Area005_Ground); a stage for its ID

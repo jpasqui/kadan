@@ -3,6 +3,7 @@
 #include "P4NewLevel.h"
 #include "P4DandoriStage.h"
 #include "P4ExportNavigation.h"
+#include "P4GroundTypes.h"
 #include "P4KadanImport.h"
 #include "P4KadanPathDefaults.h"
 #include "P4KadanSettings.h"
@@ -12,6 +13,7 @@
 #include "P4MapKitCore/new_level.h"
 #include "BSPOps.h"
 #include "Components/BrushComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Polys.h"
 #include "Model.h"
 #include "AssetRegistryModule.h"
@@ -20,6 +22,8 @@
 #include "EditorLevelUtils.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "FileHelpers.h"
 #include "Framework/Application/SlateApplication.h"
@@ -89,18 +93,18 @@ FP4KadanImportSettings SavedImportSettings()
     return Settings;
 }
 
-// Every class the recipe places is in the project, imported from the game's files when Import is set. The
-// classes still missing are named in Missing.
-bool HaveClasses(const NL::Recipe& Recipe, bool Import, TArray<FString>& Missing, TArray<FString>* Told = nullptr)
+bool InProject(const FString& Path)
 {
-    TArray<FString> Paths;
-    for (const NL::Actor& Actor : Recipe.Actors)
-        Paths.AddUnique(Wide(Actor.Class));
-    if (!Recipe.Floor.empty())
-        Paths.AddUnique(Wide(Recipe.Floor));
+    return LoadObject<UObject>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
+}
+
+// Every one of the game's objects at Paths is in the project, imported from the game's files when Import is set.
+// The packages of those still missing are named in Missing.
+bool HaveGameObjects(const TArray<FString>& Paths, bool Import, TArray<FString>& Missing, TArray<FString>* Told = nullptr)
+{
     TArray<FString> Absent;
     for (const FString& Path : Paths)
-        if (!ClassAt(Path))
+        if (!InProject(Path))
             Absent.Add(Path);
     if (Absent.Num() && Import)
     {
@@ -108,7 +112,7 @@ bool HaveClasses(const NL::Recipe& Recipe, bool Import, TArray<FString>& Missing
         for (const FString& Path : Absent)
         {
             const FP4KadanImportResult Result = P4KadanImportMap(Settings, FPackageName::ObjectPathToPackageName(Path), true);
-            if (Told && !ClassAt(Path))
+            if (Told && !InProject(Path))
             {
                 for (int32 Index = 0; Index < Result.Problems.Num() && Index < 3; ++Index)
                     Told->Add(Result.Problems[Index]);
@@ -124,19 +128,47 @@ bool HaveClasses(const NL::Recipe& Recipe, bool Import, TArray<FString>& Missing
     }
     Missing.Reset();
     for (const FString& Path : Absent)
-        if (!ClassAt(Path))
+        if (!InProject(Path))
             Missing.Add(FPackageName::ObjectPathToPackageName(Path));
     return Missing.Num() == 0;
 }
 
-// Sets a property from Unreal's property text. Why names the property when it cannot.
+// The classes the recipe places.
+TArray<FString> ClassPaths(const NL::Recipe& Recipe)
+{
+    TArray<FString> Paths;
+    for (const NL::Actor& Actor : Recipe.Actors)
+        Paths.AddUnique(Wide(Actor.Class));
+    return Paths;
+}
+
+// The classes the recipe places and the game's objects its values name (NL::Assets).
+TArray<FString> RecipePaths(const NL::Recipe& Recipe)
+{
+    TArray<FString> Paths = ClassPaths(Recipe);
+    for (const std::string& Asset : NL::Assets(Recipe))
+        Paths.AddUnique(Wide(Asset));
+    return Paths;
+}
+
+// Sets a property from Unreal's property text. Why names the property when it cannot. Text that names an object the
+// project lacks, or one of another kind than the property takes, cannot be set: Unreal reports success for it and
+// leaves the property empty (FObjectPropertyBase::ImportText_Internal).
 bool SetText(UObject* Object, const std::string& Name, const std::string& Text, FString& Why)
 {
     FProperty* Property = FindFProperty<FProperty>(Object->GetClass(), *Wide(Name));
-    if (!Property ||
-        !Property->ImportText(*Wide(Text), Property->ContainerPtrToValuePtr<void>(Object), PPF_None, Object))
+    void* Value = Property ? Property->ContainerPtrToValuePtr<void>(Object) : nullptr;
+    if (!Property || !Property->ImportText(*Wide(Text), Value, PPF_None, Object))
     {
         Why = FString::Printf(TEXT("%s of %s"), *Wide(Name), *Object->GetClass()->GetName());
+        return false;
+    }
+    const FObjectProperty* Reference = CastField<FObjectProperty>(Property);
+    if (Reference && Text != "None" && !Reference->GetObjectPropertyValue(Value))
+    {
+        Why = FString::Printf(TEXT("%s of %s, because %s is %s"), *Wide(Name), *Object->GetClass()->GetName(),
+            *FPackageName::ObjectPathToPackageName(Wide(Text)),
+            InProject(Wide(Text)) ? TEXT("not of the kind it takes") : TEXT("not in the project"));
         return false;
     }
     return true;
@@ -217,35 +249,33 @@ AActor* PlaceRecipeActor(ULevel* Level, const NL::Actor& Recipe, TArray<FString>
     return Actor;
 }
 
-// The starter floor: the recipe's tile repeated to cover FloorSize square, its top at height 0.
-int32 PlaceFloor(ULevel* Level, const NL::Recipe& Recipe, TArray<FString>& Problems)
+// Place a continuous platform with the game's terrain collision and its top at the spawn's ground height.
+bool PlaceFloor(ULevel* Level, float FloorSize, TArray<FString>& Problems)
 {
-    UClass* Tile = ClassAt(Wide(Recipe.Floor));
-    AActor* First = Place(Level, Tile, FVector::ZeroVector, 0.f);
-    if (!First)
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, P4TerrainCubePath);
+    auto* Floor = Mesh ? Cast<AStaticMeshActor>(
+        Place(Level, AStaticMeshActor::StaticClass(), FVector::ZeroVector, 0.f)) : nullptr;
+    if (!Floor)
     {
         Problems.Add(TEXT("The starter floor could not be placed. Add your ground to the Ground sublevel."));
-        return 0;
+        return false;
     }
-    FVector Origin, Extent;
-    First->GetActorBounds(false, Origin, Extent);
-    const float Size = FMath::Max(Extent.X, Extent.Y) * 2.f;
-    const int32 Across = Size > 10.f ? FMath::Clamp(FMath::CeilToInt(float(Recipe.FloorSize) / Size), 1, 40) : 1;
-    const FVector Lift(0.f, 0.f, -(Origin.Z + Extent.Z));
-    const float Start = -0.5f * (Across - 1) * Size;
-    int32 Made = 0;
-    for (int32 X = 0; X < Across; ++X)
-        for (int32 Y = 0; Y < Across; ++Y)
-        {
-            const FVector At = FVector(Start + X * Size, Start + Y * Size, 0.f) - (Origin - First->GetActorLocation()) * FVector(1, 1, 0) + Lift;
-            AActor* Piece = Made == 0 ? First : Place(Level, Tile, At, 0.f);
-            if (Piece)
-            {
-                Piece->SetActorLocation(At);
-                ++Made;
-            }
-        }
-    return Made;
+    const FBox Bounds = Mesh->GetBoundingBox();
+    const FVector Size = Bounds.GetSize();
+    const FVector Scale(FloorSize / Size.X, FloorSize / Size.Y, 100.f / Size.Z);
+    const FVector Center = Bounds.GetCenter();
+    Floor->SetActorScale3D(Scale);
+    Floor->SetActorLocation(FVector(-Center.X, -Center.Y, -Bounds.Max.Z) * Scale);
+    Floor->SetActorLabel(TEXT("Starter Floor"));
+    Floor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
+    FString Error;
+    if (!P4SetCreatorGroundType(Floor, {TEXT("Soil"), 0x80400022u}, Error))
+    {
+        Problems.Add(TEXT("The starter floor could not get terrain collision. ") + Error);
+        Floor->GetWorld()->EditorDestroyActor(Floor, true);
+        return false;
+    }
+    return true;
 }
 
 // The level of World named Base_Part, or the persistent level for an empty Part or a sublevel that is not loaded.
@@ -264,7 +294,23 @@ ULevel* LevelFor(UWorld* World, const FString& Base, const std::string& Part, bo
     return World->PersistentLevel;
 }
 
-void SetWorldSettings(UWorld* World, const NL::Recipe& Recipe, bool OnlyUnset, TArray<FString>& Added, TArray<FString>& Problems)
+using FValues = std::vector<std::pair<std::string, std::string>>;
+
+// The recipe's world settings the level has left as the class has them.
+FValues UnsetWorldSettings(UWorld* World, const NL::Recipe& Recipe)
+{
+    FValues Unset;
+    const AWorldSettings* Settings = World->GetWorldSettings();
+    for (const auto& Value : Recipe.WorldSettings)
+    {
+        const FProperty* Property = Settings ? FindFProperty<FProperty>(Settings->GetClass(), *Wide(Value.first)) : nullptr;
+        if (!Property || Property->Identical_InContainer(Settings, Settings->GetClass()->GetDefaultObject()))
+            Unset.push_back(Value);
+    }
+    return Unset;
+}
+
+void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Added, TArray<FString>& Problems)
 {
     AWorldSettings* Settings = World->GetWorldSettings();
     if (!Settings || Settings->GetClass()->GetName() != TEXT("MyWorldSettings"))
@@ -272,12 +318,8 @@ void SetWorldSettings(UWorld* World, const NL::Recipe& Recipe, bool OnlyUnset, T
         Problems.Add(TEXT("The level's World Settings are not the game's. Set up the project from Kadan's Import page first."));
         return;
     }
-    const UObject* Defaults = Settings->GetClass()->GetDefaultObject();
-    for (const auto& Value : Recipe.WorldSettings)
+    for (const auto& Value : Values)
     {
-        FProperty* Property = FindFProperty<FProperty>(Settings->GetClass(), *Wide(Value.first));
-        if (OnlyUnset && Property && !Property->Identical_InContainer(Settings, Defaults))
-            continue;
         FString Why;
         if (SetText(Settings, Value.first, Value.second, Why))
             Added.Add(TEXT("World Settings: ") + Wide(Value.first));
@@ -442,10 +484,10 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
             Added.AddUnique(TEXT("the ") + Wide(Actor.Label));
     }
     bool Found = false;
-    if (const int32 Tiles = PlaceFloor(LevelFor(World, Base, "Ground", Found), Recipe, Out.Problems))
-        Added.Add(FString::Printf(TEXT("a starter floor of %d tiles"), Tiles));
+    if (PlaceFloor(LevelFor(World, Base, "Ground", Found), float(Recipe.FloorSize), Out.Problems))
+        Added.Add(TEXT("a starter floor"));
     if (!Recipe.WorldSettings.empty())
-        SetWorldSettings(World, Recipe, false, Added, Out.Problems);
+        SetWorldSettings(World, Recipe.WorldSettings, Added, Out.Problems);
     if (Navigation)
         BuildNavigation(World, Added, Out.Problems);
     for (const FString& One : Added)
@@ -525,7 +567,7 @@ bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FStrin
     for (const FPlannedLevel& One : Planned)
     {
         TArray<FString> Missing, Told;
-        if (!HaveClasses(One.Recipe, Options.ImportClasses, Missing, &Told))
+        if (!HaveGameObjects(RecipePaths(One.Recipe), Options.ImportClasses, Missing, &Told))
         {
             Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
                 TEXT(". Import them from Kadan's Import page, then make the level again.") +
@@ -565,7 +607,7 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
     }
     const NL::Recipe Recipe = NL::RecipeFor(CoreKind(Kind));
     TArray<FString> Missing;
-    if (!HaveClasses(Recipe, true, Missing))
+    if (!HaveGameObjects(ClassPaths(Recipe), true, Missing))
     {
         Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
             TEXT(". Import them from Kadan's Import page first.");
@@ -593,12 +635,28 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
             Count += Class && Actor->IsA(Class);
         Have.Add(Path, Count);
     }
+    TArray<const NL::Actor*> Lacked;
     for (const NL::Actor& Entry : Recipe.Actors)
     {
         const FString Path = Wide(Entry.Class);
-        int32& Used = Placed.FindOrAdd(Path);
-        if (Used++ < Have[Path])
-            continue;
+        if (Placed.FindOrAdd(Path)++ >= Have[Path])
+            Lacked.Add(&Entry);
+    }
+    // The game's objects named by what Set up adds are imported as the classes were, before anything is placed.
+    // SetText tells of one that is still missing.
+    const FValues Settings = UnsetWorldSettings(World, Recipe);
+    TArray<FString> Named, StillMissing;
+    for (const NL::Actor* Entry : Lacked)
+        for (const auto& Value : Entry->Properties)
+            if (NL::NamesObject(Value.second))
+                Named.AddUnique(Wide(Value.second));
+    for (const auto& Value : Settings)
+        if (NL::NamesObject(Value.second))
+            Named.AddUnique(Wide(Value.second));
+    HaveGameObjects(Named, true, StillMissing);
+    for (const NL::Actor* Each : Lacked)
+    {
+        const NL::Actor& Entry = *Each;
         bool Found = false;
         ULevel* Level = LevelFor(World, Base, Entry.Sublevel, Found);
         if (!Found && Entry.Sublevel == NL::kNightPart)
@@ -632,8 +690,8 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
             Out.Added.Add(TEXT("the ") + Wide(Entry.Label) +
                 (Found ? FString() : TEXT(" (in the level itself: it has no ") + Base + TEXT("_") + Wide(Entry.Sublevel) + TEXT(" sublevel)")));
     }
-    if (!Recipe.WorldSettings.empty())
-        SetWorldSettings(World, Recipe, true, Out.Added, Out.Problems);
+    if (!Settings.empty())
+        SetWorldSettings(World, Settings, Out.Added, Out.Problems);
     if (Kind == EP4LevelKind::NightArea)
         Out.Problems.Add(TEXT("Add the night under Nights in the area's New area form, if it is not there."));
     // Sublevels the game would hide.

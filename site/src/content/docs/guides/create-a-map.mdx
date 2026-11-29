@@ -57,8 +57,13 @@ of that kind start with:
 - The form that declares the level: **New area** (`NA_Course`), **New cave** (`NC_Grotto`) or
   **Dandori stage** (`DS_Course`).
 
-Kadan imports any of the game's classes your project doesn't have yet, from the game's files. An
-area gets the first number your mod's other areas don't use: 5, 7, 8, 9, or 13 to 31. If another
+Kadan imports what the level needs from the game's files when your project doesn't have it yet:
+the classes of what it places, the environments the environment controller uses and the sky's
+material. If one of them can't be imported, Kadan doesn't make the level and tells you which one.
+A level without its environment would be drawn with Unreal's default fog and focus, washed out and
+out of focus.
+
+An area gets the first number your mod's other areas don't use: 5, 7, 8, 9, or 13 to 31. If another
 mod's area already has the number when the game runs, Tsuchi gives yours another one.
 
 New areas, caves and Dandori stages are for the Nintendo Switch versions of the game, 1.1.1 and 2.0.0.
@@ -69,7 +74,8 @@ Kadan doesn't support the Nintendo Switch 2 Edition.
 If you made a level yourself, open it and choose **Kadan > Set up level**, then its kind. Kadan
 adds what the level lacks: the rule, environment controller, sky, captain, base and navigation
 bounds, and the World Settings it hasn't set. Then it builds the navigation. It also tells you which
-sublevels to rename. Save the level to keep what it added. A cave's floors have two kinds: one for a
+sublevels to rename, and which setting it couldn't make because the project lacks the game's asset
+it names. Save the level to keep what it added. A cave's floors have two kinds: one for a
 floor with a hole to the next, and one for the last floor.
 
 ## Ground
