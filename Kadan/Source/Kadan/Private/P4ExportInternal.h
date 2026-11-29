@@ -230,8 +230,12 @@ private:
     // The gameplay objects of an area build's level and the sublevels it streams, put into a placement list in
     // Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
     // becomes of them in the save. The cooked level leaves them out; the saved level keeps them. A Dandori stage's
-    // stay in its level.
-    bool BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels, const FString& Folder);
+    // stay in its level. With AtNight, an area with nights, there are up to three lists, by the levels' names
+    // (core/new_area.h, TimeOf): what is there by day and night, by day, and at night; AtNight gets how many objects
+    // only the night has. Counts gets what the first two make for exploration: the night's objects count for nothing,
+    // as the game's do. Any gets whether there is a list.
+    bool BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels, const FString& Folder,
+        TMap<FString, int32>& Counts, bool& Any, int32* AtNight = nullptr);
     bool CookDestinations();
     // The "maps" entries of those levels, after every other map's.
     bool AddDestinationMaps();
@@ -279,8 +283,14 @@ private:
     TArray<TUniquePtr<FP4NewCaveAssets>> CaveAssets;
     FP4PointPortals Portals;
     TArray<FString> DestinationPackages;
-    // Each area level with gameplay objects: the level's package and its placement list's package.
-    TArray<TPair<FString, FString>> DestinationPlacements;
+    // Each area or cave level with gameplay objects: the level's package and its placement lists' packages, for the
+    // story by day and for the night. A list of what is there at both is in both.
+    struct FDestinationPlacements
+    {
+        FString World;
+        TArray<FString> Day, Night;
+    };
+    TArray<FDestinationPlacements> DestinationPlacements;
     // The gameplay objects each of those levels and sublevels leaves out of its cooked copy, by level package.
     TMap<FString, TArray<TWeakObjectPtr<AActor>>> LeftOutOfCook;
     // By level package: a challenge's game rule and the medal table it names while that level is cooked.

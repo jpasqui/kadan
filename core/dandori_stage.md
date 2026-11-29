@@ -29,8 +29,9 @@ Read from the game's containers and from an imported copy (game 1.1.1, 2026-11-2
 - `DT_UICaveInfo` (`/Game/Carrot4/Core/Cave/DT_UICaveInfo`) has a row per stock stage key, with its
   picture (`CaveImageId`, `TextureIndex`), `Rule`, `Difiiculity`, `Timer`, `RecommendPikmin`, the
   feature icons and `FixedNum` (-1 for stock rows). It also has rows named after worlds.
-- `DT_PresetPikmin` holds only the story's night presets (`Area001_0` and so on). The game's
-  Dandori stages don't take their starting Pikmin from it.
+- `DT_PresetPikmin` has 53 rows: the story's night presets (`Area001_0` and so on), and presets named for the
+  Dandori stages (`CaveSP_0`, `CaveVS_0`, `CaveLVS_0`), the floors of `CaveESP000` and two `TMCave` levels, with
+  camp -1 and no points. These notes said it held only the nights, until it was read whole (2026-11-29).
 
 ## What Kadan generates
 

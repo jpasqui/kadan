@@ -278,10 +278,9 @@ bool FP4NewCaveAssets::Create(const FP4NewCavePlan& Plan, uint64 CountsVersion, 
     }
 
     // The cave's screen entry, which WriteScreenEntry fills once the floors' placement lists are counted.
-    Menu = Cast<UDataTable>(Generated.Make(Plan.MenuPackage, UDataTable::StaticClass(), Error));
+    Menu = Generated.MakeTable(Plan.MenuPackage, MenuRow, Error);
     if (!Menu)
         return Fail(FString());
-    Menu->RowStruct = MenuRow;
     return true;
 }
 

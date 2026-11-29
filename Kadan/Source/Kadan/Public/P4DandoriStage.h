@@ -3,6 +3,7 @@
 #include "Engine/DataAsset.h"
 #include "Factories/Factory.h"
 #include "P4NewArea.h"
+#include "P4StartingPikmin.h"
 #include "P4DandoriStage.generated.h"
 
 class UTexture2D;
@@ -15,33 +16,6 @@ enum class EP4DandoriMenu : uint8
     Challenge UMETA(DisplayName = "Jin's Dandori Challenge"),
     HubBattle UMETA(DisplayName = "Corgwin's Dandori Battle"),
     TitleBattle UMETA(DisplayName = "Title screen Dandori Battle"),
-};
-
-UENUM()
-enum class EP4PikminBloom : uint8
-{
-    Leaf,
-    Bud,
-    Flower,
-};
-
-// How many Pikmin of each color a player starts the stage with.
-USTRUCT()
-struct KADAN_API FP4StagePikmin
-{
-    GENERATED_BODY()
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Red = 10;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Blue = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Yellow = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Rock = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Winged = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Purple = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 White = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Ice = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin", meta = (ClampMin = "0", ClampMax = "100")) int32 Glow = 0;
-    UPROPERTY(EditAnywhere, Category = "Pikmin") EP4PikminBloom Bloom = EP4PikminBloom::Leaf;
-
-    int32 Total() const { return Red + Blue + Yellow + Rock + Winged + Purple + White + Ice + Glow; }
 };
 
 // A creator's Dandori stage. The creator fills in this form and builds the stage's level. Export makes the

@@ -28,10 +28,34 @@ struct Radar {
     Maybe<std::array<double, 4>> Limits;      // left, top, right, bottom
 };
 
+// A Night Expedition. Its starting Pikmin and points are a row of the area's own table of nights, which export makes.
 struct Night {
-    std::string Preset, Row;                  // the expedition's starting Pikmin: a table's object path and its row
     int Difficulty = 0;                       // 0 to 5
+    int Points = 0;                           // the row's MaxNightPoint, at least 1
 };
+// A limit of Tsuchi's for now, not known to be the game's (core/new_area.md, Night Expeditions): it runs an area with
+// nights only at these numbers. One built for another number is given one of them, a fifth such area is refused, and
+// so is one whose progress a save keeps under another number. Only what export tells uses this: once Tsuchi lifts the
+// limit, take out NightNumber, kNightAreas and the notices that use them.
+inline bool NightNumber(unsigned Area) { return Area == 5 || Area == 7 || Area == 8 || Area == 9; }
+constexpr std::size_t kNightAreas = 4;
+constexpr int kNightCamp = 0;                 // the area's first base, where Tsuchi has every added night start
+constexpr int kMostNightPoints = 1000000;
+inline std::string NightRow(std::size_t Index) { return "Night" + std::to_string(Index + 1); }
+// Which of the day and the night a level's gameplay objects are for, by its name, as the game names its own
+// sublevels (Area001_Objects, Area001_Objects_Day, Area001_Objects_Night): both, unless a part of the name says.
+enum class Time { Both, Day, Night };
+inline Time TimeOf(const std::string& Leaf) {
+    std::string Part;
+    for (std::size_t I = 0; I <= Leaf.size(); ++I) {
+        if (I < Leaf.size() && Leaf[I] != '_') { Part += Leaf[I]; continue; }
+        const std::string Word = DandoriStage::Fold(Part);
+        if (Word == "night") return Time::Night;
+        if (Word == "day") return Time::Day;
+        Part.clear();
+    }
+    return Time::Both;
+}
 
 // One of the creator's levels, made for one free area: its world is named for the area (Area005_P), and each of
 // its sublevels' names contains the area's (Area005_Ground).
@@ -63,6 +87,7 @@ struct Build {
     std::string WorldPackage, World;          // the creator's AreaNNN_P
     std::string ScenePackage, Scene;          // SD_AreaNNN
     std::string CountsPackage, Counts;        // APN_AreaNNN_P
+    std::string NightsPackage, Nights;        // DT_AreaNNN_Nights, or empty without nights
     std::string Folder;
 };
 
@@ -148,6 +173,10 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
         B.Scene = Object(B.ScenePackage);
         B.CountsPackage = B.Folder + "/APN_" + B.Token + "_P";
         B.Counts = Object(B.CountsPackage);
+        if (!In.Nights.empty()) {
+            B.NightsPackage = B.Folder + "/DT_" + B.Token + "_Nights";
+            B.Nights = Object(B.NightsPackage);
+        }
         All.push_back(std::move(B));
     }
     std::sort(All.begin(), All.end(), [](const Build& A, const Build& B) { return A.Area < B.Area; });
@@ -196,8 +225,8 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
             return Fail(E, "area-totals", "Each of the area's totals is a whole number from 0 to 10000.");
     if (In.Nights.size() > kNights) return Fail(E, "area-nights", "An area offers one to three Night Expeditions.");
     for (const Night& N : In.Nights)
-        if (!ObjectPath(N.Preset) || N.Row.empty() || N.Difficulty < 0 || N.Difficulty > 5)
-            return Fail(E, "area-night", "Each Night Expedition needs its starting Pikmin and a difficulty from 0 to 5.");
+        if (N.Difficulty < 0 || N.Difficulty > 5 || N.Points < 1 || N.Points > kMostNightPoints)
+            return Fail(E, "area-night", "Each Night Expedition needs a difficulty from 0 to 5 and from 1 to 1000000 points.");
     if (!In.CampName.empty()) {
         const long Camp = DandoriStage::Units(In.CampName);
         if (In.Nights.empty() || Camp < 1 || std::size_t(Camp) > DandoriStage::kNameUnits)
@@ -247,10 +276,10 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
     if (In.Olimar) J += ",\"olimar\":true";
     if (In.Unlocked) J += ",\"unlocked\":true";
     if (!In.Message.empty()) J += ",\"message\":" + Quote(MessageLines(In));
-    if (!In.Nights.empty()) {
+    if (!In.Nights.empty() && !Builds.empty()) {
         J += ",\"night\":[";
         for (std::size_t I = 0; I < In.Nights.size(); ++I)
-            J += std::string(I ? "," : "") + "{\"preset\":" + Quote(In.Nights[I].Preset) + ",\"row\":" + Quote(In.Nights[I].Row) +
+            J += std::string(I ? "," : "") + "{\"preset\":" + Quote(Builds[0].Nights) + ",\"row\":" + Quote(NightRow(I)) +
                 ",\"difficulty\":" + std::to_string(In.Nights[I].Difficulty) + "}";
         J += "]";
         if (!In.CampName.empty()) J += ",\"camp_name\":" + Quote(In.CampName);

@@ -490,7 +490,7 @@ FString P4PlacementIssue(const AActor* Actor)
 }
 
 bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore)
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore, const FString& Part, bool Nightly)
 {
     Out = FP4PlacementList();
     if (!IsInGameThread())
@@ -516,8 +516,8 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         }
     }
     const FString Leaf = FPackageName::GetLongPackageAssetName(MapPackage);
-    const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects"),
-                  ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements");
+    const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects") + Part,
+                  ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements") + Part;
     for (const FString& One : {Package, ListPackage})
         if (FPackageName::DoesPackageExist(One) || FindPackage(nullptr, *One))
         {
@@ -528,7 +528,7 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
     // Placement numbers: the same actors give the same numbers on every export.
     TArray<AActor*> Sorted = Actors;
     Sorted.Sort([](const AActor& A, const AActor& B) { return ActorKey(&A) < ActorKey(&B); });
-    const uint32 List = P::ListWord(Utf8(ModId), Utf8(MapPackage));
+    const uint32 List = P::ListWord(Utf8(ModId), Utf8(MapPackage + Part));
     std::vector<std::string> Keys{"\nmark"};
     for (const AActor* Actor : Sorted)
         Keys.push_back(Utf8(ActorKey(Actor)));
@@ -579,6 +579,13 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         if (!CommonRow(Row, Id, Teki, Error))
         {
             P4ReleasePlacementList(Out);
+            return false;
+        }
+        FIn Again;
+        if (Nightly && (!Inner(Row, TEXT("RebirthInfo"), Again) || !SetEnum(Again, TEXT("RebirthType"), TEXT("AlwaysRebirth"))))
+        {
+            P4ReleasePlacementList(Out);
+            Error = TEXT("The game's placement row has no AlwaysRebirth for a Night Expedition's objects");
             return false;
         }
         if (!Told.Kind.IsEmpty() && !SetEnum(Row, TEXT("ExploreRateType"), *Told.Kind))

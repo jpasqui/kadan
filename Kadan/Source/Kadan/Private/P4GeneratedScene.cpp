@@ -3,6 +3,7 @@
 #include "P4GameNames.h"
 #include "P4GamePreviewWorld.h"
 #include "Dom/JsonObject.h"
+#include "Engine/DataTable.h"
 #include "Misc/PackageName.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -59,6 +60,19 @@ UObject* FP4GeneratedPackages::Make(const FString& Package, UClass* Class, FStri
     if (Object)
         Made.Emplace(Object);
     return Object;
+}
+
+UDataTable* FP4GeneratedPackages::MakeTable(const FString& Package, UScriptStruct* Row, FString& Error)
+{
+    if (!Row)
+    {
+        Error = TEXT("The game's row type for ") + Package + TEXT(" is unavailable.");
+        return nullptr;
+    }
+    UDataTable* Table = Cast<UDataTable>(Make(Package, UDataTable::StaticClass(), Error));
+    if (Table)
+        Table->RowStruct = Row;
+    return Table;
 }
 
 UObject* FP4GeneratedPackages::Game(const FString& ObjectPath, UClass* Class, FString& Error)

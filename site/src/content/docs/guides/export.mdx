@@ -250,6 +250,8 @@ in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 - **Unlocked from the start**: the area's first base is open from the start, so the area is listed at
   once without waiting for the quest. It's off by default. A save that already has the area keeps
   its state.
+- **Nights** and **Camp name**: the area's Night Expeditions, and its first base's name in their list.
+  See [Night Expeditions](#night-expeditions).
 
 You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
 when you export. The counts are what the game measures the area's exploration
@@ -260,6 +262,53 @@ the level's counts. Treasures you add to one of the game's own maps don't count 
 exploration, as the game's totals for that map stay as they are. Add the area to your mod's
 selection. Kadan includes its level and the sublevels it streams, and [What ships](#what-ships) says what
 to change.
+
+### Night Expeditions
+
+:::caution[WIP]
+Kadan exports an area's Night Expeditions, but no exported night has been played in the game yet.
+:::
+
+Add one to three **Nights** to your **New area** form. They start at the area's first base. For each, set:
+
+- **Starting Pikmin**: the Pikmin the player starts with, up to 100 in all. A new night starts with
+  ten Glow Pikmin, as most of the game's own do.
+- **Difficulty**: the difficulty the list shows, from 0 to 5.
+- **Max points**: the most points the night can give. The game's own nights give 250 or 500, and its
+  story quests add up the points of every unlocked night.
+
+**Camp name** is the first base's name in the Night Expedition list. Leave it empty to use the area's name.
+
+**Kadan > New level > New area with a Night Expedition** makes an area that has a night, a Lumiknoll
+(`GWasurenagusa`) and four glow sources (`GHikariStation`). To add them to an area you already have,
+open its level, choose the same kind under **Kadan > Set up level**, then add the night to its form.
+Kadan can't export a changed **Wasurenagusa ID** on a Lumiknoll yet, so each one keeps its default.
+
+Kadan sorts your gameplay objects by their sublevel's name:
+
+| Sublevel | Example | When its objects are there |
+| --- | --- | --- |
+| Has `_Night` in its name | `Area005_Objects_Night` | At night |
+| Has `_Day` in its name | `Area005_Objects_Day` | By day |
+| Any other | `Area005_Objects` | By day and at night |
+
+Put your Lumiknolls and the night's creatures in a `_Night` sublevel, and keep the base in one without
+`_Day` or `_Night`, so the night has it too. A night's objects come back every night and don't count
+toward the area's exploration. This sorting only covers gameplay objects. Scenery in a `_Night`
+sublevel still ships with your level.
+
+For now, Tsuchi only runs areas with nights at numbers 5, 7, 8 and 9. If you build yours for another
+number, Tsuchi gives it one of those. Up to four areas with nights can run at once, counting those of
+other mods.
+
+:::caution
+Decide whether your area has nights before you release it. Tsuchi may have given the area a number
+from 13 to 31, even if you built it for 5, 7, 8 or 9. If you add nights later, the area won't load for
+players whose save has progress in it under one of those numbers.
+:::
+
+If your area is in Explore, its nights open after the player visits it by day and opens the base. If it's only
+for nights, turn off **Explore** and **Olimar**, and its nights open once its first base does.
 
 ## Dandori stages
 
@@ -316,15 +365,22 @@ level hasn't been checked in the game yet.
 ## New caves
 
 :::caution[WIP]
-Kadan exports a cave, but no exported cave has been played in the game yet, and Kadan > New level
-doesn't make a cave's floors yet.
+Kadan makes and exports a cave, but no exported cave has been played in the game yet.
 :::
 
-A cave is one level for each floor, from the top down, and an entrance that leads into it. Build
-each floor as its own level in your mod's folder, and place a hole (`GDownPortal`) on each floor
-but the last. Place an entrance (`GMadoriRuins`) in one of your areas' Objects sublevel, or in a
-game map you edit. Then right-click in your mod's content folder and choose **Miscellaneous > New
-cave**. Fill in:
+A cave is one level for each floor, from the top down, and an entrance that leads into it.
+
+1. Choose **Kadan > New level > New cave**, and set its ID and its number of floors, from 1 to 16.
+   Kadan makes a level for each floor, such as `Grotto_F00_P` and `Grotto_F01_P`, with the game's rule,
+   lighting, captain, ship and base, a starter floor and navigation. Each floor but the last has a
+   hole (`GDownPortal`), and the last has a way out (`GDungeonExit`). Kadan also makes the **New
+   cave** form that lists the floors, and opens the first floor.
+2. Place an entrance (`GMadoriRuins`) in one of your areas' Objects sublevel, or in a game map you
+   edit, and choose it as the form's **Entrance**.
+
+For a floor you made yourself, open it and choose its kind under **Kadan > Set up level**. To make the
+form yourself, right-click in your mod's content folder and choose **Miscellaneous > New cave**. The
+form has:
 
 - **Short name**: a lowercase ID for the cave, such as `hollow`.
 - **Display name**: the name the cave screen and the results show.

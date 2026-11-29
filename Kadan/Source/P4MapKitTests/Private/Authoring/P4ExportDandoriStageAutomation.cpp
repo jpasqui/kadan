@@ -125,8 +125,8 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     TestEqual(TEXT("Six members, as Tsuchi takes for a title battle"), (*Entry)->Values.Num(), 6);
     TestNull(TEXT("The generated scene is released after export"), FindPackage(nullptr, *Plan.ScenePackage));
 
-    // A hub stage copies its menu entry from the game's DT_UICaveInfo, which the project must have imported.
-    if (!FPackageName::DoesPackageExist(TEXT("/Game/Carrot4/Core/Cave/DT_UICaveInfo")))
+    // A hub stage's menu entry is written whole from the form, so it needs no table of the game's. Its menu shows the
+    // level's clock, and this level has no game rule.
     {
         Form->Menu = EP4DandoriMenu::Challenge;
         FP4ExportModRequest Hub;
@@ -136,8 +136,11 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
             Hub.Roots.Add(Root);
             FP4ExportModResult Refused;
             FString Why;
-            TestFalse(TEXT("A challenge without the game's menu table is refused"), P4ExportMod(Hub, Refused, Why));
-            TestTrue(TEXT("The refusal says to import DT_UICaveInfo: ") + Why, Why.Contains(TEXT("DT_UICaveInfo")));
+            TestFalse(TEXT("A challenge whose level has no clock is refused"), P4ExportMod(Hub, Refused, Why));
+            TestTrue(TEXT("The refusal says to give the level a clock: ") + Why, Why.Contains(TEXT("clock")));
+            TestFalse(TEXT("It does not ask for the game's menu table"), Why.Contains(TEXT("DT_UICaveInfo")));
+            // The tables it made are dropped cleanly: Unreal reports one destroyed without its row type.
+            CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         }
     }
     return !HasAnyErrors();

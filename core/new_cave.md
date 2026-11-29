@@ -46,5 +46,6 @@ last floor with one. A form with no entrance chosen is told the key to set by ha
 
 ## Test status
 
-`new_cave_test.cpp` is a host test. The plugin code has not been built, and no editor automation test covers it yet.
-No exported cave has been played in the game.
+`new_cave_test.cpp` and `new_level_test.cpp` are host tests. `P4MapKit.Kadan.NewLevelKinds` is an editor automation
+test: with stand-in classes, New level makes a cave's floors, and the form it makes plans. No editor test exports a
+cave yet, and no exported cave has been played in the game.

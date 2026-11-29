@@ -16,6 +16,9 @@ public:
 
     // A new object of Class in a new package. Null, with Error, when the path is taken.
     UObject* Make(const FString& Package, UClass* Class, FString& Error);
+    // A new table of the row type, which it has from the start: Unreal reports an error when it destroys a table
+    // without one, and a refused export drops the tables it has not filled.
+    class UDataTable* MakeTable(const FString& Package, UScriptStruct* Row, FString& Error);
     // The game's object at ObjectPath, of Class: the project's, or a stand-in.
     UObject* Game(const FString& ObjectPath, UClass* Class, FString& Error);
     void Release();

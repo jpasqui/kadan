@@ -5,6 +5,7 @@
 #include "P4GeneratedScene.h"
 #include "P4PlacementExport.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/DataTable.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
 
@@ -228,6 +229,10 @@ struct FGameClassHere
         if (!Made)
             return;
         Made->ClearFlags(RF_Public | RF_Standalone);
+        // Off the game's path: a later test would find this class there until it is collected, and saving an object of
+        // a class whose package is being destroyed stops the editor.
+        MadePackage->Rename(*(TEXT("/Temp/P4StandIn_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)), nullptr,
+            REN_DontCreateRedirectors | REN_DoNotDirty | REN_NonTransactional | REN_ForceNoResetLoaders);
         MadePackage->SetDirtyFlag(false);
         MadePackage->MarkPendingKill();
     }
@@ -393,6 +398,201 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     IFileManager::Get().DeleteDirectory(*Scratch, false, true);
     TestFalse(TEXT("The scope leaves the Bulborb as it was"), Placed->HasAnyFlags(RF_Transient));
     ObjectsPackage->SetDirtyFlag(false);
+    return !HasAnyErrors();
+}
+
+// An area with nights: its objects go into a list for day and night, one for the day and one for the night, by their
+// sublevels' names. The story's "maps" entry gives the first two and the night's entry the first and the last. The
+// night's objects count for nothing and come back every night, no two rows share a number, and the nights' starting
+// Pikmin are rows of the area's own table.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportNewAreaNightsTest, "P4MapKit.Export.NewAreaNights",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportNewAreaNightsTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    UClass* GActor = P4GameClassNamed(TEXT("GActor"));
+    if (!GActor || !P4GameStructNamed(TEXT("PresetPikminDataTable")))
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FP4ExportModRequest RequestData;
+    FP4ModNames Names;
+    if (!Request(*this, TEXT("test.newareanights"), TEXT("New area nights"), RequestData, Names))
+        return false;
+    const FGameClassHere TreasureClass(GActor, TEXT("/Game/Carrot4/Placeables/Objects/Otakara/GOtaKaki"), TEXT("GOtaKaki"));
+    if (!TestNotNull(TEXT("The treasure's class is there"), TreasureClass.Class))
+        return false;
+
+    const FString WorldName = Names.PackageRoot / TEXT("Maps/Area005_P");
+    const FString Sublevels = Names.PackageRoot / TEXT("Maps/Sublevels/Area005_Objects");
+    FAreaWorld Level(WorldName), Both(Sublevels), Day(Sublevels + TEXT("_Day")), Night(Sublevels + TEXT("_Night"));
+    if (!TestTrue(TEXT("The area's levels are created"), Level.World && Both.World && Day.World && Night.World))
+        return false;
+    for (const TCHAR* Part : {TEXT(""), TEXT("_Day"), TEXT("_Night")})
+        Level.Stream(Sublevels + Part);
+    // The same name in each sublevel, as a copied sublevel has: the rows' numbers still differ.
+    FActorSpawnParameters Spawn;
+    Spawn.Name = TEXT("P4AreaKaki");
+    const FTransform Place(FVector(300.f, 60.f, 10.f));
+    AActor* ByBoth = Both.World->SpawnActor(TreasureClass.Class, &Place, Spawn);
+    AActor* ByDay = Day.World->SpawnActor(TreasureClass.Class, &Place, Spawn);
+    AActor* AtNight = Night.World->SpawnActor(TreasureClass.Class, &Place, Spawn);
+    if (!TestTrue(TEXT("A gameplay object is placed in each sublevel"),
+            ByBoth && ByDay && AtNight && P4IsGameplayActor(AtNight)))
+        return false;
+
+    const FString FormName = Names.PackageRoot / TEXT("Areas/NA_Nights");
+    UPackage* FormPackage = CreatePackage(*FormName);
+    UP4NewArea* Form = NewObject<UP4NewArea>(FormPackage, TEXT("NA_Nights"), RF_Public | RF_Standalone);
+    Form->ShortName = TEXT("nights");
+    Form->DisplayName = TEXT("Night Course");
+    Form->Level = Level.World;
+    Form->Nights.SetNum(2);
+    Form->Nights[1].StartingPikmin.Glow = 25;
+    Form->Nights[1].Difficulty = 4;
+    Form->Nights[1].MaxPoints = 250;
+    Form->CampName = TEXT("Riverside");
+    FAssetRegistryModule::AssetCreated(Form);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(Form);
+        Form->ClearFlags(RF_Public | RF_Standalone);
+        FormPackage->SetDirtyFlag(false);
+        FormPackage->MarkPendingKill();
+    };
+    TestTrue(TEXT("A night starts with ten Glow Pikmin and no others"),
+        Form->Nights[0].StartingPikmin.Glow == 10 && Form->Nights[0].StartingPikmin.Total() == 10);
+
+    FP4NewAreaPlan Plan;
+    FString Error;
+    if (!TestTrue(TEXT("The area plans: ") + Error, P4PlanNewArea(Form, RequestData.Mod, Plan, Error)) ||
+        !TestEqual(TEXT("One build"), Plan.Builds.Num(), 1))
+        return false;
+    const FP4NewAreaBuild& Build = Plan.Builds[0];
+    TestTrue(TEXT("The nights' table is the area's own"), Build.NightsPackage.EndsWith(TEXT("/DT_Area005_Nights")));
+    const FString NightsTable = Build.NightsPackage + TEXT(".DT_Area005_Nights");
+    {
+        FP4NewAreaPlan Ignored;
+        FString Why;
+        Form->Nights[0].StartingPikmin.Glow = 0;
+        TestFalse(TEXT("A night without Pikmin is refused"), P4PlanNewArea(Form, RequestData.Mod, Ignored, Why));
+        Form->Nights[0].StartingPikmin.Glow = 10;
+        Form->Nights[0].MaxPoints = 0;
+        TestFalse(TEXT("A night without points is refused"), P4PlanNewArea(Form, RequestData.Mod, Ignored, Why));
+        Form->Nights[0].MaxPoints = 250;
+        Form->Nights.SetNum(4);
+        TestFalse(TEXT("A fourth night is refused"), P4PlanNewArea(Form, RequestData.Mod, Ignored, Why));
+        Form->Nights.SetNum(2);
+    }
+
+    // The table's rows, as Tsuchi reads them: the first base, points, and all ten colors for both players.
+    {
+        FP4NewAreaAssets Assets;
+        if (TestTrue(TEXT("The area's assets are made: ") + Error, Assets.Create(Plan, 8626647386ull, Error)))
+        {
+            UDataTable* Table = FindObject<UDataTable>(nullptr, *NightsTable);
+            TArray<TSharedPtr<FJsonValue>> Rows;
+            if (TestNotNull(TEXT("The nights' table is made"), Table) &&
+                TestTrue(TEXT("It reads back with a row for each night"),
+                    FJsonSerializer::Deserialize(
+                        TJsonReaderFactory<>::Create(UP4AuthoringTools::NativeTableRowsJson(Table)), Rows) &&
+                        Rows.Num() == 2))
+            {
+                const TSharedPtr<FJsonObject> Second = Rows[1]->AsObject();
+                TestEqual(TEXT("The second row's name"), Second->GetStringField(TEXT("Name")), FString(TEXT("Night2")));
+                TestEqual(TEXT("It starts at the first base"), int32(Second->GetNumberField(TEXT("NightStartCampId"))), 0);
+                TestEqual(TEXT("It gives the form's points"), int32(Second->GetNumberField(TEXT("MaxNightPoint"))), 250);
+                // Only the first player starts with Pikmin, as in the game's own nights.
+                for (const TCHAR* Player : {TEXT("FollowPikminNum1p"), TEXT("FollowPikminNum2p")})
+                {
+                    const TArray<TSharedPtr<FJsonValue>>* Colors = nullptr;
+                    int32 Total = 0;
+                    if (TestTrue(FString(Player) + TEXT(" has all ten colors"),
+                            Second->TryGetArrayField(Player, Colors) && Colors->Num() == 10))
+                        for (const TSharedPtr<FJsonValue>& Color : *Colors)
+                            for (const TSharedPtr<FJsonValue>& Count : Color->AsArray()[1]->AsObject()->GetArrayField(TEXT("Num")))
+                                Total += int32(Count->AsNumber());
+                    TestEqual(FString(Player) + TEXT(" starts with its Pikmin"), Total,
+                        FString(Player).Contains(TEXT("1p")) ? 25 : 0);
+                }
+            }
+        }
+        Assets.Release();
+    }
+
+    // A night list's objects come back every night. A list for the day leaves them as before.
+    for (const bool Nightly : {false, true})
+    {
+        FP4PlacementList List;
+        if (TestTrue(TEXT("A list is made: ") + Error,
+                P4BuildPlacementList(RequestData.Mod.Id, Names.PackageRoot / TEXT("Check"), WorldName, {AtNight}, List, Error,
+                    !Nightly, Nightly ? TEXT("_Night") : TEXT(""), Nightly)))
+            TestEqual(TEXT("Only a night's object comes back every time"),
+                UP4AuthoringTools::NativeAssetValuesJson(List.Asset.Get()).Contains(TEXT("AlwaysRebirth")), Nightly);
+        P4ReleasePlacementList(List);
+    }
+
+    FP4ExportRoot Root;
+    Root.Path = FormName;
+    RequestData.Roots.Add(Root);
+    FP4ExportModResult Exported;
+    if (!TestTrue(TEXT("The area exports with its nights"), P4ExportMod(RequestData, Exported, Error)))
+    {
+        AddError(Error);
+        for (const FString& Problem : Exported.Refused)
+            AddError(Problem);
+        return false;
+    }
+    const FString List = FPackageName::GetLongPackagePath(Build.ScenePackage) / TEXT("Placements/Area005_P_Objects");
+    TArray<FString> Made = Exported.Placements;
+    Made.Sort();
+    TestTrue(TEXT("The area has three lists: ") + FString::Join(Made, TEXT(", ")),
+        Made == TArray<FString>{List, List + TEXT("_Day"), List + TEXT("_Night")});
+    TSet<uint64> Numbers;
+    for (const FP4PlacementRow& Row : Exported.PlacementRows)
+        Numbers.Add(Row.Id);
+    TestTrue(TEXT("Each object has a row with a number of its own"),
+        Exported.PlacementRows.Num() == 3 && Numbers.Num() == 3);
+    TestTrue(TEXT("The night's treasure does not count for exploration: ") + FString::Join(Exported.Told, TEXT(" | ")),
+        Exported.Told.Contains(TEXT("Area005_P counts for exploration: 2 treasures.")));
+    TestTrue(TEXT("The nights' table ships"), Exported.Packages.Contains(Build.NightsPackage));
+
+    const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
+    if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
+        return false;
+    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
+    if (TestTrue(TEXT("The level has an entry for the story and one for the night"),
+            Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 2))
+    {
+        const auto Gives = [&](int32 Index, const FString& Own)
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
+            const TSharedPtr<FJsonObject> Entry = (*Maps)[Index]->AsObject();
+            return Entry->GetStringField(TEXT("map")) == WorldName && Entry->TryGetArrayField(TEXT("placements"), Lists) &&
+                Lists->Num() == 2 && (*Lists)[0]->AsString() == List && (*Lists)[1]->AsString() == List + Own;
+        };
+        TestTrue(TEXT("The story gets the shared list and the day's"), Gives(0, TEXT("_Day")));
+        TestFalse(TEXT("The story's entry names no mode"), (*Maps)[0]->AsObject()->HasField(TEXT("mode")));
+        TestTrue(TEXT("The night gets the shared list and its own"), Gives(1, TEXT("_Night")));
+        FString Mode;
+        TestTrue(TEXT("The night's entry is for the night"),
+            (*Maps)[1]->AsObject()->TryGetStringField(TEXT("mode"), Mode) && Mode == TEXT("night"));
+    }
+    const TSharedPtr<FJsonObject>* Areas = nullptr;
+    const TSharedPtr<FJsonObject>* Entry = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Nights = nullptr;
+    if (TestTrue(TEXT("The area declares both nights"),
+            Manifest->TryGetObjectField(TEXT("new_maps"), Areas) &&
+                (*Areas)->TryGetObjectField(TEXT("nights"), Entry) &&
+                (*Entry)->TryGetArrayField(TEXT("night"), Nights) && Nights->Num() == 2))
+    {
+        const TSharedPtr<FJsonObject> Second = (*Nights)[1]->AsObject();
+        TestEqual(TEXT("A night names the area's table"), Second->GetStringField(TEXT("preset")), NightsTable);
+        TestEqual(TEXT("A night names its row"), Second->GetStringField(TEXT("row")), FString(TEXT("Night2")));
+        TestEqual(TEXT("A night has its difficulty"), int32(Second->GetNumberField(TEXT("difficulty"))), 4);
+        TestEqual(TEXT("The base has its name"), (*Entry)->GetStringField(TEXT("camp_name")), FString(TEXT("Riverside")));
+    }
     return !HasAnyErrors();
 }
 

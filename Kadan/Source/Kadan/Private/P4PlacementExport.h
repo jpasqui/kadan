@@ -37,8 +37,12 @@ struct FP4PlacementList
 // A blob is written only when the creator changed one of its options, in full, from the actor's values.
 // Explore is for a map whose counts export writes from the list (a new area): the rows then name what they count
 // for. A game map's rows count for nothing, as its counts asset is the game's and holds the game's totals.
+// A map can have several lists, each with a Part of its own ("_Night"), which goes into the list's name and its
+// numbers, so no two lists of the map share a number. Nightly is for a Night Expedition's objects, which come back
+// every night, as the game's do, unless the creator changed an object's RebirthInfo.
 KADAN_API bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore = false);
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore = false,
+    const FString& Part = FString(), bool Nightly = false);
 KADAN_API void P4ReleasePlacementList(FP4PlacementList& List);
 
 // Leaves actors out of the packages saved while it lives: each actor and every object inside it is transient for the

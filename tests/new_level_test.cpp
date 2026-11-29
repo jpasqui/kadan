@@ -41,6 +41,30 @@ int main() {
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
     CHECK(Battle.WorldSettings[0].second == "YYB2");
 
+    // An area with a night is an area with a Lumiknoll and glow there at night only. Its base is there at both.
+    const Recipe Night = RecipeFor(Kind::NightArea);
+    CHECK(Night.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player", "Objects_Night"}));
+    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[3]) == P4MapKit::NewArea::Time::Night);
+    CHECK(Count(Night, kLumiknoll) == 1 && Count(Night, kGlow) == 4 && Count(Area, kLumiknoll) == 0);
+    for (const Actor& A : Night.Actors)
+        CHECK((A.Sublevel == kNightPart) == (A.Class == kLumiknoll || A.Class == kGlow));
+    CHECK(Night.Actors.size() == Area.Actors.size() + 5 && Night.WorldSettings == Area.WorldSettings);
+    CHECK(Find(Night, kShip)->Sublevel == "Objects");
+    // A cave's floors run the story's rule with no clock. Each but the last has a hole, and the last the way out.
+    for (Kind K : {Kind::CaveFloor, Kind::CaveLastFloor}) {
+        const Recipe R = RecipeFor(K);
+        CHECK(R.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player"}));
+        const Actor* Story = Find(R, Rule("BP_CarrotGameRuleStory"));
+        CHECK(Story && Story->Properties[0].second == "(bDisableTimer=True,CaveThemeType=Soil)");
+        CHECK(Find(R, kEnv)->Properties.size() == 1 &&
+              Find(R, kEnv)->Properties[0].second.find("EP_Cave_Soil_Bright") != std::string::npos);
+        CHECK(Count(R, kCaptain) == 1 && Count(R, kShip) == 1 && Count(R, kShipCamp) == 1 && Count(R, kNavBounds) == 1);
+        CHECK(Count(R, kHole) == (K == Kind::CaveFloor) && Count(R, kExit) == (K == Kind::CaveLastFloor));
+        CHECK(R.WorldSettings.empty() && !R.Floor.empty());
+    }
+    CHECK(Find(RecipeFor(Kind::CaveFloor), kHole)->Properties[0] ==
+          (std::pair<std::string, std::string>{"PortalTrigger.PortalType", "DownPortal"}));
+
     // Names.
     Names N;
     unsigned Number = 0;
@@ -63,6 +87,17 @@ int main() {
     for (const std::string& S : N.Sublevels) CHECK(P4MapKit::DandoriStage::Contains(P4MapKit::DandoriStage::Leaf(S), N.Base));
     CHECK(!Plan(Kind::Challenge, "/Game/Mods/example_course/Stages", "River Bank", {}, N, Number, E) && E.Code == "level-id");
     CHECK(!Plan(Kind::Challenge, "", "riverbank", {}, N, Number, E) && E.Code == "level-folder");
+    CHECK(Plan(Kind::NightArea, "/Game/Mods/example_course/Maps", "dusk", {5}, N, Number, E) && Number == 7);
+    CHECK(N.Sublevels[3] == "/Game/Mods/example_course/Maps/Sublevels/Area007_Objects_Night" &&
+          N.Form == "/Game/Mods/example_course/Maps/NA_Dusk");
+    // A cave's floors share its form.
+    CHECK(Plan(Kind::CaveFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 0));
+    CHECK(N.World == "/Game/Mods/example_course/Maps/Grotto_F00_P" && N.Base == "Grotto_F00" && Number == 0);
+    CHECK(N.Sublevels[1] == "/Game/Mods/example_course/Maps/Sublevels/Grotto_F00_Objects");
+    CHECK(N.Form == "/Game/Mods/example_course/Maps/NC_Grotto");
+    CHECK(Plan(Kind::CaveLastFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 15));
+    CHECK(N.World == "/Game/Mods/example_course/Maps/Grotto_F15_P" && N.Form == "/Game/Mods/example_course/Maps/NC_Grotto");
+    CHECK(!Plan(Kind::CaveLastFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 16) && E.Code == "level-floors");
     std::cout << "new level tests passed\n";
     return 0;
 }

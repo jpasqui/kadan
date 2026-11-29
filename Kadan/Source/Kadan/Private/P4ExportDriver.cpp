@@ -8,6 +8,7 @@
 #include "P4GameMaterialUsage.h"
 #include "P4CreatorSurfaceAdvice.h"
 #include "P4NativeConstructionPreview.h"
+#include "P4MapKitCore/new_area.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/VolumeTexture.h"
@@ -174,6 +175,13 @@ bool FP4ExportRun::ReadDeclarations()
                 DestinationLevels.Add(Build.World);
                 DestinationLevels.Append(Build.Sublevels);
             }
+        int32 WithNights = 0;
+        for (const FP4NewAreaPlan& Plan : AreaPlans)
+            WithNights += Plan.Nights.Num() ? 1 : 0;
+        if (WithNights > int32(P4MapKit::NewArea::kNightAreas))
+            Result.Told.Add(FString::Printf(
+                TEXT("%d of the mod's areas have Night Expeditions. Tsuchi currently runs four such areas at once and refuses the others."),
+                WithNights));
     }
     if (Caves.Num() && !ReadCaves(Caves))
         return false;
@@ -406,10 +414,13 @@ bool FP4ExportRun::PlacedClassesShip(const FP4PlacementList& Placements)
     return true;
 }
 
-bool FP4ExportRun::BuildDestinationPlacements(
-    const FString& World, const TArray<FString>& Sublevels, const FString& Folder)
+bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels,
+    const FString& Folder, TMap<FString, int32>& Counts, bool& Any, int32* AtNight)
 {
-    TArray<AActor*> Placed;
+    using ETime = P4MapKit::NewArea::Time;
+    Counts.Reset();
+    Any = false;
+    TArray<AActor*> Both, Day, Night;
     TArray<FString> Levels{World};
     Levels.Append(Sublevels);
     for (const FString& Package : Levels)
@@ -417,6 +428,9 @@ bool FP4ExportRun::BuildDestinationPlacements(
         const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
         if (!Level || !Level->PersistentLevel)
             return Fail(Package + TEXT(" could not be loaded."));
+        const ETime Time =
+            AtNight ? P4MapKit::NewArea::TimeOf(TCHAR_TO_UTF8(*FPackageName::GetShortName(Package))) : ETime::Both;
+        TArray<AActor*>& Placed = Time == ETime::Night ? Night : Time == ETime::Day ? Day : Both;
         for (AActor* Actor : Level->PersistentLevel->Actors)
             if (IsValid(Actor) && P4IsGameplayActor(Actor) && !P4IsCaptain(Actor))
             {
@@ -424,26 +438,56 @@ bool FP4ExportRun::BuildDestinationPlacements(
                 LeftOutOfCook.FindOrAdd(Package).Add(Actor);
             }
     }
-    if (!Placed.Num())
+    if (AtNight)
+        *AtNight = Night.Num();
+    FDestinationPlacements Lists;
+    Lists.World = World;
+    const auto Build = [&](const TArray<AActor*>& Placed, const TCHAR* Part, bool ByDay, bool ByNight) -> bool
+    {
+        if (!Placed.Num())
+            return true;
+        PlacementLists.Add(MakeUnique<FP4PlacementList>());
+        FP4PlacementList& Placements = *PlacementLists.Last();
+        if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, ByDay, Part, !ByDay))
+            return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
+        Result.Told.Append(Placements.Told);
+        if (!PlacedClassesShip(Placements))
+            return false;
+        if (ByDay)
+        {
+            for (const TPair<FString, int32>& Count : Placements.Counts)
+                Counts.FindOrAdd(Count.Key) += Count.Value;
+            Lists.Day.Add(Placements.Package);
+        }
+        if (ByNight)
+            Lists.Night.Add(Placements.Package);
         return true;
-    PlacementLists.Add(MakeUnique<FP4PlacementList>());
-    FP4PlacementList& Placements = *PlacementLists.Last();
-    if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, true))
-        return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
-    Result.Told.Append(Placements.Told);
-    if (!PlacedClassesShip(Placements))
+    };
+    if (!Build(Both, TEXT(""), true, AtNight != nullptr) || !Build(Day, TEXT("_Day"), true, false) ||
+        !Build(Night, TEXT("_Night"), false, true))
         return false;
-    DestinationPlacements.Emplace(World, Placements.Package);
+    Any = Lists.Day.Num() || Lists.Night.Num();
+    if (Any)
+        DestinationPlacements.Add(MoveTemp(Lists));
     return true;
 }
 
 bool FP4ExportRun::AddDestinationMaps()
 {
-    for (const TPair<FString, FString>& Level : DestinationPlacements)
+    const auto Add = [&](const FString& World, const TArray<FString>& Lists, const char* Mode)
     {
+        if (!Lists.Num())
+            return;
         Maps.emplace_back();
-        Maps.back().Package = TCHAR_TO_UTF8(*Level.Key);
-        Maps.back().Placements.push_back(TCHAR_TO_UTF8(*Level.Value));
+        Maps.back().Package = TCHAR_TO_UTF8(*World);
+        Maps.back().Mode = Mode;
+        for (const FString& List : Lists)
+            Maps.back().Placements.push_back(TCHAR_TO_UTF8(*List));
+    };
+    for (const FDestinationPlacements& Level : DestinationPlacements)
+    {
+        Add(Level.World, Level.Day, "");
+        Add(Level.World, Level.Night, "night");
     }
     return true;
 }
@@ -924,14 +968,24 @@ bool FP4ExportRun::BuildDestinations()
             return Fail(Plan.Id + TEXT(": ") + Error);
         for (const FP4NewAreaBuild& Build : Plan.Builds)
         {
-            const int32 Lists = PlacementLists.Num();
-            if (!BuildDestinationPlacements(Build.World, Build.Sublevels, FPackageName::GetLongPackagePath(Build.ScenePackage)))
+            TMap<FString, int32> Counts;
+            bool Any = false;
+            int32 AtNight = 0;
+            if (!BuildDestinationPlacements(Build.World, Build.Sublevels, FPackageName::GetLongPackagePath(Build.ScenePackage),
+                    Counts, Any, Plan.Nights.Num() ? &AtNight : nullptr))
                 return false;
-            if (PlacementLists.Num() == Lists)
+            if (Plan.Nights.Num() && !AtNight)
+                Result.Told.Add(FString::Printf(
+                    TEXT("%s has Night Expeditions but no night objects. Put its Lumiknolls and the night's other objects in a sublevel with _Night in its name, such as %s_Objects_Night."),
+                    *FPackageName::GetShortName(Build.World), *Build.Token));
+            if (Plan.Nights.Num() && !P4MapKit::NewArea::NightNumber(Build.Area))
+                Result.Told.Add(FString::Printf(
+                    TEXT("%s has Night Expeditions, which Tsuchi currently runs only at areas 5, 7, 8 and 9, so it gives the area one of those numbers. If you released this area without nights, it won't load for players whose save has progress in it under a number from 13 to 31."),
+                    *FPackageName::GetShortName(Build.World)));
+            if (!Any)
                 continue;
             // The build's counts: what its placement list makes (core/explore_counts.h), so the area's exploration
             // reaches its end when the player has found it all.
-            const TMap<FString, int32>& Counts = PlacementLists.Last()->Counts;
             UObject* Asset = FindObject<UObject>(nullptr, *P4ObjectPathOf(Build.CountsPackage));
             if (!Asset || !P4WriteCounts(Asset, Template.CountsVersion, Counts, Error))
                 return Fail(Plan.Id + TEXT(": ") + (Asset ? Error : Build.CountsPackage + TEXT(" was not made.")));
@@ -956,14 +1010,14 @@ bool FP4ExportRun::BuildDestinations()
         for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
         {
             const FP4NewCaveFloor& Floor = Plan.Floors[Index];
-            const int32 Lists = PlacementLists.Num();
-            if (!BuildDestinationPlacements(Floor.World, Floor.Sublevels, Floor.ListFolder))
+            TMap<FString, int32> Counts;
+            bool Any = false;
+            if (!BuildDestinationPlacements(Floor.World, Floor.Sublevels, Floor.ListFolder, Counts, Any))
                 return false;
-            if (PlacementLists.Num() == Lists)
+            if (!Any)
                 continue;
             // A floor counts what its placement list makes, but no creatures: the game's caves count none
             // (core/explore_counts.md).
-            TMap<FString, int32> Counts = PlacementLists.Last()->Counts;
             Counts.Remove(TEXT("TekiDay"));
             Treasures[Index] = Counts.FindRef(TEXT("Otakara"));
             Castaways[Index] = Counts.FindRef(TEXT("Survivor")) + Counts.FindRef(TEXT("SurvivorLeaf"));

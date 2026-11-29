@@ -3,11 +3,14 @@
 #include "P4DandoriStage.h"
 #include "P4GameNames.h"
 #include "P4ModDescriptor.h"
+#include "P4NewArea.h"
+#include "P4NewCave.h"
 #include "P4MapKitCore/new_level.h"
 #include "AssetRegistryModule.h"
 #include "Editor.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/Blueprint.h"
+#include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
@@ -16,10 +19,14 @@
 #include "HAL/FileManager.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
+#include "UObject/Linker.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -42,10 +49,70 @@ struct FStandIn
         if (!Made)
             return;
         Made->ClearFlags(RF_Public | RF_Standalone);
+        // Off the game's path: a later test would find this class there until it is collected, and saving an object of
+        // a class whose package is being destroyed stops the editor.
+        Package->Rename(*(TEXT("/Temp/P4StandIn_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)), nullptr,
+            REN_DontCreateRedirectors | REN_DoNotDirty | REN_NonTransactional | REN_ForceNoResetLoaders);
         Package->SetDirtyFlag(false);
         Package->MarkPendingKill();
     }
 };
+
+// Unreal reports an error when it destroys a data table without a row type, which a new map makes it do. One that
+// another test dropped gets one first, so these tests neither fail on that test's error nor need it: an expected
+// error has to happen. The tables this code makes have theirs from the start (FP4GeneratedPackages::MakeTable).
+void GiveLooseTablesARowType()
+{
+    for (TObjectIterator<UDataTable> It; It; ++It)
+        if (!It->RowStruct && !It->HasAnyFlags(RF_ClassDefaultObject | RF_Standalone))
+            It->RowStruct = FTableRowBase::StaticStruct();
+}
+
+// Deletes a test's own mod folder. Planning a form loads its levels, and Unreal keeps a loaded package's file open,
+// which Windows then does not delete: the files are closed first. False when something is left, which would make the
+// test's next run fail on levels that already exist.
+bool RemoveTestMod(const FString& PackageRoot)
+{
+    GEditor->NewMap();
+    for (TObjectIterator<UPackage> It; It; ++It)
+        if (It->GetName().StartsWith(PackageRoot + TEXT("/")))
+        {
+            ResetLoaders(*It);
+            It->SetDirtyFlag(false);
+        }
+    const FString Folder = FPaths::ConvertRelativePathToFull(
+        FPackageName::LongPackageNameToFilename(PackageRoot + TEXT("/"), TEXT("")));
+    IFileManager::Get().DeleteDirectory(*Folder, false, true);
+    return !IFileManager::Get().DirectoryExists(*Folder);
+}
+
+// Whether the saved level's file names the class, as it does when an actor of the class is saved in it. A saved level
+// cannot be opened again to count them: a stand-in class is only in memory, and opening a level drops its actors.
+bool SavedWith(const FString& Package, const char* ClassPath)
+{
+    TArray<uint8> Bytes;
+    if (!FFileHelper::LoadFileToArray(
+            Bytes, *FPackageName::LongPackageNameToFilename(Package, FPackageName::GetMapPackageExtension())))
+        return false;
+    const FString Name = FPackageName::ObjectPathToObjectName(FString(UTF8_TO_TCHAR(ClassPath)));
+    const FTCHARToUTF8 Wanted(*Name);
+    for (int32 At = 0; At + Wanted.Length() <= Bytes.Num(); ++At)
+        if (FMemory::Memcmp(Bytes.GetData() + At, Wanted.Get(), Wanted.Length()) == 0)
+            return true;
+    return false;
+}
+
+// How many actors of the class the open level's level named Leaf holds.
+int32 CountIn(UWorld* World, const FString& Leaf, const char* ClassPath)
+{
+    UClass* Class = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(ClassPath), nullptr, LOAD_NoWarn | LOAD_Quiet);
+    int32 Count = 0;
+    for (ULevel* Level : World->GetLevels())
+        if (Level && Class && FPackageName::GetShortName(Level->GetOutermost()->GetName()) == Leaf)
+            for (AActor* Actor : Level->Actors)
+                Count += IsValid(Actor) && Actor->IsA(Class);
+    return Count;
+}
 } // namespace
 
 // New level for a Dandori Challenge: the level and its three sublevels named for it, the game's rule with the clock
@@ -64,8 +131,7 @@ bool FP4NewLevelTest::RunTest(const FString&)
         AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
         return true;
     }
-    // A data table another test leaves without its row type is emptied when the new map replaces the editor's.
-    AddExpectedError(TEXT("Missing RowStruct while"), EAutomationExpectedErrorFlags::Contains, 0);
+    GiveLooseTablesARowType();
     namespace NL = P4MapKit::NewLevel;
     const NL::Recipe Recipe = NL::RecipeFor(NL::Kind::Challenge);
     TArray<TUniquePtr<FStandIn>> StandIns;
@@ -88,22 +154,24 @@ bool FP4NewLevelTest::RunTest(const FString&)
     FString Error;
     if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
         return false;
-    const FString Folder = FPaths::ConvertRelativePathToFull(
-        FPackageName::LongPackageNameToFilename(Names.PackageRoot + TEXT("/"), TEXT("")));
+    if (!TestTrue(TEXT("Nothing is left of an earlier run"), RemoveTestMod(Names.PackageRoot)))
+        return false;
     ON_SCOPE_EXIT
     {
-        GEditor->NewMap();
-        IFileManager::Get().DeleteDirectory(*Folder, false, true);
+        TestTrue(TEXT("The test leaves nothing behind"), RemoveTestMod(Names.PackageRoot));
     };
 
     FP4NewLevelOptions Options;
     Options.Open = false;
     Options.ImportClasses = false;
+    Options.AskToSave = false;
     FP4NewLevelResult Made;
     if (!TestTrue(TEXT("New level makes a challenge: ") + Error, P4MakeNewLevel(EP4LevelKind::Challenge, Mod, TEXT("meadow"), Options, Made, Error)))
         return false;
     for (const FString& Problem : Made.Problems)
         AddInfo(TEXT("To look at: ") + Problem);
+    TestFalse(TEXT("All of the new level is saved"), FString::Join(Made.Problems, TEXT(" ")).Contains(TEXT("not saved")));
+    TestTrue(TEXT("The saved level has its ship"), SavedWith(Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Objects"), NL::kShip));
     TestEqual(TEXT("The level is named for the ID"), Made.World, Names.PackageRoot + TEXT("/Stages/Meadow_P"));
     TestTrue(TEXT("Three sublevels named for the level"), Made.Sublevels == TArray<FString>{
         Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Ground"), Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Objects"),
@@ -174,6 +242,160 @@ bool FP4NewLevelTest::RunTest(const FString&)
         TestTrue(TEXT("Set up puts the game rule back: ") + FString::Join(Restored.Added, TEXT(", ")),
             Restored.Added.Contains(TEXT("the game rule")));
     TestEqual(TEXT("The level holds one game rule again"), CountIn(FString(), RulePath), 1);
+    return !HasAnyErrors();
+}
+
+// New level for an area with a night, whose Lumiknoll and glow are in a sublevel for the night only, and for a cave:
+// a level for each floor, a hole on each but the last and the way out there, and one form that lists them in order.
+// Set up makes the night's sublevel for an area that lacks it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NewLevelKindsTest, "P4MapKit.Kadan.NewLevelKinds",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4NewLevelKindsTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UClass* RuleParent = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    UClass* GActor = FindObject<UClass>(nullptr, *(Game + TEXT("GActor")));
+    if (!RuleParent || !GActor || !GEditor)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    GiveLooseTablesARowType();
+    namespace NL = P4MapKit::NewLevel;
+    TArray<TUniquePtr<FStandIn>> StandIns;
+    TSet<FString> Done;
+    for (const NL::Kind Kind : {NL::Kind::NightArea, NL::Kind::CaveFloor, NL::Kind::CaveLastFloor})
+    {
+        const NL::Recipe Recipe = NL::RecipeFor(Kind);
+        TArray<FString> Paths{UTF8_TO_TCHAR(Recipe.Floor.c_str())};
+        for (const NL::Actor& Actor : Recipe.Actors)
+            Paths.Add(UTF8_TO_TCHAR(Actor.Class.c_str()));
+        for (const FString& Path : Paths)
+        {
+            if (Path.StartsWith(TEXT("/Script/")) || Done.Contains(Path))
+                continue;
+            Done.Add(Path);
+            StandIns.Add(MakeUnique<FStandIn>(Path, Path == Paths[0] ? AActor::StaticClass()
+                    : Path.Contains(TEXT("GameRule"))               ? RuleParent
+                                                                    : GActor));
+        }
+    }
+
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("test.newlevelkinds");
+    Mod.Name = TEXT("New level kinds test");
+    Mod.Version = TEXT("1.0.0");
+    FP4ModNames Names;
+    FString Error;
+    if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
+        return false;
+    if (!TestTrue(TEXT("Nothing is left of an earlier run"), RemoveTestMod(Names.PackageRoot)))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        TestTrue(TEXT("The test leaves nothing behind"), RemoveTestMod(Names.PackageRoot));
+    };
+    FP4NewLevelOptions Options;
+    Options.Open = false;
+    Options.ImportClasses = false;
+    Options.AskToSave = false;
+    const FString Maps = Names.PackageRoot + TEXT("/Maps/");
+
+    // A cave of three floors.
+    Options.Floors = 3;
+    FP4NewLevelResult Cave;
+    if (!TestTrue(TEXT("New level makes a cave: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::Cave, Mod, TEXT("grotto"), Options, Cave, Error)))
+        return false;
+    TestTrue(TEXT("It makes three floors in order: ") + FString::Join(Cave.Floors, TEXT(", ")),
+        Cave.Floors == TArray<FString>{Maps + TEXT("Grotto_F00_P"), Maps + TEXT("Grotto_F01_P"), Maps + TEXT("Grotto_F02_P")});
+    UWorld* World = GEditor->GetEditorWorldContext().World();
+    if (!TestTrue(TEXT("The first floor is open"),
+            World && Cave.Floors.Num() == 3 && World->GetOutermost()->GetName() == Cave.World && Cave.World == Cave.Floors[0]))
+        return false;
+    TestEqual(TEXT("The open first floor has a hole"), CountIn(World, TEXT("Grotto_F00_Objects"), NL::kHole), 1);
+    TestEqual(TEXT("It has no way out"), CountIn(World, TEXT("Grotto_F00_Objects"), NL::kExit), 0);
+    TestEqual(TEXT("It has a ship"), CountIn(World, TEXT("Grotto_F00_Objects"), NL::kShip), 1);
+    const FSoftObjectPath FormPath(Cave.Form + TEXT(".") + FPackageName::GetShortName(Cave.Form));
+    if (UP4NewCave* Form = Cast<UP4NewCave>(FormPath.TryLoad()))
+    {
+        TestEqual(TEXT("The form lists the floors"), Form->Floors.Num(), 3);
+        for (int32 Index = 0; Index < FMath::Min(3, Form->Floors.Num()); ++Index)
+            TestEqual(TEXT("The form's floors are in order"),
+                Form->Floors[Index].ToSoftObjectPath().GetLongPackageName(), Cave.Floors[Index]);
+        FP4NewCavePlan Plan;
+        TestTrue(TEXT("The form plans: ") + Error, P4PlanNewCave(Form, Mod, Plan, Error));
+    }
+    else
+        AddError(TEXT("The New cave form was not made."));
+    // What each floor was saved with.
+    for (int32 Floor = 0; Floor < Cave.Floors.Num(); ++Floor)
+    {
+        const bool Last = Floor + 1 == Cave.Floors.Num();
+        const FString Objects = Maps + FString::Printf(TEXT("Sublevels/Grotto_F%02d_Objects"), Floor);
+        TestEqual(TEXT("Saved with a hole, but for the last floor: ") + Objects, SavedWith(Objects, NL::kHole), !Last);
+        TestEqual(TEXT("Only the last floor is saved with the way out: ") + Objects, SavedWith(Objects, NL::kExit), Last);
+        TestTrue(TEXT("Saved with a ship: ") + Objects, SavedWith(Objects, NL::kShip));
+    }
+    // A cave of one floor, which is its last: left open, so its actors can be counted.
+    Options.Floors = 1;
+    FP4NewLevelResult Den;
+    if (TestTrue(TEXT("New level makes a cave of one floor: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::Cave, Mod, TEXT("den"), Options, Den, Error)))
+    {
+        World = GEditor->GetEditorWorldContext().World();
+        TestEqual(TEXT("Its one floor has the way out"), CountIn(World, TEXT("Den_F00_Objects"), NL::kExit), 1);
+        TestEqual(TEXT("And no hole"), CountIn(World, TEXT("Den_F00_Objects"), NL::kHole), 0);
+    }
+    Options.Floors = 17;
+    FP4NewLevelResult Refused;
+    FString Why;
+    TestFalse(TEXT("Seventeen floors are refused"),
+        P4MakeNewLevel(EP4LevelKind::Cave, Mod, TEXT("abyss"), Options, Refused, Why));
+    TestFalse(TEXT("A cave's last floor alone is refused"),
+        P4MakeNewLevel(EP4LevelKind::CaveLastFloor, Mod, TEXT("abyss"), Options, Refused, Why));
+    Options.Floors = 2;
+
+    // An area with a night.
+    FP4NewLevelResult Night;
+    if (!TestTrue(TEXT("New level makes an area with a night: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::NightArea, Mod, TEXT("dusk"), Options, Night, Error)))
+        return false;
+    World = GEditor->GetEditorWorldContext().World();
+    TestEqual(TEXT("The area is the first free one"), Night.World, Maps + TEXT("Area005_P"));
+    TestTrue(TEXT("It has a sublevel for the night"), Night.Sublevels.Contains(Maps + TEXT("Sublevels/Area005_Objects_Night")));
+    TestEqual(TEXT("The Lumiknoll is there at night only"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kLumiknoll), 1);
+    TestEqual(TEXT("So is the glow"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kGlow), 4);
+    TestEqual(TEXT("The base is there by day and night"), CountIn(World, TEXT("Area005_Objects"), NL::kShip), 1);
+    const FSoftObjectPath NightForm(Night.Form + TEXT(".") + FPackageName::GetShortName(Night.Form));
+    if (UP4NewArea* Form = Cast<UP4NewArea>(NightForm.TryLoad()))
+    {
+        TestEqual(TEXT("The form has a night"), Form->Nights.Num(), 1);
+        FP4NewAreaPlan Plan;
+        TestTrue(TEXT("The form plans: ") + Error, P4PlanNewArea(Form, Mod, Plan, Error));
+    }
+    else
+        AddError(TEXT("The New area form was not made."));
+
+    TestTrue(TEXT("The night's sublevel is saved with its Lumiknoll"),
+        SavedWith(Maps + TEXT("Sublevels/Area005_Objects_Night"), NL::kLumiknoll));
+
+    // An area without one, set up for nights.
+    FP4NewLevelResult Plain;
+    if (TestTrue(TEXT("New level makes a second area: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::Area, Mod, TEXT("noon"), Options, Plain, Error)))
+    {
+        World = GEditor->GetEditorWorldContext().World();
+        TestFalse(TEXT("It has no sublevel for the night"), FString::Join(Plain.Sublevels, TEXT(" ")).Contains(TEXT("_Night")));
+        FP4NewLevelResult Added;
+        if (TestTrue(TEXT("Set up runs: ") + Error, P4SetUpLevel(World, EP4LevelKind::NightArea, false, Added, Error)))
+        {
+            const FString Leaf = FPackageName::GetShortName(Plain.World).LeftChop(2) + TEXT("_Objects_Night");
+            TestEqual(TEXT("Set up makes the sublevel for the Lumiknoll: ") + FString::Join(Added.Problems, TEXT(" | ")),
+                CountIn(World, Leaf, NL::kLumiknoll), 1);
+            TestEqual(TEXT("And puts all the glow there"), CountIn(World, Leaf, NL::kGlow), 4);
+        }
+    }
     return !HasAnyErrors();
 }
 #endif

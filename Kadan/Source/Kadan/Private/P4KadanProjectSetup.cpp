@@ -536,6 +536,7 @@ FString NewLevelJson(bool Valid, const FString& Error, const FP4NewLevelResult& 
         return Values;
     };
     Root->SetArrayField(TEXT("sublevels"), List(Result.Sublevels));
+    Root->SetArrayField(TEXT("floors"), List(Result.Floors));
     Root->SetArrayField(TEXT("added"), List(Result.Added));
     Root->SetArrayField(TEXT("problems"), List(Result.Problems));
     FString Text;
@@ -544,12 +545,14 @@ FString NewLevelJson(bool Valid, const FString& Error, const FP4NewLevelResult& 
 }
 EP4LevelKind LevelKind(int32 Kind)
 {
-    return Kind == 0 ? EP4LevelKind::Area : Kind == 1 ? EP4LevelKind::Challenge : Kind == 2 ? EP4LevelKind::HubBattle
-                                                                                           : EP4LevelKind::TitleBattle;
+    const EP4LevelKind Kinds[] = {EP4LevelKind::Area, EP4LevelKind::Challenge, EP4LevelKind::HubBattle,
+        EP4LevelKind::TitleBattle, EP4LevelKind::NightArea, EP4LevelKind::Cave, EP4LevelKind::CaveLastFloor};
+    return Kind >= 0 && Kind < int32(UE_ARRAY_COUNT(Kinds)) ? Kinds[Kind] : EP4LevelKind::TitleBattle;
 }
 } // namespace
 
-FString UP4AuthoringTools::NativeNewLevel(int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation)
+FString UP4AuthoringTools::NativeNewLevel(
+    int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation, int32 Floors)
 {
     FP4NewLevelResult Result;
     FString Error;
@@ -558,6 +561,7 @@ FString UP4AuthoringTools::NativeNewLevel(int32 Kind, const FString& ModId, cons
         return NewLevelJson(false, Error, Result);
     FP4NewLevelOptions Options;
     Options.Open = BuildNavigation;
+    Options.Floors = Floors;
     const bool Valid = P4MakeNewLevel(LevelKind(Kind), Mod, Id, Options, Result, Error);
     return NewLevelJson(Valid, Error, Result);
 }

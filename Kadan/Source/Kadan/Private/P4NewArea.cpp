@@ -1,11 +1,13 @@
 #include "P4NewArea.h"
 #include "P4NewAreaAssets.h"
+#include "P4DandoriStageAssets.h"
 #include "P4GamePaths.h"
 #include "P4KadanEditor.h"
 #include "P4ModDescriptor.h"
 #include "P4MapKitCore/new_area.h"
 #include "AssetRegistryModule.h"
 #include "AssetTypeCategories.h"
+#include "Engine/DataTable.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -154,6 +156,16 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     In.Unlocked = Form->bUnlocked;
     In.Message = Utf8(Form->Message.Replace(TEXT("\r"), TEXT("")));
     In.OpensAfter = Utf8(Form->OpensAfter.ToString());
+    for (const FP4AreaNight& Night : Form->Nights)
+    {
+        if (!Night.StartingPikmin.Allowed() || !Night.StartingPikmin.Total())
+            return Fail(Error, TEXT("Give each Night Expedition from 1 to 100 starting Pikmin."));
+        Area::Night One;
+        One.Difficulty = Night.Difficulty;
+        One.Points = Night.MaxPoints;
+        In.Nights.push_back(One);
+    }
+    In.CampName = Utf8(Form->CampName);
 
     std::vector<Area::Build> Builds;
     Area::Refusal Why;
@@ -165,6 +177,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     FP4NewAreaPlan Plan;
     Plan.Id = Form->ShortName;
     Plan.Entry = Wide(Area::Entry(In, Builds));
+    Plan.Nights = Form->Nights;
     for (const Area::Quest& Quest : Quests)
         Plan.Quests.Add({Wide(Quest.Row), Wide(Quest.Json)});
     for (const Area::Build& B : Builds)
@@ -180,8 +193,9 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
         Build.Scene = Wide(B.Scene);
         Build.CountsPackage = Wide(B.CountsPackage);
         Build.Counts = Wide(B.Counts);
-        for (const FString& Package : {Build.ScenePackage, Build.CountsPackage})
-            if (FPackageName::DoesPackageExist(Package))
+        Build.NightsPackage = Wide(B.NightsPackage);
+        for (const FString& Package : {Build.ScenePackage, Build.CountsPackage, Build.NightsPackage})
+            if (!Package.IsEmpty() && FPackageName::DoesPackageExist(Package))
                 return Fail(Error, Package + TEXT(" is where export puts the area's generated assets. Move that asset elsewhere."));
         Plan.Builds.Add(MoveTemp(Build));
     }
@@ -286,6 +300,25 @@ bool FP4NewAreaAssets::Create(const FP4NewAreaPlan& Plan, uint64 CountsVersion, 
         UObject* Counts = Scene ? Generated.Make(Build.CountsPackage, CountsClass, Error) : nullptr;
         if (!Counts || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
             !P4WriteGameScene(Scene, Stock, Build.World, Counts, Error))
+        {
+            Release();
+            return false;
+        }
+        if (Build.NightsPackage.IsEmpty())
+            continue;
+        // The nights' starting Pikmin and points, a row each, with the base they start at (core/new_area.h). The second
+        // player starts with none, as in each of the game's nights.
+        FP4StagePikmin None;
+        None.Red = 0;
+        TArray<FP4StartingPikminRow> Rows;
+        for (int32 Index = 0; Index < Plan.Nights.Num(); ++Index)
+        {
+            const FP4AreaNight& Night = Plan.Nights[Index];
+            Rows.Add({Wide(Area::NightRow(Index)), Night.StartingPikmin, None, Area::kNightCamp, Night.MaxPoints});
+        }
+        UDataTable* Nights =
+            Generated.MakeTable(Build.NightsPackage, P4GameStructNamed(TEXT("PresetPikminDataTable")), Error);
+        if (!Nights || !P4WriteStartingPikminRows(Nights, Rows, Error))
         {
             Release();
             return false;

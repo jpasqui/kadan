@@ -71,11 +71,25 @@ int main() {
     In = Course();
     In.Explore = false;
     In.Olimar = true;
-    In.Nights = {{"/Game/Mods/example_course/DT_Nights.DT_Nights", "FirstNight", 1}};
+    CHECK(Plan(In, B, E) && B[0].NightsPackage.empty() && B[0].Nights.empty());
+    In.Nights = {{1, 100}, {5, 250}};
     In.CampName = "Riverside";
     CHECK(Plan(In, B, E));
-    CHECK(Has(Entry(In, B), "\"explore\":false,\"olimar\":true,\"night\":[{\"preset\":\"/Game/Mods/example_course/DT_Nights.DT_Nights\","
-                            "\"row\":\"FirstNight\",\"difficulty\":1}],\"camp_name\":\"Riverside\""));
+    // The presets are rows of the area's own table, which export makes beside its scene.
+    CHECK(B[0].NightsPackage == B[0].Folder + "/DT_" + B[0].Token + "_Nights");
+    CHECK(B[0].Nights == B[0].NightsPackage + ".DT_" + B[0].Token + "_Nights");
+    CHECK(Has(Entry(In, B), "\"explore\":false,\"olimar\":true,\"night\":[{\"preset\":\"" + B[0].Nights +
+                                "\",\"row\":\"Night1\",\"difficulty\":1},{\"preset\":\"" + B[0].Nights +
+                                "\",\"row\":\"Night2\",\"difficulty\":5}],\"camp_name\":\"Riverside\""));
+    // A night-only area needs no other menu.
+    In.Olimar = false;
+    CHECK(Plan(In, B, E));
+    CHECK(NightNumber(5) && NightNumber(7) && NightNumber(8) && NightNumber(9) && !NightNumber(6) && !NightNumber(13) && !NightNumber(15));
+    // A level's objects are for the day or the night when a whole part of its name says so.
+    CHECK(TimeOf("Area005_Objects") == Time::Both && TimeOf("Area005_P") == Time::Both);
+    CHECK(TimeOf("Area005_Objects_Night") == Time::Night && TimeOf("Area005_night") == Time::Night);
+    CHECK(TimeOf("Area005_Objects_Day") == Time::Day && TimeOf("Area001_Objects_Day_C4Upd110") == Time::Day);
+    CHECK(TimeOf("Area005_NightMarket") == Time::Both && TimeOf("Area005_Holiday") == Time::Both);
 
     auto Refused = [&](Input X, const char* Code) { std::vector<Build> Out; Refusal Why; return !Plan(X, Out, Why) && Why.Code == Code && !Why.Message.empty(); };
     In = Course(); In.Builds = {}; CHECK(Refused(In, "area-builds"));
@@ -106,8 +120,11 @@ int main() {
     In = Course(); In.Pikmin = {"red", "RED"}; CHECK(Refused(In, "area-pikmin"));
     In = Course(); In.Pikmin = {"red", "other.mod:glowcap"}; CHECK(Plan(In, B, E));
     In = Course(); In.Treasures = {true, 10001}; CHECK(Refused(In, "area-totals"));
-    In = Course(); In.Nights = {{"/Game/Mods/example_course/DT_Nights.DT_Nights", "N", 6}}; CHECK(Refused(In, "area-night"));
-    In = Course(); In.Nights.assign(4, {"/Game/Mods/example_course/DT_Nights.DT_Nights", "N", 1}); CHECK(Refused(In, "area-nights"));
+    In = Course(); In.Nights = {{6, 100}}; CHECK(Refused(In, "area-night"));
+    In = Course(); In.Nights = {{-1, 100}}; CHECK(Refused(In, "area-night"));
+    In = Course(); In.Nights = {{1, 0}}; CHECK(Refused(In, "area-night"));
+    In = Course(); In.Nights = {{1, kMostNightPoints + 1}}; CHECK(Refused(In, "area-night"));
+    In = Course(); In.Nights.assign(4, {1, 100}); CHECK(Refused(In, "area-nights"));
     In = Course(); In.CampName = "Riverside"; CHECK(Refused(In, "area-camp"));
     In = Course(); In.Explore = false; CHECK(Refused(In, "area-menus"));
     In = Course(); In.PackageRoot = "/Game/Mods/example.course"; CHECK(Refused(In, "area-folder"));

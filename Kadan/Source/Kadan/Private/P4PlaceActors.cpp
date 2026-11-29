@@ -39,7 +39,6 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4GameOptionsDetails.h"
-#include "P4BuildWallPreview.h"
 #include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"

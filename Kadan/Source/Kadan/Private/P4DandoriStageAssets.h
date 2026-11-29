@@ -90,3 +90,12 @@ KADAN_API FString P4DandoriStockParentPath(EP4DandoriMenu Menu);
 // uses camp -1 and no night points.
 KADAN_API bool P4WriteStartingPikmin(UDataTable* Table, const FString& Row, const FP4StagePikmin& First,
     const FP4StagePikmin& Second, int32 Camp, int32 Points, FString& Error);
+// The same for several rows, which become all the table's rows. An area's nights name their base and give points.
+struct KADAN_API FP4StartingPikminRow
+{
+    FString Row;
+    FP4StagePikmin First, Second;
+    int32 Camp;
+    int32 Points;
+};
+KADAN_API bool P4WriteStartingPikminRows(UDataTable* Table, const TArray<FP4StartingPikminRow>& Rows, FString& Error);

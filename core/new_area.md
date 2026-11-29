@@ -50,6 +50,54 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   `explore_counts_test.cpp` is a host test. The rows of a game map's list count for nothing: the game's counts
   asset for that map is not changed.
 
+## Night Expeditions
+
+Tsuchi's side is its DESIGN.md, "Added stage routes" and "Night expeditions at the free numbers". Read there and in
+its source on 2026-11-29, and from the game's 442 placement lists on 1.1.1.
+
+- An entry's `night` lists one to three expeditions, each with a preset table, its row and a difficulty from 0 to 5.
+  `camp_name` names the first base in the night list. The row is a `PresetPikminDataTable` row: all ten color keys
+  for both players, `NightStartCampId` 0 (an added area's nights start at its first base) and a `MaxNightPoint` above
+  0. Tsuchi refuses a row that differs, and the points of every unlocked night add up in one 32-bit total.
+- Kadan makes the table: `DT_AreaNNN_Nights` beside the area's scene, with rows `Night1` to `Night3` from the form.
+  Only the first player's map has Pikmin, as in all 16 of the game's nights. Those nights give 250 or 500 points,
+  and 13 of them start with ten Glow Pikmin (`Photon`) (`DT_PresetPikmin`, read 2026-11-29). Nothing is copied from
+  one of the game's rows.
+- Tsuchi currently runs an area with nights only at areas 5, 7, 8 and 9. That is a precaution of Tsuchi's, not a
+  known limit of the game. One night at area 15 never started, the only one tried at 13 or above, and its map had a
+  faulty captain, so the fault may be the map's, Tsuchi's or the game's (Tsuchi session, 2026-11-29). An area built
+  for another number is given one of the four, and a fifth area with nights is refused. Export tells both.
+- When a save has progress in the area under a number from 13 to 31, Tsuchi refuses the area once it has nights
+  (`pick` in Tsuchi's `new_maps.cpp`, its working tree of 2026-11-29). So adding nights to a released area can stop
+  it loading for its players. Without saved progress, it gets one of the four numbers instead. Tsuchi's tests cover
+  both with stand-ins, and neither has been tried in the game. Export warns of it for an area built for 13 to 31. It
+  can also happen to one built for 5, 7, 8 or 9, since Tsuchi may have given it another number, so the guide warns of it
+  for every area.
+- The game splits its lists by the sublevels' names. In all six areas with nights, `Objects` holds the base (`GPod`
+  and the camps) and has no day or night in its name, `Objects_Day` has the day's, and `Objects_Night` has
+  `GWasurenagusa` and `GWasurenagusaMini`, which nothing else has, and 55 to 91 `GHikariStation`. `GWasurenagusa`
+  is the Lumiknoll: the 1.1.1 binary has `NightWasurenagusaHPWidget`, `WasurenagusaAlert` and `WasurenagusaBreak`, and
+  its `WasurenagusaAIParameter` has the Glow Pikmin it makes (`PhotonPikminName`, `MaxBirthExtractNum`).
+  `GHikariStation` is taken to be the glow source by its name and number, and what the Mini is has not been found.
+  None of the three has been checked in the game.
+- `WasurenagusaAIParameter.WasurenagusaID` stands beside two sets of colors, and the binary names two HP animations
+  (`PA_WasurenagusaHP_000` and `_001`), so it probably tells two Lumiknolls of one night apart. That is not proved.
+  Kadan's placement rows cannot hold it yet, so each Lumiknoll has its class's value. What picks an area's
+  Lumiknolls for each of its nights has not been found either.
+- Tsuchi gives a `maps` entry without a mode by day only, and one with `"mode": "night"` at night only. So an area
+  with nights has up to three lists, by its levels' names (`TimeOf`): `AreaNNN_P_Objects` for day and night,
+  `..._Objects_Day` and `..._Objects_Night`. The story's entry names the first two, and the night's the first and the
+  last, or the night would have no base. Tsuchi marks a list by its path, so the shared list keeps one mark. Each
+  list makes its placement numbers from its own name, as Tsuchi passes over a row whose number the map already has.
+  An area without nights has one list, as before.
+- Apart from the demo rows, almost every row of the game's night lists has the rebirth type `AlwaysRebirth`, and none
+  counts for exploration. Kadan's night list does the same, unless the creator changed an object's `RebirthInfo`.
+- `night_message`, Yonny's line, has no field: on 1.1.1 the game did not pick it over its shared night lines
+  (Tsuchi's `add-a-map.md`).
+- Test status: `new_area_test.cpp` and `export_contract_test.cpp` are host tests. `P4MapKit.Export.NewAreaNights` is
+  an editor automation test. No exported night has been played in the game, so whether the shared list works in both
+  entries is still to be checked there.
+
 ## Without Tsuchi
 
 The game's menus of areas (Explore, Night Expeditions, Olimar's tale and about 40 other readers) take their area

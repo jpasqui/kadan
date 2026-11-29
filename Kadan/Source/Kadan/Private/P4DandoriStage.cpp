@@ -30,14 +30,6 @@ Stage::Menu MenuOf(EP4DandoriMenu Menu)
         : Menu == EP4DandoriMenu::HubBattle    ? Stage::Menu::HubBattle
                                                : Stage::Menu::Challenge;
 }
-bool Pikmin(const FP4StagePikmin& Counts)
-{
-    for (int32 Count : {Counts.Red, Counts.Blue, Counts.Yellow, Counts.Rock, Counts.Winged, Counts.Purple,
-             Counts.White, Counts.Ice, Counts.Glow})
-        if (Count < 0 || Count > 100)
-            return false;
-    return Counts.Total() <= 100;
-}
 bool Fail(FString& Error, const FString& Why)
 {
     Error = Why;
@@ -79,8 +71,8 @@ bool P4PlanDandoriStage(
         return Fail(Error, Error.IsEmpty() ? TEXT("A Dandori stage needs the editor and a saved mod.") : Error);
     if (!P4IsModContentPath(Names.PackageRoot, Form->GetOutermost()->GetName()))
         return Fail(Error, TEXT("The Dandori stage is in another mod's folder. Give this mod its own outside that folder."));
-    if (!Pikmin(Form->StartingPikmin) ||
-        (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge && !Pikmin(Form->OpponentStartingPikmin)))
+    if (!Form->StartingPikmin.Allowed() ||
+        (Form->bOpponentDiffers && Form->Menu != EP4DandoriMenu::Challenge && !Form->OpponentStartingPikmin.Allowed()))
         return Fail(Error, TEXT("A player starts with at most 100 Pikmin."));
     if (Form->RecommendedPikmin < 0 || Form->RecommendedPikmin > 100)
         return Fail(Error, TEXT("Recommend from 1 to 100 Pikmin, or 0 for no recommendation."));

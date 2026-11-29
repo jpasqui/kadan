@@ -63,6 +63,13 @@ int32 P4DandoriStageFixedNum(const FString& Key)
 bool P4WriteStartingPikmin(UDataTable* Table, const FString& Row, const FP4StagePikmin& First,
     const FP4StagePikmin& Second, int32 Camp, int32 Points, FString& Error)
 {
+    TArray<FP4StartingPikminRow> Rows;
+    Rows.Add({Row, First, Second, Camp, Points});
+    return P4WriteStartingPikminRows(Table, Rows, Error);
+}
+
+bool P4WriteStartingPikminRows(UDataTable* Table, const TArray<FP4StartingPikminRow>& Rows, FString& Error)
+{
     UScriptStruct* RowStruct = P4GameStructNamed(TEXT("PresetPikminDataTable"));
     if (!Table || !RowStruct)
     {
@@ -70,14 +77,18 @@ bool P4WriteStartingPikmin(UDataTable* Table, const FString& Row, const FP4Stage
         return false;
     }
     Table->RowStruct = RowStruct;
-    auto Start = MakeShared<FJsonObject>();
-    Start->SetStringField(TEXT("Name"), Row);
-    Start->SetNumberField(TEXT("NightStartCampId"), Camp);
-    Start->SetNumberField(TEXT("MaxNightPoint"), Points);
-    Start->SetArrayField(TEXT("FollowPikminNum1p"), Colors(First));
-    Start->SetArrayField(TEXT("FollowPikminNum2p"), Colors(Second));
-    if (!UP4AuthoringTools::ImportTableJson(
-            Table, Serialize(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Start)}))))
+    TArray<TSharedPtr<FJsonValue>> Json;
+    for (const FP4StartingPikminRow& Row : Rows)
+    {
+        auto Start = MakeShared<FJsonObject>();
+        Start->SetStringField(TEXT("Name"), Row.Row);
+        Start->SetNumberField(TEXT("NightStartCampId"), Row.Camp);
+        Start->SetNumberField(TEXT("MaxNightPoint"), Row.Points);
+        Start->SetArrayField(TEXT("FollowPikminNum1p"), Colors(Row.First));
+        Start->SetArrayField(TEXT("FollowPikminNum2p"), Colors(Row.Second));
+        Json.Add(MakeShared<FJsonValueObject>(Start));
+    }
+    if (!UP4AuthoringTools::ImportTableJson(Table, Serialize(MakeShared<FJsonValueArray>(Json))))
     {
         Error = TEXT("The starting Pikmin table ") + Table->GetName() + TEXT(" could not be written.");
         return false;
@@ -190,9 +201,9 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
     UObject* Floor = Scene ? Generated.Make(Plan.FloorPackage, SceneClass, Error) : nullptr;
     UObject* Counts = Floor ? Generated.Make(Plan.CountsPackage, CountsClass, Error) : nullptr;
     UDataTable* Preset =
-        Counts ? Cast<UDataTable>(Generated.Make(Plan.PresetPackage, UDataTable::StaticClass(), Error)) : nullptr;
+        Counts ? Generated.MakeTable(Plan.PresetPackage, P4GameStructNamed(TEXT("PresetPikminDataTable")), Error) : nullptr;
     UDataTable* MenuTable =
-        Preset && Hub ? Cast<UDataTable>(Generated.Make(Plan.MenuPackage, UDataTable::StaticClass(), Error)) : nullptr;
+        Preset && Hub ? Generated.MakeTable(Plan.MenuPackage, P4GameStructNamed(TEXT("UICaveInfoTable")), Error) : nullptr;
     if (!Preset || (Hub && !MenuTable) || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
         !P4WriteGameScene(Scene, Stock, FString(), nullptr, Error) ||
         !P4WriteGameScene(Floor, Scene, Plan.World, Counts, Error))
@@ -247,10 +258,9 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
             return Fail(TEXT("Put the game's game rule in the stage's level to give it medal scores. Import the stage you start from to copy its rule."));
         if (!RankRow)
             return Fail(TEXT("The game's medal table type is unavailable."));
-        Medals = Cast<UDataTable>(Generated.Make(Plan.MedalsPackage, UDataTable::StaticClass(), Error));
+        Medals = Generated.MakeTable(Plan.MedalsPackage, RankRow, Error);
         if (!Medals)
             return Fail(FString());
-        Medals->RowStruct = RankRow;
         auto Row = MakeShared<FJsonObject>();
         Row->SetStringField(TEXT("Name"), Plan.MedalsRow);
         Row->SetNumberField(TEXT("Gold"), Form->GoldScore);

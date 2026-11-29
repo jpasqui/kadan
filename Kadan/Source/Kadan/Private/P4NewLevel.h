@@ -11,15 +11,22 @@ enum class EP4LevelKind : uint8
     Challenge,
     HubBattle,
     TitleBattle,
+    // An area with a Night Expedition.
+    NightArea,
+    // New level makes all of a cave's floors. Set up level sets up one that has a hole to the next.
+    Cave,
+    // Set up level only: a cave's last floor, which has the way out.
+    CaveLastFloor,
 };
 
 KADAN_API FText P4LevelKindName(EP4LevelKind Kind);
 
 struct FP4NewLevelResult
 {
-    // Package paths of what was made: the persistent level, its sublevels and the form.
+    // Package paths of what was made: the persistent level (a cave's first floor), the sublevels of every level made,
+    // and the form. Floors holds a cave's floors in order.
     FString World, Form;
-    TArray<FString> Sublevels;
+    TArray<FString> Sublevels, Floors;
     // What New level or Set up put in, in words ("the game rule"), and what it could not do.
     TArray<FString> Added, Problems;
 };
@@ -30,11 +37,16 @@ struct FP4NewLevelOptions
     bool Open = true;
     // Import the game classes the project lacks from the game's files (the menu does; tests place their own).
     bool ImportClasses = true;
+    // Ask about unsaved changes first, and stop when the creator cancels (the menu does). A test that other tests
+    // ran before does not: an editor without anyone at it answers as if they cancelled.
+    bool AskToSave = true;
+    // How many floors a new cave has, 1 to 16.
+    int32 Floors = 2;
 };
 
 // Makes a level of the kind in the mod's content: its persistent level and sublevels, the game's actors with the
-// values the game's own levels give them, a starter floor, the world settings, and the matching form (New area or
-// Dandori stage) pointing at it. Id is the level's short ID, which names the form and, for a stage, the level.
+// values the game's own levels give them, a starter floor, the world settings, and the matching form (New area,
+// Dandori stage or New cave) pointing at it. A cave gets such a level for each floor, and its first one is left open. Id is the level's short ID, which names the form and, for a stage, the level.
 // Everything made is saved. Error says what to change when nothing could be made.
 KADAN_API bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id,
     const FP4NewLevelOptions& Options, FP4NewLevelResult& Out, FString& Error);
