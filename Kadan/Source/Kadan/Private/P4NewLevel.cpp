@@ -1,0 +1,912 @@
+// New level and Set up level: a creator's level of a kind, with what the game's own levels of the kind hold
+// (core/new_level.h).
+#include "P4NewLevel.h"
+#include "P4DandoriStage.h"
+#include "P4ExportNavigation.h"
+#include "P4GroundTypes.h"
+#include "P4KadanImport.h"
+#include "P4KadanPathDefaults.h"
+#include "P4KadanSettings.h"
+#include "P4ModDescriptor.h"
+#include "P4NewArea.h"
+#include "P4NewCave.h"
+#include "P4MapKitCore/new_level.h"
+#include "BSPOps.h"
+#include "Components/BrushComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Polys.h"
+#include "Model.h"
+#include "AssetRegistryModule.h"
+#include "Builders/CubeBuilder.h"
+#include "Editor.h"
+#include "EditorLevelUtils.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "FileHelpers.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/WorldSettings.h"
+#include "HAL/PlatformMisc.h"
+#include "Interfaces/IPluginManager.h"
+#include "Misc/MessageDialog.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "NavMesh/NavMeshBoundsVolume.h"
+#include "UObject/Package.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace
+{
+namespace NL = P4MapKit::NewLevel;
+
+std::string Utf8(const FString& Text) { return TCHAR_TO_UTF8(*Text); }
+FString Wide(const std::string& Text) { return UTF8_TO_TCHAR(Text.c_str()); }
+
+NL::Kind CoreKind(EP4LevelKind Kind)
+{
+    switch (Kind)
+    {
+    case EP4LevelKind::Area: return NL::Kind::Area;
+    case EP4LevelKind::Challenge: return NL::Kind::Challenge;
+    case EP4LevelKind::HubBattle: return NL::Kind::HubBattle;
+    case EP4LevelKind::NightArea: return NL::Kind::NightArea;
+    case EP4LevelKind::Cave: return NL::Kind::CaveFloor;
+    case EP4LevelKind::CaveLastFloor: return NL::Kind::CaveLastFloor;
+    default: return NL::Kind::TitleBattle;
+    }
+}
+
+UClass* ClassAt(const FString& Path)
+{
+    return LoadObject<UClass>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
+
+// The import settings the Kadan panel keeps: the game's files and the tools that read them.
+FP4KadanImportSettings SavedImportSettings()
+{
+    FP4KadanPathDefaults Current;
+    P4KadanSettings::Read(P4KadanSettings::GameFolder, Current.GameFolder);
+    P4KadanSettings::Read(P4KadanSettings::GamePaks, Current.GamePaks);
+    P4KadanSettings::Read(P4KadanSettings::Retoc, Current.Retoc);
+    P4KadanSettings::Read(P4KadanSettings::Repak, Current.Repak);
+    const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("Kadan"));
+    const FP4KadanPathDefaults Found = P4KadanDiscoverPaths(Current, Plugin ? Plugin->GetBaseDir() : FString(),
+        FPaths::ProjectDir(), FPaths::ProjectSavedDir(), FPlatformMisc::GetEnvironmentVariable(TEXT("PATH")));
+    FP4KadanImportSettings Settings;
+    Settings.GameFolder = Found.GameFolder;
+    Settings.GamePaks = Found.GamePaks;
+    Settings.Retoc = Found.Retoc;
+    Settings.Repak = Found.Repak;
+    // The panel's editor import: best effort, keeping what cannot be rebuilt as the game's.
+    Settings.AllowGameBackedLevels = true;
+    return Settings;
+}
+
+bool InProject(const FString& Path)
+{
+    return LoadObject<UObject>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
+}
+
+// Every one of the game's objects at Paths is in the project, imported from the game's files when Import is set.
+// The packages of those still missing are named in Missing.
+bool HaveGameObjects(const TArray<FString>& Paths, bool Import, TArray<FString>& Missing, TArray<FString>* Told = nullptr)
+{
+    TArray<FString> Absent;
+    for (const FString& Path : Paths)
+        if (!InProject(Path))
+            Absent.Add(Path);
+    if (Absent.Num() && Import)
+    {
+        const FP4KadanImportSettings Settings = SavedImportSettings();
+        for (const FString& Path : Absent)
+        {
+            const FP4KadanImportResult Result = P4KadanImportMap(Settings, FPackageName::ObjectPathToPackageName(Path), true);
+            if (Told && !InProject(Path))
+            {
+                for (int32 Index = 0; Index < Result.Problems.Num() && Index < 3; ++Index)
+                    Told->Add(Result.Problems[Index]);
+                for (int32 Index = 0; Index < Result.Warnings.Num() && Index < 2; ++Index)
+                    Told->Add(Result.Warnings[Index]);
+                if (!Result.Problems.Num())
+                    Told->Add(FString::Printf(TEXT("(%s: import %s, %d not imported; game files %s, containers %s)"),
+                        *FPackageName::GetShortName(Path), Result.Ok ? TEXT("ran") : TEXT("failed"), Result.NotImported.Num(),
+                        Settings.GameFolder.IsEmpty() ? TEXT("not set") : *Settings.GameFolder,
+                        Settings.GamePaks.IsEmpty() ? TEXT("not set") : *Settings.GamePaks));
+            }
+        }
+    }
+    Missing.Reset();
+    for (const FString& Path : Absent)
+        if (!InProject(Path))
+            Missing.Add(FPackageName::ObjectPathToPackageName(Path));
+    return Missing.Num() == 0;
+}
+
+// The classes the recipe places.
+TArray<FString> ClassPaths(const NL::Recipe& Recipe)
+{
+    TArray<FString> Paths;
+    for (const NL::Actor& Actor : Recipe.Actors)
+        Paths.AddUnique(Wide(Actor.Class));
+    return Paths;
+}
+
+// The classes the recipe places and the game's objects its values name (NL::Assets).
+TArray<FString> RecipePaths(const NL::Recipe& Recipe)
+{
+    TArray<FString> Paths = ClassPaths(Recipe);
+    for (const std::string& Asset : NL::Assets(Recipe))
+        Paths.AddUnique(Wide(Asset));
+    return Paths;
+}
+
+// Sets a property from Unreal's property text. Why names the property when it cannot. Text that names an object the
+// project lacks, or one of another kind than the property takes, cannot be set: Unreal reports success for it and
+// leaves the property empty (FObjectPropertyBase::ImportText_Internal).
+bool SetText(UObject* Object, const std::string& Name, const std::string& Text, FString& Why)
+{
+    FProperty* Property = FindFProperty<FProperty>(Object->GetClass(), *Wide(Name));
+    void* Value = Property ? Property->ContainerPtrToValuePtr<void>(Object) : nullptr;
+    if (!Property || !Property->ImportText(*Wide(Text), Value, PPF_None, Object))
+    {
+        Why = FString::Printf(TEXT("%s of %s"), *Wide(Name), *Object->GetClass()->GetName());
+        return false;
+    }
+    const FObjectProperty* Reference = CastField<FObjectProperty>(Property);
+    if (Reference && Text != "None" && !Reference->GetObjectPropertyValue(Value))
+    {
+        Why = FString::Printf(TEXT("%s of %s, because %s is %s"), *Wide(Name), *Object->GetClass()->GetName(),
+            *FPackageName::ObjectPathToPackageName(Wide(Text)),
+            InProject(Wide(Text)) ? TEXT("not of the kind it takes") : TEXT("not in the project"));
+        return false;
+    }
+    return true;
+}
+
+// A volume's brush from a builder, as the editor's volume factories make it (ActorFactory.cpp's
+// CreateBrushForVolumeActor, which the engine does not export).
+void BuildVolumeBrush(AVolume* Volume, UBrushBuilder* Builder)
+{
+    Volume->PreEditChange(nullptr);
+    const EObjectFlags Flags = Volume->GetFlags() & (RF_Transient | RF_Transactional);
+    Volume->PolyFlags = 0;
+    Volume->Brush = NewObject<UModel>(Volume, NAME_None, Flags);
+    Volume->Brush->Initialize(nullptr, true);
+    Volume->Brush->Polys = NewObject<UPolys>(Volume->Brush, NAME_None, Flags);
+    Volume->GetBrushComponent()->Brush = Volume->Brush;
+    Volume->BrushBuilder = DuplicateObject<UBrushBuilder>(Builder, Volume);
+    Builder->Build(Volume->GetWorld(), Volume);
+    FBSPOps::csgPrepMovingBrush(Volume);
+    for (FPoly& Poly : Volume->Brush->Polys->Element)
+        Poly.Material = nullptr;
+    Volume->PostEditChange();
+}
+
+AActor* Place(ULevel* Level, UClass* Class, const FVector& Location, float Yaw)
+{
+    if (!Level || !Level->OwningWorld || !Class)
+        return nullptr;
+    FActorSpawnParameters Spawn;
+    Spawn.OverrideLevel = Level;
+    Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    const FTransform Where(FRotator(0.f, Yaw, 0.f), Location);
+    return Level->OwningWorld->SpawnActor(Class, &Where, Spawn);
+}
+
+void BuildBoundsBrush(ANavMeshBoundsVolume* Bounds, const FVector& Size)
+{
+    UCubeBuilder* Builder = NewObject<UCubeBuilder>();
+    Builder->X = Size.X;
+    Builder->Y = Size.Y;
+    Builder->Z = Size.Z;
+    BuildVolumeBrush(Bounds, Builder);
+}
+
+// Places one of the recipe's actors with its values. A value that cannot be set is a problem, not a failure.
+AActor* PlaceRecipeActor(ULevel* Level, const NL::Actor& Recipe, TArray<FString>& Problems)
+{
+    AActor* Actor = Place(Level, ClassAt(Wide(Recipe.Class)), FVector(Recipe.X, Recipe.Y, Recipe.Z), float(Recipe.Yaw));
+    if (!Actor)
+    {
+        Problems.Add(TEXT("The ") + Wide(Recipe.Label) + TEXT(" could not be placed."));
+        return nullptr;
+    }
+    if (ANavMeshBoundsVolume* Bounds = Cast<ANavMeshBoundsVolume>(Actor))
+        BuildBoundsBrush(Bounds, FVector(4000.f, 4000.f, 2000.f));
+    // The actor's own values, then its components', which the construction scripts make again.
+    const auto Set = [&](bool Components)
+    {
+        for (const auto& Value : Recipe.Properties)
+        {
+            const size_t Dot = Value.first.find('.');
+            if ((Dot != std::string::npos) != Components)
+                continue;
+            UObject* Object = Actor;
+            if (Components)
+            {
+                const FName Name(*Wide(Value.first.substr(0, Dot)));
+                Object = nullptr;
+                for (UActorComponent* Component : Actor->GetComponents())
+                    if (Component && Component->GetFName() == Name)
+                        Object = Component;
+            }
+            FString Why = Wide(Value.first);
+            if (!Object || !SetText(Object, Components ? Value.first.substr(Dot + 1) : Value.first, Value.second, Why))
+                Problems.Add(TEXT("Kadan could not set ") + Why + TEXT("."));
+        }
+    };
+    Set(false);
+    Actor->PostEditChange();
+    Actor->RerunConstructionScripts();
+    Set(true);
+    return Actor;
+}
+
+// Place a continuous platform with the game's terrain collision and its top at the spawn's ground height.
+bool PlaceFloor(ULevel* Level, float FloorSize, TArray<FString>& Problems)
+{
+    UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, P4TerrainCubePath);
+    auto* Floor = Mesh ? Cast<AStaticMeshActor>(
+        Place(Level, AStaticMeshActor::StaticClass(), FVector::ZeroVector, 0.f)) : nullptr;
+    if (!Floor)
+    {
+        Problems.Add(TEXT("The starter floor could not be placed. Add your ground to the Ground sublevel."));
+        return false;
+    }
+    const FBox Bounds = Mesh->GetBoundingBox();
+    const FVector Size = Bounds.GetSize();
+    const FVector Scale(FloorSize / Size.X, FloorSize / Size.Y, 100.f / Size.Z);
+    const FVector Center = Bounds.GetCenter();
+    Floor->SetActorScale3D(Scale);
+    Floor->SetActorLocation(FVector(-Center.X, -Center.Y, -Bounds.Max.Z) * Scale);
+    Floor->SetActorLabel(TEXT("Starter Floor"));
+    Floor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
+    FString Error;
+    if (!P4SetCreatorGroundType(Floor, {TEXT("Soil"), P4SoilGroundTag}, Error))
+    {
+        Problems.Add(TEXT("The starter floor could not get terrain collision. ") + Error);
+        Floor->GetWorld()->EditorDestroyActor(Floor, true);
+        return false;
+    }
+    return true;
+}
+
+// The level of World named Base_Part, or the persistent level for an empty Part or a sublevel that is not loaded.
+ULevel* LevelFor(UWorld* World, const FString& Base, const std::string& Part, bool& Found)
+{
+    Found = Part.empty();
+    if (Part.empty())
+        return World->PersistentLevel;
+    const FString Wanted = Base + TEXT("_") + Wide(Part);
+    for (ULevelStreaming* Streaming : World->GetStreamingLevels())
+        if (Streaming && FPackageName::GetShortName(Streaming->GetWorldAssetPackageName()) == Wanted && Streaming->GetLoadedLevel())
+        {
+            Found = true;
+            return Streaming->GetLoadedLevel();
+        }
+    return World->PersistentLevel;
+}
+
+using FValues = std::vector<std::pair<std::string, std::string>>;
+
+// The recipe's world settings the level has left as the class has them.
+FValues UnsetWorldSettings(UWorld* World, const NL::Recipe& Recipe)
+{
+    FValues Unset;
+    const AWorldSettings* Settings = World->GetWorldSettings();
+    for (const auto& Value : Recipe.WorldSettings)
+    {
+        const FProperty* Property = Settings ? FindFProperty<FProperty>(Settings->GetClass(), *Wide(Value.first)) : nullptr;
+        if (!Property || Property->Identical_InContainer(Settings, Settings->GetClass()->GetDefaultObject()))
+            Unset.push_back(Value);
+    }
+    return Unset;
+}
+
+void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Added, TArray<FString>& Problems)
+{
+    AWorldSettings* Settings = World->GetWorldSettings();
+    if (!Settings || Settings->GetClass()->GetName() != TEXT("MyWorldSettings"))
+    {
+        Problems.Add(TEXT("The level's World Settings are not the game's. Set up the project from Kadan's Import page first."));
+        return;
+    }
+    for (const auto& Value : Values)
+    {
+        FString Why;
+        if (SetText(Settings, Value.first, Value.second, Why))
+            Added.Add(TEXT("World Settings: ") + Wide(Value.first));
+        else
+            Problems.Add(TEXT("Kadan could not set ") + Why + TEXT("."));
+    }
+    Settings->PostEditChange();
+}
+
+void BuildNavigation(UWorld* World, TArray<FString>& Added, TArray<FString>& Problems)
+{
+    // The game's three navigation meshes, built in the level under the game's own navigation system. The game
+    // discards a mesh the engine's system builds (core/navigation_cook.md).
+    TArray<FString> Built;
+    FString Error;
+    if (P4BuildGameNavigation(World, Built, Error))
+        Added.Add(TEXT("the level's navigation (") + FString::Join(Built, TEXT(", ")) + TEXT(")"));
+    else
+        Problems.Add(TEXT("The navigation was not built: ") + Error);
+}
+
+// The area numbers the mod's other areas are built for.
+std::vector<unsigned> TakenNumbers(const FString& PackageRoot)
+{
+    std::vector<unsigned> Taken;
+    IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    TArray<FAssetData> Assets;
+    Registry.GetAssetsByPath(FName(*PackageRoot), Assets, true);
+    for (const FAssetData& Data : Assets)
+        if (Data.AssetClass == UP4NewArea::StaticClass()->GetFName())
+            if (const UP4NewArea* Form = Cast<UP4NewArea>(Data.GetAsset()))
+            {
+                const FString Leaf = FPackageName::GetShortName(Form->Level.ToSoftObjectPath().GetLongPackageName());
+                if (Leaf.Len() == 9 && Leaf.StartsWith(TEXT("Area")) && Leaf.EndsWith(TEXT("_P")))
+                    Taken.push_back(unsigned(FCString::Atoi(*Leaf.Mid(4, 3))));
+            }
+    return Taken;
+}
+
+// Saves levels' packages, without asking. PromptForCheckoutAndSave, the editor's own, saves nothing in an editor that
+// runs unattended, as scripts and tests do: it returns as if someone had cancelled.
+bool SaveLevels(const TArray<UPackage*>& Packages)
+{
+    return UEditorLoadingAndSavingUtils::SavePackages(Packages, false);
+}
+
+bool SaveAsset(UObject* Asset, FString& Error)
+{
+    UPackage* Package = Asset->GetOutermost();
+    const FString File = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
+    if (!UPackage::SavePackage(Package, Asset, RF_Public | RF_Standalone, *File, GError, nullptr, false, true, SAVE_NoError))
+    {
+        Error = TEXT("Kadan could not save ") + Package->GetName() + TEXT(".");
+        return false;
+    }
+    return true;
+}
+
+// Levels are the form's: one, or a cave's floors in order.
+UObject* MakeForm(EP4LevelKind Kind, const FString& Package, const FString& Id, const TArray<FString>& Levels, FString& Error)
+{
+    const auto LevelAt = [&](int32 Index)
+    {
+        return TSoftObjectPtr<UWorld>(
+            FSoftObjectPath(Levels[Index] + TEXT(".") + FPackageName::GetShortName(Levels[Index])));
+    };
+    UPackage* Made = CreatePackage(*Package);
+    const FName Name(*FPackageName::GetShortName(Package));
+    const FString Display = Wide(NL::Capital(Utf8(Id)));
+    UObject* Form = nullptr;
+    if (Kind == EP4LevelKind::Cave)
+    {
+        UP4NewCave* Cave = NewObject<UP4NewCave>(Made, Name, RF_Public | RF_Standalone | RF_Transactional);
+        Cave->ShortName = Id;
+        Cave->DisplayName = Display;
+        for (int32 Index = 0; Index < Levels.Num(); ++Index)
+            Cave->Floors.Add(LevelAt(Index));
+        Cave->PikminShown = {EP4AreaPikmin::Red};
+        Form = Cave;
+    }
+    else if (Kind == EP4LevelKind::Area || Kind == EP4LevelKind::NightArea)
+    {
+        UP4NewArea* Area = NewObject<UP4NewArea>(Made, Name, RF_Public | RF_Standalone | RF_Transactional);
+        Area->ShortName = Id;
+        Area->DisplayName = Display;
+        Area->Level = LevelAt(0);
+        Area->Pikmin = {EP4AreaPikmin::Red};
+        if (Kind == EP4LevelKind::NightArea)
+            Area->Nights.AddDefaulted();
+        Form = Area;
+    }
+    else
+    {
+        UP4DandoriStage* Stage = NewObject<UP4DandoriStage>(Made, Name, RF_Public | RF_Standalone | RF_Transactional);
+        Stage->ShortName = Id;
+        Stage->DisplayName = Display;
+        Stage->Level = LevelAt(0);
+        Stage->Menu = Kind == EP4LevelKind::Challenge ? EP4DandoriMenu::Challenge
+            : Kind == EP4LevelKind::HubBattle        ? EP4DandoriMenu::HubBattle
+                                                     : EP4DandoriMenu::TitleBattle;
+        Form = Stage;
+    }
+    FAssetRegistryModule::AssetCreated(Form);
+    return SaveAsset(Form, Error) ? Form : nullptr;
+}
+} // namespace
+
+FText P4LevelKindName(EP4LevelKind Kind)
+{
+    switch (Kind)
+    {
+    case EP4LevelKind::Area: return FText::FromString(TEXT("New area"));
+    case EP4LevelKind::Challenge: return FText::FromString(TEXT("Jin's Dandori Challenge"));
+    case EP4LevelKind::HubBattle: return FText::FromString(TEXT("Corgwin's Dandori Battle"));
+    case EP4LevelKind::NightArea: return FText::FromString(TEXT("New area with a Night Expedition"));
+    case EP4LevelKind::Cave: return FText::FromString(TEXT("New cave"));
+    case EP4LevelKind::CaveLastFloor: return FText::FromString(TEXT("Cave: last floor"));
+    default: return FText::FromString(TEXT("Title screen Dandori Battle"));
+    }
+}
+
+namespace
+{
+// One level New level makes: its recipe and names.
+struct FPlannedLevel
+{
+    NL::Recipe Recipe;
+    NL::Names Names;
+};
+
+// Makes and saves one planned level and its sublevels, and leaves it open. False, with Error, when it or one of its
+// sublevels could not be made, or when Another level is to take its place and it could not be saved.
+bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4NewLevelResult& Out, FString& Error)
+{
+    const NL::Recipe& Recipe = Planned.Recipe;
+    const FString Package = Wide(Planned.Names.World);
+    UWorld* World = GEditor->NewMap();
+    if (!World || !FEditorFileUtils::SaveMap(World, FPackageName::LongPackageNameToFilename(Package, FPackageName::GetMapPackageExtension())))
+    {
+        Error = TEXT("Kadan could not make the level ") + Package + TEXT(".");
+        return false;
+    }
+    World = GEditor->GetEditorWorldContext().World();
+    for (const std::string& Name : Planned.Names.Sublevels)
+    {
+        const FString Sublevel = Wide(Name);
+        ULevelStreaming* Streaming = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World,
+            ULevelStreamingAlwaysLoaded::StaticClass(),
+            FPackageName::LongPackageNameToFilename(Sublevel, FPackageName::GetMapPackageExtension()), false, nullptr);
+        if (!Streaming || !Streaming->GetLoadedLevel())
+        {
+            Error = TEXT("Kadan could not make the sublevel ") + Sublevel + TEXT(".");
+            return false;
+        }
+        Out.Sublevels.Add(Sublevel);
+    }
+    World->SetCurrentLevel(World->PersistentLevel);
+    const FString Base = Wide(Planned.Names.Base);
+    TArray<FString> Added;
+    for (const NL::Actor& Actor : Recipe.Actors)
+    {
+        bool Found = false;
+        if (PlaceRecipeActor(LevelFor(World, Base, Actor.Sublevel, Found), Actor, Out.Problems))
+            Added.AddUnique(TEXT("the ") + Wide(Actor.Label));
+    }
+    bool Found = false;
+    if (PlaceFloor(LevelFor(World, Base, "Ground", Found), float(Recipe.FloorSize), Out.Problems))
+        Added.Add(TEXT("a starter floor"));
+    if (!Recipe.WorldSettings.empty())
+        SetWorldSettings(World, Recipe.WorldSettings, Added, Out.Problems);
+    if (Navigation)
+        BuildNavigation(World, Added, Out.Problems);
+    for (const FString& One : Added)
+        Out.Added.AddUnique(One);
+    // The new level's own packages, and nothing else the editor holds.
+    TArray<UPackage*> Own{World->GetOutermost()};
+    for (ULevelStreaming* Streaming : World->GetStreamingLevels())
+        if (Streaming && Streaming->GetLoadedLevel())
+            Own.AddUnique(Streaming->GetLoadedLevel()->GetOutermost());
+    if (!SaveLevels(Own))
+    {
+        if (Another)
+        {
+            Error = Package + TEXT(" could not be saved, so Kadan stopped before making the next floor. Check that its folder can be written to, then delete the cave's new levels and make it again.");
+            return false;
+        }
+        Out.Problems.Add(TEXT("Some of the new level's packages were not saved. Save them from File > Save All."));
+    }
+    return true;
+}
+} // namespace
+
+bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    FP4NewLevelResult& Out, FString& Error)
+{
+    Out = FP4NewLevelResult();
+    Error.Reset();
+    FP4ModNames Names;
+    if (!IsInGameThread() || !GEditor || !P4ModDerivedNames(Mod, Names, Error))
+    {
+        if (Error.IsEmpty())
+            Error = TEXT("New level runs in the editor, for a saved mod.");
+        return false;
+    }
+    if (Kind == EP4LevelKind::CaveLastFloor)
+    {
+        Error = TEXT("Choose New cave, which makes all of a cave's floors.");
+        return false;
+    }
+    const bool Cave = Kind == EP4LevelKind::Cave;
+    const int32 Floors = Cave ? Options.Floors : 1;
+    if (Floors < 1 || Floors > int32(NL::kMostFloors))
+    {
+        Error = TEXT("A cave has from 1 to 16 floors.");
+        return false;
+    }
+    const bool Stage = !Cave && !NL::IsArea(CoreKind(Kind));
+    const FString Folder = Names.PackageRoot / (Stage ? TEXT("Stages") : TEXT("Maps"));
+    const std::vector<unsigned> Taken = TakenNumbers(Names.PackageRoot);
+    std::vector<FPlannedLevel> Planned;
+    TArray<FString> Worlds, Packages;
+    for (int32 Floor = 0; Floor < Floors; ++Floor)
+    {
+        const NL::Kind K = Cave && Floor + 1 == Floors ? NL::Kind::CaveLastFloor : CoreKind(Kind);
+        FPlannedLevel One;
+        unsigned Number = 0;
+        NL::Refusal Why;
+        if (!NL::Plan(K, Utf8(Folder), Utf8(Id), Taken, One.Names, Number, Why, unsigned(Floor)))
+        {
+            Error = Wide(Why.Message);
+            return false;
+        }
+        One.Recipe = NL::RecipeFor(K);
+        Worlds.Add(Wide(One.Names.World));
+        Packages.Add(Wide(One.Names.World));
+        Packages.AddUnique(Wide(One.Names.Form));
+        for (const std::string& Sublevel : One.Names.Sublevels)
+            Packages.Add(Wide(Sublevel));
+        Planned.push_back(std::move(One));
+    }
+    for (const FString& Package : Packages)
+        if (FPackageName::DoesPackageExist(Package) || FindPackage(nullptr, *Package))
+        {
+            Error = Package + TEXT(" already exists. Choose another ID.");
+            return false;
+        }
+    for (const FPlannedLevel& One : Planned)
+    {
+        TArray<FString> Missing, Told;
+        if (!HaveGameObjects(RecipePaths(One.Recipe), Options.ImportClasses, Missing, &Told))
+        {
+            Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
+                TEXT(". Import them from Kadan's Import page, then make the level again.") +
+                (Told.Num() ? TEXT(" The import said: ") + FString::Join(Told, TEXT(" ")) : FString());
+            return false;
+        }
+    }
+    // The creator's open levels are saved or kept as they choose before the new one replaces them.
+    if (Options.AskToSave && !FEditorFileUtils::SaveDirtyPackages(true, true, true))
+    {
+        Error = TEXT("New level was cancelled.");
+        return false;
+    }
+    // From a cave's last floor to its first, which is left open.
+    for (int32 Floor = Floors - 1; Floor >= 0; --Floor)
+        if (!MakeLevel(Planned[Floor], Options.Open, Floor > 0, Out, Error))
+            return false;
+    Out.World = Worlds[0];
+    if (Cave)
+        Out.Floors = Worlds;
+    if (UObject* Form = MakeForm(Kind, Wide(Planned[0].Names.Form), Id, Worlds, Error))
+        Out.Form = Form->GetOutermost()->GetName();
+    else
+        Out.Problems.Add(Error);
+    Error.Reset();
+    return true;
+}
+
+bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelResult& Out, FString& Error)
+{
+    Out = FP4NewLevelResult();
+    Error.Reset();
+    if (!IsInGameThread() || !IsValid(World) || !World->PersistentLevel)
+    {
+        Error = TEXT("Open the level to set up first.");
+        return false;
+    }
+    const NL::Recipe Recipe = NL::RecipeFor(CoreKind(Kind));
+    TArray<FString> Missing;
+    if (!HaveGameObjects(ClassPaths(Recipe), true, Missing))
+    {
+        Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
+            TEXT(". Import them from Kadan's Import page first.");
+        return false;
+    }
+    Out.World = World->GetOutermost()->GetName();
+    FString Base = FPackageName::GetShortName(Out.World);
+    Base.RemoveFromEnd(TEXT("_P"));
+    // What the level and its loaded sublevels hold, by the recipe's classes.
+    TArray<AActor*> Actors;
+    for (ULevel* Level : World->GetLevels())
+        if (Level)
+            for (AActor* Actor : Level->Actors)
+                if (IsValid(Actor))
+                    Actors.Add(Actor);
+    TMap<FString, int32> Have, Placed;
+    for (const NL::Actor& Entry : Recipe.Actors)
+    {
+        const FString Path = Wide(Entry.Class);
+        if (Have.Contains(Path))
+            continue;
+        UClass* Class = ClassAt(Path);
+        int32 Count = 0;
+        for (AActor* Actor : Actors)
+            Count += Class && Actor->IsA(Class);
+        Have.Add(Path, Count);
+    }
+    TArray<const NL::Actor*> Lacked;
+    for (const NL::Actor& Entry : Recipe.Actors)
+    {
+        const FString Path = Wide(Entry.Class);
+        if (Placed.FindOrAdd(Path)++ >= Have[Path])
+            Lacked.Add(&Entry);
+    }
+    // The game's objects named by what Set up adds are imported as the classes were, before anything is placed.
+    // SetText tells of one that is still missing.
+    const FValues Settings = UnsetWorldSettings(World, Recipe);
+    TArray<FString> Named, StillMissing;
+    for (const NL::Actor* Entry : Lacked)
+        for (const auto& Value : Entry->Properties)
+            if (NL::NamesObject(Value.second))
+                Named.AddUnique(Wide(Value.second));
+    for (const auto& Value : Settings)
+        if (NL::NamesObject(Value.second))
+            Named.AddUnique(Wide(Value.second));
+    HaveGameObjects(Named, true, StillMissing);
+    for (const NL::Actor* Each : Lacked)
+    {
+        const NL::Actor& Entry = *Each;
+        bool Found = false;
+        ULevel* Level = LevelFor(World, Base, Entry.Sublevel, Found);
+        if (!Found && Entry.Sublevel == NL::kNightPart)
+        {
+            // Anywhere else it would be there by day too.
+            const FString Sublevel = FPackageName::GetLongPackagePath(Out.World) / TEXT("Sublevels") /
+                (Base + TEXT("_") + Wide(Entry.Sublevel));
+            ULevelStreaming* Made = nullptr;
+            if (FPackageName::DoesPackageExist(Out.World) && !FPackageName::DoesPackageExist(Sublevel) &&
+                !FindPackage(nullptr, *Sublevel))
+            {
+                ULevel* Current = World->GetCurrentLevel();
+                Made = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World,
+                    ULevelStreamingAlwaysLoaded::StaticClass(),
+                    FPackageName::LongPackageNameToFilename(Sublevel, FPackageName::GetMapPackageExtension()), false,
+                    nullptr);
+                World->SetCurrentLevel(Current);
+            }
+            if (!Made || !Made->GetLoadedLevel())
+            {
+                Out.Problems.AddUnique(TEXT("Save the level and add a sublevel named ") + FPackageName::GetShortName(Sublevel) +
+                    TEXT(" to it, then set it up again. The night's objects go there."));
+                continue;
+            }
+            Out.Sublevels.Add(Sublevel);
+            Out.Added.Add(TEXT("the sublevel ") + FPackageName::GetShortName(Sublevel));
+            Level = Made->GetLoadedLevel();
+            Found = true;
+        }
+        if (PlaceRecipeActor(Level, Entry, Out.Problems))
+            Out.Added.Add(TEXT("the ") + Wide(Entry.Label) +
+                (Found ? FString() : TEXT(" (in the level itself: it has no ") + Base + TEXT("_") + Wide(Entry.Sublevel) + TEXT(" sublevel)")));
+    }
+    if (!Settings.empty())
+        SetWorldSettings(World, Settings, Out.Added, Out.Problems);
+    if (Kind == EP4LevelKind::NightArea)
+        Out.Problems.Add(TEXT("Add the night under Nights in the area's New area form, if it is not there."));
+    // Sublevels the game would hide.
+    for (ULevelStreaming* Streaming : World->GetStreamingLevels())
+        if (Streaming && !FPackageName::GetShortName(Streaming->GetWorldAssetPackageName()).Contains(Base))
+            Out.Problems.Add(TEXT("Rename the sublevel ") + FPackageName::GetShortName(Streaming->GetWorldAssetPackageName()) +
+                TEXT(" so its name contains ") + Base + TEXT(". The game hides a sublevel whose name does not."));
+    if (BuildNav)
+        BuildNavigation(World, Out.Added, Out.Problems);
+    return true;
+}
+
+AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size)
+{
+    ANavMeshBoundsVolume* Bounds = IsInGameThread()
+        ? Cast<ANavMeshBoundsVolume>(Place(Level, ANavMeshBoundsVolume::StaticClass(), FVector::ZeroVector, 0.f))
+        : nullptr;
+    if (Bounds)
+        BuildBoundsBrush(Bounds, Size);
+    return Bounds;
+}
+
+AActor* P4PlaceInLevel(UWorld* World, const FString& ClassPath, const FString& Part, const FVector& Location, float Yaw)
+{
+    if (!IsInGameThread() || !IsValid(World) || !World->PersistentLevel)
+        return nullptr;
+    FString Base = FPackageName::GetShortName(World->GetOutermost()->GetName());
+    Base.RemoveFromEnd(TEXT("_P"));
+    bool Found = false;
+    ULevel* Level = LevelFor(World, Base, Utf8(Part), Found);
+    AActor* Actor = Found ? Place(Level, ClassAt(ClassPath), Location, Yaw) : nullptr;
+    if (Actor)
+        SaveLevels({Level->GetOutermost()});
+    return Actor;
+}
+
+namespace
+{
+// The New level dialog: the mod and the level's ID.
+class SNewLevelDialog : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SNewLevelDialog) {}
+    SLATE_ARGUMENT(EP4LevelKind, Kind)
+    SLATE_ARGUMENT(TWeakPtr<SWindow>, Window)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args)
+    {
+        Kind = Args._Kind;
+        Window = Args._Window;
+        FString Error;
+        P4ListModDescriptors(FPaths::ProjectDir(), Mods, Error);
+        for (const FP4ModDescriptor& Mod : Mods)
+            ModIds.Add(MakeShared<FString>(Mod.Id));
+        Chosen = ModIds.Num() ? ModIds[0] : nullptr;
+        const FString Hint = NL::IsArea(CoreKind(Kind)) ? TEXT("course")
+            : Kind == EP4LevelKind::Cave                ? TEXT("grotto")
+                                                        : TEXT("riverbank");
+        ChildSlot
+        [
+            SNew(SBox).Padding(12).MinDesiredWidth(420)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(
+                        ModIds.Num() ? TEXT("Kadan makes the level and its sublevels in the mod's folder, with the game's rule, base, captain, lighting, a starter floor and navigation, and the form that declares it.")
+                                     : TEXT("Make a mod first, from Kadan > Mods and export.")))
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+                [
+                    SNew(SComboBox<TSharedPtr<FString>>)
+                    .OptionsSource(&ModIds)
+                    .InitiallySelectedItem(Chosen)
+                    .OnSelectionChanged_Lambda([this](TSharedPtr<FString> Item, ESelectInfo::Type) { Chosen = Item; })
+                    .OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
+                    [
+                        SNew(STextBlock).Text_Lambda([this] { return FText::FromString(Chosen.IsValid() ? *Chosen : FString(TEXT("No mod"))); })
+                    ]
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+                [
+                    SAssignNew(IdBox, SEditableTextBox).HintText(FText::FromString(TEXT("Short ID, such as ") + Hint))
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+                [
+                    SNew(SHorizontalBox)
+                    .Visibility(Kind == EP4LevelKind::Cave ? EVisibility::Visible : EVisibility::Collapsed)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
+                    [
+                        SNew(STextBlock).Text(FText::FromString(TEXT("Floors")))
+                    ]
+                    + SHorizontalBox::Slot().FillWidth(1.f)
+                    [
+                        SNew(SSpinBox<int32>).MinValue(1).MaxValue(int32(NL::kMostFloors))
+                        .Value_Lambda([this] { return Floors; })
+                        .OnValueChanged_Lambda([this](int32 Value) { Floors = Value; })
+                    ]
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0).HAlign(HAlign_Right)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
+                    [
+                        SNew(SButton).Text(FText::FromString(TEXT("Make level"))).IsEnabled_Lambda([this] { return Chosen.IsValid(); })
+                        .OnClicked(this, &SNewLevelDialog::Make)
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
+                    [
+                        SNew(SButton).Text(FText::FromString(TEXT("Cancel"))).OnClicked(this, &SNewLevelDialog::Close)
+                    ]
+                ]
+            ]
+        ];
+    }
+
+private:
+    FReply Close()
+    {
+        if (const auto Shown = Window.Pin())
+            Shown->RequestDestroyWindow();
+        return FReply::Handled();
+    }
+    FReply Make()
+    {
+        const FP4ModDescriptor* Mod = Mods.FindByPredicate([this](const FP4ModDescriptor& M) { return Chosen.IsValid() && M.Id == *Chosen; });
+        const FString Id = IdBox.IsValid() ? IdBox->GetText().ToString().TrimStartAndEnd() : FString();
+        Close();
+        if (!Mod)
+            return FReply::Handled();
+        FP4NewLevelResult Result;
+        FP4NewLevelOptions Options;
+        Options.Floors = Floors;
+        FString Error;
+        if (!P4MakeNewLevel(Kind, *Mod, Id, Options, Result, Error))
+        {
+            FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Error));
+            return FReply::Handled();
+        }
+        FString Text = TEXT("Created ") + FPackageName::GetShortName(Result.World) +
+            (Result.Floors.Num() > 1 ? TEXT(" to ") + FPackageName::GetShortName(Result.Floors.Last()) : FString()) +
+            TEXT(".");
+        if (!Result.Form.IsEmpty())
+            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details.");
+        if (Result.Problems.Num())
+            Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
+        FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
+        return FReply::Handled();
+    }
+
+    EP4LevelKind Kind = EP4LevelKind::Area;
+    int32 Floors = FP4NewLevelOptions().Floors;
+    TWeakPtr<SWindow> Window;
+    TArray<FP4ModDescriptor> Mods;
+    TArray<TSharedPtr<FString>> ModIds;
+    TSharedPtr<FString> Chosen;
+    TSharedPtr<SEditableTextBox> IdBox;
+};
+
+void OpenNewLevel(EP4LevelKind Kind)
+{
+    TSharedRef<SWindow> Window = SNew(SWindow)
+        .Title(FText::FromString(TEXT("New level: ") + P4LevelKindName(Kind).ToString()))
+        .SizingRule(ESizingRule::Autosized)
+        .SupportsMinimize(false)
+        .SupportsMaximize(false);
+    Window->SetContent(SNew(SNewLevelDialog).Kind(Kind).Window(Window));
+    FSlateApplication::Get().AddModalWindow(Window, nullptr);
+}
+
+void SetUpCurrent(EP4LevelKind Kind)
+{
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    FP4NewLevelResult Result;
+    FString Error;
+    if (!P4SetUpLevel(World, Kind, true, Result, Error))
+    {
+        FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Error));
+        return;
+    }
+    FString Text = Result.Added.Num() ? TEXT("Added ") + FString::Join(Result.Added, TEXT(", ")) + TEXT(". Save the level to keep them.")
+                                      : FString(TEXT("The level already has what a level of this kind needs."));
+    if (Result.Problems.Num())
+        Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
+    FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
+}
+} // namespace
+
+void P4NewLevelMenu(FMenuBuilder& Menu)
+{
+    const TArray<EP4LevelKind> Kinds{EP4LevelKind::Area, EP4LevelKind::NightArea, EP4LevelKind::Cave,
+        EP4LevelKind::Challenge, EP4LevelKind::HubBattle, EP4LevelKind::TitleBattle};
+    TArray<EP4LevelKind> SetUp = Kinds;
+    SetUp.Insert(EP4LevelKind::CaveLastFloor, SetUp.Find(EP4LevelKind::Cave) + 1);
+    Menu.AddSubMenu(FText::FromString(TEXT("New level")),
+        FText::FromString(TEXT("Make a level that is ready to play: the game's rule, base, captain and lighting, a starter floor, navigation and its form.")),
+        FNewMenuDelegate::CreateLambda([Kinds](FMenuBuilder& Sub) {
+            for (EP4LevelKind Kind : Kinds)
+                Sub.AddMenuEntry(P4LevelKindName(Kind), FText::GetEmpty(), FSlateIcon(),
+                    FUIAction(FExecuteAction::CreateLambda([Kind] { OpenNewLevel(Kind); })));
+        }));
+    Menu.AddSubMenu(FText::FromString(TEXT("Set up level")),
+        FText::FromString(TEXT("Add what the open level lacks for its kind, and build its navigation.")),
+        FNewMenuDelegate::CreateLambda([SetUp](FMenuBuilder& Sub) {
+            for (EP4LevelKind Kind : SetUp)
+                Sub.AddMenuEntry(Kind == EP4LevelKind::Cave ? FText::FromString(TEXT("Cave: floor with a hole to the next"))
+                                                            : P4LevelKindName(Kind),
+                    FText::GetEmpty(), FSlateIcon(),
+                    FUIAction(FExecuteAction::CreateLambda([Kind] { SetUpCurrent(Kind); })));
+        }));
+}

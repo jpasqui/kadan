@@ -7,6 +7,8 @@ struct FP4KadanCreatorReview
 {
     TArray<FP4ExportSelectionRow> Rows;
     TArray<FString> Blockers;
+    // For a mod cooked without Tsuchi: what ships but does nothing in the game without Tsuchi. Told, never refused.
+    TArray<FString> NeedsTsuchi;
     int32 Ships = 0, UsesGame = 0;
     bool ManifestOnly = false;
     bool CanExport() const { return (Ships > 0 || ManifestOnly) && Blockers.Num() == 0; }

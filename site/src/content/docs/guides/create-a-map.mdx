@@ -1,22 +1,21 @@
 ---
 title: Create a map
-description: Plan a new story area in Unreal Editor and review current export limits.
+description: Make a new story area or Dandori stage in Unreal Editor with Kadan's New level.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
 :::caution[WIP]
-Independent new areas remain WIP. The producer refuses independent-world gameplay while
-its save and travel lifecycle is unqualified. The setup below describes intended authoring.
-What ships lists current refusals. Use Edit a map to work with an existing game level.
+Kadan makes and exports new areas and Dandori stages, but none has been played in the game yet.
+See [New maps](/guides/export/#new-maps) and [Dandori stages](/guides/export/#dandori-stages).
 :::
 
-For this guide, we'll make a new daytime story area, starting with an empty level. If you want
-to change one of the game's maps instead, follow [Edit a map](/guides/edit-a-map/).
+For this guide, we'll make a new daytime story area. A Dandori Challenge or Dandori Battle is made
+the same way. If you want to change one of the game's maps instead, follow
+[Edit a map](/guides/edit-a-map/).
 
 Before you start, [install Kadan](/guides/install/) and fill in the
-[export setup](/guides/install/#game-folder-and-project-setup). You'll also need the game classes and reference
-assets that your map uses, so [import those](/guides/import/) into your project.
+[export setup](/guides/install/#game-folder-and-project-setup), so Kadan can read the game's files.
 
 ## Mod
 
@@ -25,178 +24,139 @@ Open **Kadan > Mods and export**, click **New mod**, and give your mod a **Name*
 
 Kadan makes your mod's content folder and shows it in the Content Browser. It's named after the
 ID, with underscores for the dots that Unreal doesn't allow in a folder name: `/Game/Mods/example_course`.
-**Content folder** on the Mods page shows it again. Keep the levels, scene, and assets that you
-create in it, so they stay together, and make a `Maps` folder inside it for the map.
+**Content folder** on the Mods page shows it again.
 
-Give the area a short name, such as `course`. Its destination ID is your mod's ID and the short
-name, joined by a colon. For example, `example.course:course` identifies this area.
-
-## Levels
-
-The game has four free area slots, numbered 5, 7, 8, and 9. A *build* is your map's files made for
-one of those numbers. For the first build, choose an available slot. We'll use 5 in this example.
+## New level
 
 <Steps>
 
-1. Choose **File > New Level**, then **Empty Level**. You should see an empty level in Unreal Editor.
-2. Save it as `Area005_P` in your mod's `Maps` folder. This is the persistent level for this build.
-3. Use Unreal's Levels window to add sublevels if you want to separate scenery, gameplay objects,
-   or lighting. Save them in your mod's folder and use the same area number in their names.
-4. Set the sublevels' streaming behavior for your map. Make sure the ground and first base are
-   loaded when the player arrives, and save the persistent level with those sublevels attached.
+1. Choose **Kadan > New level**, then the kind of level: **New area**, **New area with a Night
+   Expedition**, **New cave**, **Jin's Dandori Challenge**, **Corgwin's Dandori Battle** or **Title
+   screen Dandori Battle**.
+2. Choose your mod and give the level a short ID, such as `course`. For a cave, set its number of
+   floors too. Click **Make level**.
 
 </Steps>
 
-For example, you can organize the map's assets like this:
+Kadan makes the level in your mod's folder and opens it. It has everything the game's own levels
+of that kind start with:
 
-```text
-Maps/
-  Area005_P
-  SD_Area005
-  Sublevels/
-    Area005_Ground
-    Area005_GameArea
-```
+- The persistent level and its `Ground`, `Objects` and `Player` sublevels, named the way the game
+  needs. An area is named for its number, such as `Area005_P` and `Area005_Ground`. A stage is
+  named for its ID, such as `Course_P`. A cave gets a level for each floor, such as `Grotto_F00_P`
+  and `Grotto_F01_P`, and Kadan opens the first.
+- The game's rule, environment controller and sky, with the settings of the game's own level of
+  the kind. A Dandori Challenge's rule has its clock, five minutes to start with.
+- The captain on the ship and its camp, where the player starts. A battle has each team's captain,
+  Onion and camp.
+- A starter floor, the navigation bounds and the navigation built for them: one mesh each for
+  Pikmin, Pikmin carrying a small load and Pikmin carrying a large one, as the game's levels have.
+- For an area with a Night Expedition, a Lumiknoll and four glow sources, in a sublevel of their own
+  for the night. See [Night Expeditions](/guides/export/#night-expeditions).
+- For a cave, a hole on each floor but the last, and a way out on the last. You place the cave's
+  entrance yourself. See [New caves](/guides/export/#new-caves).
+- The form that declares the level: **New area** (`NA_Course`), **New cave** (`NC_Grotto`) or
+  **Dandori stage** (`DS_Course`).
 
-The scene for this build will be named `SD_Area005`. The world, scene, sublevels, and placement
-references must all agree on the area number. To make another build, author its files and
-references for that number, such as `Area007_P` and `SD_Area007`.
+Kadan imports what the level needs from the game's files when your project doesn't have it yet:
+the classes of what it places, the environments the environment controller uses and the sky's
+material. If one of them can't be imported, Kadan doesn't make the level and tells you which one.
+A level without its environment would be drawn with Unreal's default fog and focus, washed out and
+out of focus.
 
-You can include one to four builds of the same area. Tsuchi chooses an available build when the
-mod starts. A map with all four builds can run beside three other added areas. Renaming a cooked
-file doesn't change the area references inside it.
+An area gets the first number your mod's other areas don't use: 5, 7, 8, 9, or 13 to 31. If another
+mod's area already has the number when the game runs, Tsuchi gives yours another one.
 
-For more about creating levels and sublevels, see Epic's
-[level creation guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/level-designer-quick-start?application_version=4.27)
-and [Levels window guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/managing-multiple-levels?application_version=4.27).
+New areas, caves and Dandori stages are for the Nintendo Switch versions of the game, 1.1.1 and 2.0.0.
+Kadan doesn't support the Nintendo Switch 2 Edition.
 
-## Setup
+## Set up level
 
-With the persistent level selected, configure its **World Settings** for the story map's
-gameplay and lighting. Use an imported stock story map as a reference for the game's startup
-actors and settings, then configure the required actors in your own level. Keep the gameplay
-classes and other unchanged game assets as references to their game paths.
-
-Place the map's first base on walkable ground and leave room for the captain, Oatchi, and the
-Pikmin to arrive. The game starts the player at that base. If you add a **Player Start** for an
-Unreal preview, the game's arrival still comes from the first base, rather than that preview
-start point.
-
-Create the map's `GameSceneData` and `ActorPlacedNumAsset` beside the saved level. For this build,
-name the scene `SD_Area005` and set its `OpenLevel` reference to `Area005_P`. Set its required
-scene references and counts for your map. Keep the counts asset consistent with your placements,
-as the game uses it for totals and completion.
+If you made a level yourself, open it and choose **Kadan > Set up level**, then its kind. Kadan
+adds what the level lacks: the rule, environment controller, sky, captain, base and navigation
+bounds, and the World Settings it hasn't set. Then it builds the navigation. It also tells you which
+sublevels to rename, and which setting it couldn't make because the project lacks the game's asset
+it names. Save the level to keep what it added. A cave's floors have two kinds: one for a
+floor with a hole to the next, and one for the last floor.
 
 ## Ground
 
-Add your ground and scenery by dragging meshes from the Content Browser into the level. You can
-use unchanged game meshes as references, or import meshes of your own into your mod's folder.
-Keep your own textures and materials there too. Check
+Replace the starter floor with your own ground. Add your ground and scenery to the `Ground`
+sublevel by dragging meshes from the Content Browser into the level. You can use unchanged game
+meshes as references, or import meshes of your own into your mod's folder. Check
 [Assets and replacements](/guides/export/#assets) for the source-content rules.
 
-Give the ground and obstacles the collision they need. Check that the player can stand on the
-ground and that ramps, doors, and routes have enough space for Pikmin. Cover the playable ground
-with navigation bounds and use the map's navigation-agent settings when you build paths.
+Give the ground and obstacles the collision they need, and keep the navigation bounds over the
+ground the player and Pikmin walk on. Export builds the navigation again for the level you have
+open, with its gates and other objects in place, and tells you how much ground each of the three
+sizes has. **Kadan > Set up level** builds it too.
+
+Let the walls on both sides of a gate reach past its pillars. A gate marks only its own wall as blocked,
+so a gap beside a pillar is a way around it for Pikmin, who then walk into the pillar.
+
+Pikmin climb a wall they build by two links that are part of the navigation, from 80 cm in front of
+the wall to 80 cm behind it at its top. Kadan places them for the wall's height. Put ground Pikmin
+can stand on at both ends: the ledge behind a wall is about level with the wall's top, 37.5 cm plus
+40 cm for each column above the wall's foot. Build the navigation again after you change a wall's
+height.
+Pikmin don't carry a load down a wall, as in the game's own areas, so give carriers another way.
+
+The game only uses navigation built for its own three sizes. A level whose navigation Unreal built
+on its own has none in the game, so export refuses it and asks you to choose **Kadan > Set up
+level** first.
 
 ## Placements
 
-Drag the Blueprints for enemies, treasures, and gates into the level, then set their placement
-options in the **Details** panel. Kadan exports gameplay objects as native placement lists, while
-scenery stays in your map's levels. Use a content ID and dependency when you place something
-provided by another mod.
+Drag the Blueprints for enemies, treasures and gates into the `Objects` sublevel, then set their
+placement options in the **Details** panel. Move the captain and the base where you want the player
+to start. In an area, Kadan puts the gameplay objects into the area's placement lists when you
+export, so the game saves what becomes of them, and counts them for the area's exploration. In a
+Dandori stage they stay in the level.
 
-Keep the placement counts in your scene up to date as you add or remove objects. The game keeps
-what happens to placed gameplay objects in the player's save, so defeated creatures and
-collected treasures stay recorded after a reload. Put additions for an already-applied map in
-a new placement list. See [Tables and placements](/guides/export/#tables-and-placements).
+Keep the ship, its camp and anything Pikmin build in a sublevel that's there by day and by night,
+such as `Objects`. Export puts those objects into a list the game reads as the area starts. The
+objects of a `_Day` or `_Night` sublevel reach the game a moment later. That's too late for a base,
+so the player starts at the map's origin, and for a wall or bridge, which gets no material on the
+first visit. Export tells you about both, and when an area has no base.
 
-## Lighting and navigation
+## Lighting
 
 Place the lights your map needs and configure its lighting in the persistent level's
-**World Settings**. Rebuild lighting from Unreal's **Build** menu, then choose
-**Build > Build Paths** to rebuild navigation.
-
-Inspect the lighting and walkable routes, then save every level and its build data. Kadan exports
-the lighting build data and navigation with the map. After changing ground, collision, or
-lighting, rebuild the affected data before you export again.
-
-## Area
-
-Set the area's display name and include each world/scene pair as a build. You can also give the
-area a preview texture and a radar texture. The radar's size is the width of the pictured world
-in centimeters, and its offset and rotation align the picture with your level.
-
-Choose the Pikmin icons that the area list should show and set any declared treasure, castaway,
-and Flarlic totals. The supported area-list icons are red, blue, yellow, rock, winged, purple,
-white, and ice Pikmin. The declared totals help the area list display your area, while the
-scene's counts and the save determine placements and collected progress.
-
-Kadan writes the area under `new_maps` in your mod's `mod.json`. For example, a minimal declaration
-for one build is:
-
-```json
-{
-  "id": "example.course",
-  "name": "Terrain Course",
-  "version": "1.0.0",
-  "new_maps": {
-    "course": {
-      "name": "Terrain Course",
-      "builds": [{
-        "world": "/Game/Mods/example_course/Maps/Area005_P",
-        "scene": "/Game/Mods/example_course/Maps/SD_Area005.SD_Area005"
-      }]
-    }
-  }
-}
-```
-
-Use the paths from your own mod's content folder in place of `example_course`. `world` takes a
-package path, while `scene` takes an object path with the asset name after the dot. The game's
-first base and startup configuration belong in the level and scene, and the manifest names those
-built assets.
+**World Settings**. Rebuild lighting from Unreal's **Build** menu, then save every level and its
+build data.
 
 ## Export
 
 <Steps>
 
-1. Open **Kadan > Mods and export** and choose your mod.
-2. Add the map, scene, or their folder from the Content Browser to your mod's selection. Kadan
-   follows those roots and includes the assets they require.
-3. Read What ships. If the independent-world route is refused,
-   stop there. Changing IDs or renaming cooked files does not complete its missing lifecycle.
-   Keep the refusal when reporting the authoring gap.
-4. Click **Export mod**. Your output should contain the mod's `romfs` folder, its manifest and
-   supporting files, and the packed content for the new area.
+1. Fill in the level's form. For an area, see [New maps](/guides/export/#new-maps). For a
+   stage, see [Dandori stages](/guides/export/#dandori-stages).
+2. Open **Kadan > Mods and export**, choose your mod and add the form to its selection. Kadan
+   includes the level and the sublevels it streams.
+3. Read What ships, then click **Export mod**.
 
 </Steps>
 
-See [Export a mod](/guides/export/) for What ships and where mods go.
+Kadan writes the area under `new_maps` and a stage under `new_stages` in your mod's `mod.json`, with
+the scene, placement counts and the quest that opens an area. See
+[Export a mod](/guides/export/) for the output folders.
 
 ## Testing
 
-When an independent-world build is admitted, use the following checks.
-
 [Install Tsuchi](https://tsuchi.jpasqui.dev/players/install-tsuchi/) and
 [install your exported mod](https://tsuchi.jpasqui.dev/players/install-a-mod/), then start the
-game. The new area should appear in the story's area list with the name you gave it. Travel there
-and check that the player arrives at the first base.
-
-Walk around the map, send Pikmin over ramps and around obstacles, and check the lighting, radar,
-and placements. Save and reload, then leave and return to make sure the map and its progress
-load again. Try the mod beside another new-area mod to check its build assignments.
+game. Once the quest your area waits for has ended, the area appears in the story's area list.
+Travel there and check that the player arrives at the base. Walk around, send Pikmin over ramps
+and around obstacles, then save, reload, leave and return.
 
 If the area doesn't appear or load, check the mod list's reason and
-[Tsuchi's log](https://tsuchi.jpasqui.dev/develop/logs/). A missing world or scene, mismatched area
-names, or occupied build slots should give a reason. For editor problems, check
+[Tsuchi's log](https://tsuchi.jpasqui.dev/develop/logs/). For editor problems, check
 [Troubleshooting](/guides/troubleshooting/) and [Report a problem](/guides/get-help/).
 
 ## Progress
 
-Once Tsuchi reserves an area number for the player's story, that number stays with the map,
-including when its mod is removed. Preparing the area list can reserve it before the first
-visit. Keep a build for that assigned number in later releases, so reinstalling the mod restores
-the player's progress. The assignment covers the player's save slots.
+Once Tsuchi gives your area a number in the player's story, that number stays with the area,
+including when its mod is removed, so reinstalling the mod restores the player's progress.
 
 End the day before removing the map mod. If a save made inside your area loads without the mod,
 the game returns to the title screen and leaves the save untouched. Reinstalling the mod lets

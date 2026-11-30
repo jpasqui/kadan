@@ -230,21 +230,187 @@ in that mod so your export refers to its content through the dependency.
 ## New maps
 
 :::caution[WIP]
-Independent-world gameplay remains refused while its save and travel lifecycle is unqualified.
-The configuration below describes intended authoring and does not establish export admission.
+Kadan exports a new area, but no exported area has been played in the game yet. The area opens in
+the game only once a quest unlocks it. Kadan writes that quest, and Tsuchi adds it on game version
+1.1.1 only.
 :::
 
-Follow [Create a map](/guides/create-a-map/) for the intended setup and its current limits.
+Make the area with **Kadan > New level > New area**, as [Create a map](/guides/create-a-map/)
+shows. It makes the level and its **New area** form. You can also make the form yourself: right-click
+in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 
-To make a new area, create its levels and scene data in your mod's content folder, then set the
-area's name and its preview and radar textures. Keep the scene's placement counts consistent with
-the objects in the map, and build the map's
-[lighting and navigation](/guides/create-a-map/#lighting-and-navigation) from Unreal's **Build**
-menu.
+- **Short name**: a lowercase ID for the area, such as `course`. Other mods and `story.travel` name the
+  area by your mod's ID and this one, such as `example.course:course`.
+- **Display name**: the name the area list and travel screens show.
+- **Level**: the area's level, named for one number the game has no area of: `Area005_P`,
+  `Area007_P`, `Area008_P`, `Area009_P`, or `Area013_P` to `Area031_P`. Name each sublevel so it
+  contains the area's name, such as `Area005_Ground`. When another added area already has that
+  number, Tsuchi gives yours another one as the game loads it, so you build it only once. Build each
+  area of your mod for a different number.
+- **Preview** and **Radar**: the area list's picture, and the radar's picture with its size and place.
+- **Pikmin**, **Treasures**, **Castaways** and **Flarlic**: what the area list shows. Leave a total at
+  -1 to leave it out.
+- **Message**: Collin's line beside the area in the Explore list before the player's first visit, up
+  to 600 characters. The game's panel doesn't wrap text, so Kadan breaks it into lines of about 45
+  characters, as the game's own lines are. It needs the area in Explore. An area with night
+  expeditions gets Yonny's shared night lines by itself.
+- **Explore** and **Olimar**: the expedition menus that offer the area.
+- **Opens after**: the game's quest whose end opens the area. The game's second area opens after
+  `Main_02_Kira_Child_01`. Kadan writes a quest for your area that waits for this one, a copy of the
+  game's `UnlockArea002`, and adds it to `DT_QuestEtc` in `mod.json`'s `tables`.
+- **Unlocked from the start**: the area's first base is open from the start, so the area is listed at
+  once without waiting for the quest. It's off by default. A save that already has the area keeps
+  its state.
+- **Nights** and **Camp name**: the area's Night Expeditions, and its first base's name in their list.
+  See [Night Expeditions](#night-expeditions).
 
-The intended layout provides builds for one to four free area slots, with matching Tsuchi
-registration and a first base. Slot assignment, saved progress, and appearance in the story's
-area list still need lifecycle qualification before Kadan can admit independent-world exports.
+You don't make the scene data or placement counts yourself. Kadan makes `SD_Area005` and its counts
+when you export. The counts are what the game measures the area's exploration
+against. Kadan counts what you placed in the level: treasures, castaways, Onion items, gold nugget
+and bridge stations, creatures, and the treasures that a creature or an object always drops. A drop
+that may not come isn't counted. Kadan leaves holes uncounted. When the export ends, it lists
+the level's counts. Treasures you add to one of the game's own maps don't count toward its
+exploration, as the game's totals for that map stay as they are. Add the area to your mod's
+selection. Kadan includes its level and the sublevels it streams, and [What ships](#what-ships) says what
+to change.
+
+### Night Expeditions
+
+:::caution[WIP]
+Kadan exports an area's Night Expeditions, but no exported night has been played in the game yet.
+:::
+
+Add one to three **Nights** to your **New area** form. They start at the area's first base. For each, set:
+
+- **Starting Pikmin**: the Pikmin the player starts with, up to 100 in all. A new night starts with
+  ten Glow Pikmin, as most of the game's own do.
+- **Difficulty**: the difficulty the list shows, from 0 to 5.
+- **Max points**: the most points the night can give. The game's own nights give 250 or 500, and its
+  story quests add up the points of every unlocked night.
+
+**Camp name** is the first base's name in the Night Expedition list. Leave it empty to use the area's name.
+
+**Kadan > New level > New area with a Night Expedition** makes an area that has a night, a Lumiknoll
+(`GWasurenagusa`) and four glow sources (`GHikariStation`). To add them to an area you already have,
+open its level, choose the same kind under **Kadan > Set up level**, then add the night to its form.
+Kadan can't export a changed **Wasurenagusa ID** on a Lumiknoll yet, so each one keeps its default.
+
+Kadan sorts your gameplay objects by their sublevel's name:
+
+| Sublevel | Example | When its objects are there |
+| --- | --- | --- |
+| Has `_Night` in its name | `Area005_Objects_Night` | At night |
+| Has `_Day` in its name | `Area005_Objects_Day` | By day |
+| Any other | `Area005_Objects` | By day and at night |
+
+Put your Lumiknolls and the night's creatures in a `_Night` sublevel, and keep the base in one without
+`_Day` or `_Night`, so the night has it too. A night's objects come back every night and don't count
+toward the area's exploration. This sorting only covers gameplay objects. Scenery in a `_Night`
+sublevel still ships with your level.
+
+For now, Tsuchi only runs areas with nights at numbers 5, 7, 8 and 9. If you build yours for another
+number, Tsuchi gives it one of those. Up to four areas with nights can run at once, counting those of
+other mods.
+
+:::caution
+Decide whether your area has nights before you release it. Tsuchi may have given the area a number
+from 13 to 31, even if you built it for 5, 7, 8 or 9. If you add nights later, the area won't load for
+players whose save has progress in it under one of those numbers.
+:::
+
+If your area is in Explore, its nights open after the player visits it by day and opens the base. If it's only
+for nights, turn off **Explore** and **Olimar**, and its nights open once its first base does.
+
+## Dandori stages
+
+:::caution[WIP]
+Kadan exports a Dandori stage, but no exported stage has been played in the game yet. Gameplay
+objects stay in the stage's level, and that hasn't been checked in the game either.
+:::
+
+To add a stage to Jin's Dandori Challenge, Corgwin's Dandori Battle or the title screen's Dandori
+Battle, right-click in your mod's content folder and choose **Miscellaneous > Dandori stage**. Fill in:
+
+- **Menu**: the menu the stage joins.
+- **Short name**: a lowercase ID for the stage, such as `riverbank`.
+- **Display name**: the name the menu shows.
+- **Level**: your stage's persistent level, named with `_P` at the end, such as `Riverbank_P`. Name each
+  of its sublevels so it contains the level's name without `_P`, such as `Riverbank_Player`. The game
+  hides a stage's sublevels whose names don't.
+- **Starting Pikmin**: the Pikmin the player starts with. In a battle, the second player starts with
+  the same unless you give them other Pikmin.
+- **Recommended Pikmin**: the number the challenge menu recommends, or 0 for none.
+- **Difficulty**: the difficulty the menu shows, from 1 to 5.
+- **Description**: for a battle, the text under its name in Corgwin's or the title screen's list, up
+  to 600 characters. Jin's list shows none, so a challenge has no description.
+- **Pictures**: one to three textures of your mod's own for the stage's panel. With fewer than three,
+  they repeat. Leave it empty for no picture.
+- **Other Pikmin**: Pikmin types the player finds in the stage besides the ones they start with. The
+  menu shows the starting types and these, and suggests the starting types.
+- **Medals**: for a challenge, the score that earns each of the bronze, silver and gold medals. The
+  game's own challenges ask from 120 to 300 for gold. Leave all three at 0 to give the challenge no
+  medal scores of its own.
+
+Your level holds the stage's game rule and its clock, as the game's own stages do. **Kadan > New
+level** makes a stage's level with its rule, captain, base, a starter floor and navigation, and its
+**Dandori stage** form. For a level you made yourself, **Kadan > Set up level** adds what it lacks.
+To change how long the stage lasts, select the game rule actor and set **Minutes** and **Seconds**
+under **Game Settings**. A challenge or a Corgwin battle needs that clock, as its menu shows it, and
+a challenge's medals go to that game rule actor when you export. Jin and Corgwin list your stage once
+the player has won it, and a title-screen battle unlocks after the battle before it is won. Check
+**Unlocked from the start** in the stage's form to list it at once instead. It's off by default, and a
+save that already has the stage keeps its state.
+
+You don't make the stage's scene data, starting Pikmin table or menu row yourself. Kadan makes them
+when you export, from your form alone, and names them from your mod's ID and the stage's short name.
+
+Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
+streams, so you don't need to add those too. [What ships](#what-ships) says what to change. The stage's
+level isn't loaded by a game map, so you don't need to choose one for it.
+
+Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels. They
+ship inside the level. The game keeps no save of a stage, and Tsuchi gives placement lists only
+during the story, so a stage doesn't use one. Whether the game runs objects placed directly in the
+level hasn't been checked in the game yet.
+
+## New caves
+
+:::caution[WIP]
+Kadan makes and exports a cave, but no exported cave has been played in the game yet.
+:::
+
+A cave is one level for each floor, from the top down, and an entrance that leads into it.
+
+1. Choose **Kadan > New level > New cave**, and set its ID and its number of floors, from 1 to 16.
+   Kadan makes a level for each floor, such as `Grotto_F00_P` and `Grotto_F01_P`, with the game's rule,
+   lighting, captain, ship and base, a starter floor and navigation. Each floor but the last has a
+   hole (`GDownPortal`), and the last has a way out (`GDungeonExit`). Kadan also makes the **New
+   cave** form that lists the floors, and opens the first floor.
+2. Place an entrance (`GMadoriRuins`) in one of your areas' Objects sublevel, or in a game map you
+   edit, and choose it as the form's **Entrance**.
+
+For a floor you made yourself, open it and choose its kind under **Kadan > Set up level**. To make the
+form yourself, right-click in your mod's content folder and choose **Miscellaneous > New cave**. The
+form has:
+
+- **Short name**: a lowercase ID for the cave, such as `hollow`.
+- **Display name**: the name the cave screen and the results show.
+- **Floors**: the floors' levels, from the top down, one to sixteen.
+- **Entrance**: the entrance you placed. Export points it at the first floor and each floor's holes
+  at the next floor, so you don't set where they lead yourself.
+- **Area**: one of your mod's new areas, whose story record keeps the cave's, up to seven caves
+  each. Leave it empty to keep the cave's record in the Rescue Command Post.
+- **Pikmin shown** and **Pikmin found here**: the Pikmin types the cave screen shows for the cave, and
+  the ones it marks as found there.
+- **Dark**: the cave screen shows the cave as dark.
+- **Pictures**: one to three textures of your mod's own for the top of the cave screen. With fewer
+  than three, they repeat.
+
+Add the cave to your mod's selection. Kadan includes the floors and the sublevels they stream.
+Gameplay objects on a floor go into the floor's own placement list, as an area's do, so the game
+saves what becomes of them. When the export ends, it lists what each floor counts for the cave. The
+cave screen's treasures and castaways for each floor are what you placed on it.
+What ships tells you about a floor but the last with no hole, and a last floor with one.
 
 ## Lighting and navigation
 
@@ -315,11 +481,20 @@ game loads it when it starts. Your assets ship at their paths. Each game map or 
 edited ships whole at the game's path, so another mod that edits the same map or table replaces
 yours.
 
-Some parts of a mod need Tsuchi. With this option on, What ships lists them as things that can't ship:
+Everything in your mod ships. Some parts of it do nothing in the game without Tsuchi, and the
+Output Log names each of them when you review and export:
 
 - New treasure and creature kinds. Tsuchi gives them their IDs and keeps them in the save.
 - Your own sounds. They play through the sound bank that Tsuchi loads.
-- Directional light functions. Tsuchi keeps a shadow channel for them.
+- Directional light functions. Tsuchi keeps a shadow channel for them, so they may not draw as
+  they do in the editor.
+- New areas. The game's list of areas is fixed in its code, and only Tsuchi adds to it.
+- New caves. Tsuchi gives the game a new cave's scenes, its record in the story and its screen entry.
+- New Dandori stages. The game finds its scenes through its own list of the files it shipped with,
+  which a mod's files aren't in, so only Tsuchi gives it a new stage's scenes.
+
+To replace one of the game's areas or stages instead, [edit its map](/guides/edit-a-map/). The
+edited level ships whole at the game's path, without Tsuchi.
 
 If you add a mesh to an edited level, or move or remove one of the game's lit objects, Kadan
 rebakes the map's lighting with the level as you left it, and the level ships with its new

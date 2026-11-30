@@ -69,16 +69,31 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
         return false;
     Out.Creator = P4ReviewCreatorSelection(Request.Mod, Out.Selection, OpenMap, &Out.Inventory,
         &Request.OtherPackageClaims, Request.ExtractedGameDirectory);
-    // What only Tsuchi does, told at Review when the mod is cooked for the game without it.
+    // What only Tsuchi does, told when the mod is cooked for the game without it. Without Tsuchi the mod is plain
+    // game files: everything ships as the engine cooks it, and nothing here stops the export.
     if (Request.Native)
         for (const FP4ExportSelectionRow& Row : Out.Creator.Rows)
         {
             if (Row.AssetClass == TEXT("P4AddedContent"))
-                Out.Creator.Blockers.Add(Row.Package + TEXT(": a new treasure or creature kind needs Tsuchi, which gives "
-                                                            "it its identity. Export this mod for Tsuchi, or remove it."));
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the new treasure or creature kind ships, but the game "
+                                                               "has no kind of it without Tsuchi, which gives it its identity."));
             else if (Row.AssetClass == TEXT("SoundWave"))
-                Out.Creator.Blockers.Add(Row.Package + TEXT(": your sounds play through the sound bank Tsuchi loads. "
-                                                            "Export this mod for Tsuchi, or remove the sound."));
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the sound ships, but it plays only through the sound bank "
+                                                               "Tsuchi loads."));
+            // The game's list of areas is fixed in its code, so only Tsuchi adds one (core/new_area.md).
+            else if (Row.AssetClass == TEXT("P4NewArea"))
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the area's levels and scene ship, but the game lists "
+                                                               "no new area without Tsuchi. To replace one of the game's "
+                                                               "areas, import its map and edit it."));
+            // The game finds scenes only through its asset registry, which a mod's container is not in
+            // (core/dandori_stage.md).
+            else if (Row.AssetClass == TEXT("P4NewCave"))
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the cave's levels and scenes ship, but the game finds "
+                                                               "no new scene without Tsuchi, and keeps no record of a new cave."));
+            else if (Row.AssetClass == TEXT("P4DandoriStage"))
+                Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the stage's levels and scenes ship, but the game finds "
+                                                               "no new scene without Tsuchi. To replace one of the game's "
+                                                               "stages, import its map and edit it."));
         }
     const bool CreatorLevel = Out.Creator.Rows.ContainsByPredicate([](const FP4ExportSelectionRow& Row)
         { return Row.Disposition == EP4ExportDisposition::CreatorPackage && Row.AssetClass == TEXT("World"); });
@@ -122,5 +137,7 @@ bool P4KadanExportMod(FP4ExportModRequest Request, UWorld* OpenMap, FP4ExportMod
                                               : TEXT("Resolve the export review before continuing.");
         return false;
     }
-    return P4ExportMod(Request, Out, Error);
+    const bool Exported = P4ExportMod(Request, Out, Error);
+    Out.Told.Insert(Review.Creator.NeedsTsuchi, 0);
+    return Exported;
 }

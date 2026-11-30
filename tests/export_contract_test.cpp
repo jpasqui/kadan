@@ -144,6 +144,26 @@ int main(int Count, char** Args) {
         CHECK(!FrameworkFiles(Mod, std::vector<MapEdit>{First, Second}, Written, Error)); CHECK(Written == Saved);
         CHECK(!FrameworkFiles(Mod, std::vector<MapEdit>{}, Written, Error)); CHECK(Written == Saved);
     }
+    {
+        // A map's entry for the night beside its own: both give the same shared list, and each its own besides.
+        MapEdit Day; Day.Package = "/Game/Folder/Area005_P";
+        Day.Placements = {Naming.Root + "/Placements/Area005_P_Objects", Naming.Root + "/Placements/Area005_P_Objects_Day"};
+        MapEdit Night; Night.Package = Day.Package; Night.Mode = "night";
+        Night.Placements = {Naming.Root + "/Placements/Area005_P_Objects", Naming.Root + "/Placements/Area005_P_Objects_Night"};
+        std::map<std::string,std::string> Written;
+        CHECK(FrameworkFiles(Mod, std::vector<MapEdit>{Day, Night}, Written, Error));
+        CHECK(Written.size() == 1);
+        const std::string& Json = Written["mod.json"];
+        CHECK(Json.find("{\"map\":\"/Game/Folder/Area005_P\",\"placements\":[") != std::string::npos);
+        CHECK(Json.find("{\"map\":\"/Game/Folder/Area005_P\",\"mode\":\"night\",\"placements\":[") != std::string::npos);
+        const auto Saved = Written;
+        CHECK(!FrameworkFiles(Mod, std::vector<MapEdit>{Night, Night}, Written, Error)); CHECK(Written == Saved);
+        MapEdit Wrong = Night; Wrong.Mode = "dusk"; CHECK(!FrameworkFiles(Mod, Wrong, Written, Error));
+        Wrong = Night; Wrong.Navigation = true; CHECK(!FrameworkFiles(Mod, Wrong, Written, Error));
+        Wrong = Night; Wrong.Placements.clear(); CHECK(!FrameworkFiles(Mod, Wrong, Written, Error));
+        Wrong = Night; Wrong.Levels = {Naming.Root + "/Mine"}; CHECK(!FrameworkFiles(Mod, Wrong, Written, Error));
+        CHECK(Written == Saved);
+    }
     CHECK(!PackageName("/Game/Foo/../Other")); CHECK(!PackageName("/Game/Foo/"));
     CHECK(AdmitPackage("/Game/Mods/Mine", false, nullptr, Error));
     CHECK(!CheckPackageInventory({{"/Game/Mods/Mine",false,nullptr}}, false, Error));

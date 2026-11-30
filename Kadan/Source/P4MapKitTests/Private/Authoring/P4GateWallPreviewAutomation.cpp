@@ -4,10 +4,11 @@
 #include "P4NativeConstructionPreview.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Containers/Ticker.h"
 #include "Engine/StaticMesh.h"
 
-// A gate of Cave002_F00 drawn by the gate wall preview: its pieces are the ones the game's editor saved in the
-// level for its length, and a new length gives the pieces, far side, boxes and inside collision the game builds.
+// Cave002's gate draws the two pieces specified by its saved length. Edits redraw the pieces, far side, boxes
+// and inside collision, and suspending the preview restores the imported component values.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4GateWallPreviewTest, "P4MapKit.Editor.GateWallPreviewCave002",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FP4GateWallPreviewTest::RunTest(const FString&)
@@ -141,6 +142,8 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
         LaterAt = Later->GetRelativeLocation();
         LaterExtent = Later->GetUnscaledBoxExtent();
         InsideScale = Inside->GetRelativeScale3D();
+        TestTrue(TEXT("suspending the preview preserves the gate's authored helper visibility"),
+            Nav->GetVisibleFlag() && Later->GetVisibleFlag());
         TestTrue(TEXT("the preview's pieces are out while the previews are"), P4GateWallPreviewPieces(Gate).Num() == 0);
     }
     // At this length the game builds two width-two pieces and stretches the inside collision over five units.
@@ -237,6 +240,44 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
     for (UStaticMeshComponent* Piece : P4GateWallPreviewPieces(Gate))
         Restored.Add(Describe(Piece));
     Same(Sorted(MoveTemp(Restored)), Drawn, TEXT("the saved length draws the original preview again"));
+
+    const auto InsideMesh = [&]() -> UStaticMeshComponent*
+    {
+        TInlineComponentArray<UStaticMeshComponent*> Meshes(Gate);
+        UStaticMeshComponent* const* Inside = Meshes.FindByPredicate([](UStaticMeshComponent* Mesh)
+        {
+            return Mesh && Mesh->GetName().Contains(TEXT("Mesh_Inside_00"));
+        });
+        return Inside ? *Inside : nullptr;
+    };
+    FBoolProperty* ReceivesDecals = FindFProperty<FBoolProperty>(UPrimitiveComponent::StaticClass(), TEXT("bReceivesDecals"));
+    UStaticMeshComponent* Inside = InsideMesh();
+    if (!TestTrue(TEXT("the gate has an editable inside mesh"), Inside && ReceivesDecals))
+        return false;
+    const bool bSavedReceivesDecals = Inside->bReceivesDecals;
+    const auto SetTemplateDecals = [&](bool bReceivesDecals)
+    {
+        UStaticMeshComponent* Mesh = InsideMesh();
+        if (!Mesh)
+            return false;
+        FEditPropertyChain Chain;
+        Chain.AddHead(ReceivesDecals);
+        static_cast<UObject*>(Mesh)->PreEditChange(Chain);
+        ReceivesDecals->SetPropertyValue_InContainer(Mesh, bReceivesDecals);
+        FPropertyChangedEvent Event(ReceivesDecals, EPropertyChangeType::ValueSet);
+        FPropertyChangedChainEvent ChainEvent(Chain, Event);
+        Mesh->PostEditChangeChainProperty(ChainEvent);
+        FTicker::GetCoreTicker().Tick(0.f);
+        const TArray<UStaticMeshComponent*> Pieces = P4GateWallPreviewPieces(Gate);
+        return Pieces.Num() == Drawn.Num() && !Pieces.ContainsByPredicate([&](UStaticMeshComponent* Piece)
+        {
+            return Piece->bReceivesDecals != bReceivesDecals;
+        });
+    };
+    // Editing a component can replace it and remove the preview pieces during construction.
+    TestTrue(TEXT("a template component edit redraws the gate with the changed setting"),
+        SetTemplateDecals(!bSavedReceivesDecals));
+    TestTrue(TEXT("restoring the component setting redraws the gate again"), SetTemplateDecals(bSavedReceivesDecals));
     return true;
 }
 #endif

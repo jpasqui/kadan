@@ -23,6 +23,12 @@
 //    physics component's X, keeping Y and Z; the one tagged Col_Ground takes its scale and place. The far side's
 //    collision (tag Col_OutsideR) takes the far side mesh's place.
 //
+//  - The ground mesh (tag FixedGroundMesh) ends at X = C as well, keeping Y and Z and its scale, while its collision
+//    (tag Col_FixedGround) stays where it is. This one is from the game alone: a dirt gate (GVarGateSoft) placed
+//    with AddWallNum 2 and 5 had the mesh at 57.5 and 95 on 1.1.1 (2026-11-29). The AI's pass keeps the tagged
+//    mesh (at 0x150 of its parameters); the code that moves it has not been read, and no other gate class was
+//    looked at. The levels the game's editor saved do not hold the move.
+//
 // These match every gate of the game's cave levels (the pieces the game's editor saved, for AddWallNum 2 to 15).
 // bUseHigherNavBox is used by none of them; its numbers come from the code alone (the up vector, taken as Z).
 #include <string>

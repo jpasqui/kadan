@@ -1,4 +1,7 @@
 #include "P4KadanCreatorReview.h"
+#include "P4DandoriStage.h"
+#include "P4NewArea.h"
+#include "P4NewCave.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportDriver.h"
@@ -32,9 +35,10 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
     for (const FP4ExportSelectionRow& Row : Preview.Rows)
         if (Row.Disposition == EP4ExportDisposition::CreatorPackage)
         {
-            const UP4AddedContent* Definition = Cast<UP4AddedContent>(
-                LoadObject<UObject>(nullptr, *P4ObjectPathOf(Row.Package)));
-            if (!Definition)
+            // Declarations are written into the manifest, not cooked: their own references are not followed.
+            const UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Row.Package));
+            if (!Cast<UP4AddedContent>(Asset) && !Cast<UP4NewArea>(Asset) && !Cast<UP4DandoriStage>(Asset) &&
+                !Cast<UP4NewCave>(Asset))
                 CreatorReferences.Packages.AddUnique(Row.Package);
         }
     TArray<FP4ExportMapGroup> Groups;
@@ -53,6 +57,15 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
                 UP4AuthoringTools::NativeWorldStreamingGraph(OpenMap, Names.PackageRoot + TEXT("/ExportValidation")),
                 MapGraph);
     }
+    FP4ModNames ModNames;
+    FString NamesError;
+    const bool HaveNames = P4ModDerivedNames(Mod, ModNames, NamesError);
+    const auto DestinationLevel = [&](const UWorld* World)
+    {
+        return HaveNames && World &&
+            (P4IsDandoriStageLevel(World, ModNames.PackageRoot) || P4IsNewAreaLevel(World, ModNames.PackageRoot) ||
+                P4IsNewCaveLevel(World, ModNames.PackageRoot));
+    };
     for (FP4ExportSelectionRow& Row : Result.Rows)
     {
         if (Row.Disposition == EP4ExportDisposition::UnchangedGame)
@@ -82,6 +95,9 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
                 Row.Reason = TEXT("Your material instance is included.");
             else if (Availability.Route == EP4ExportAssetRoute::CreatorMaterial)
                 Row.Reason = TEXT("Your material and its shader archive are included.");
+            else if (Availability.Route == EP4ExportAssetRoute::CreatorLevel && DestinationLevel(Cast<UWorld>(Asset)))
+                // A new area's or a Dandori stage's level ships whole, on its own: no game map loads it.
+                Row.Reason = Availability.Reason;
             else if (Availability.Route == EP4ExportAssetRoute::CreatorLevel)
             {
                 if (Inventory && (!OpenMap || !Inventory->Contains(FName(*OpenMap->GetOutermost()->GetName()))))
@@ -103,7 +119,9 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
             else if (Availability.Route == EP4ExportAssetRoute::CreatorBlueprint)
                 Row.Reason = TEXT("Your new Blueprint child class is included.");
             else if (Availability.Route == EP4ExportAssetRoute::CreatorContent)
-                Row.Reason = TEXT("Your new treasure or creature is declared in the manifest.");
+                Row.Reason = Cast<UP4NewArea>(Asset) || Cast<UP4DandoriStage>(Asset) || Cast<UP4NewCave>(Asset)
+                    ? Availability.Reason
+                    : FString(TEXT("Your new treasure or creature is declared in the manifest."));
             else
                 Why = Availability.Reason;
         }

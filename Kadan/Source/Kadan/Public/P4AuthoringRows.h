@@ -139,6 +139,19 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Kadan")
     static bool NativeKadanProjectReady();
 
+    /** The Kadan menu's New level, for scripts. Kind: 0 area, 1 Dandori Challenge, 2 Corgwin battle, 3 title-screen battle, 4 area with a Night Expedition, 5 cave (Floors is its number of floors, 1 to 16). Opens the new level, or a cave's first floor, in the editor. Returns JSON: valid, error, world, sublevels, floors, form, added, problems. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeNewLevel(int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation = true, int32 Floors = 2);
+    /** The Kadan menu's Set up level on the level open in the editor, for scripts. Kind as for NativeNewLevel, where 5 is a cave's floor with a hole to the next, and 6 a cave's last floor. Returns JSON as NativeNewLevel. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeSetUpLevel(int32 Kind, bool BuildNavigation = true);
+    /** Place an actor of a class in the open level's sublevel whose name ends with _Part (the level itself for an empty Part) and save that level, without the editor's viewport. Returns the actor's path, or empty. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativePlaceInLevel(const FString& ClassPath, const FString& Part, FVector Location, float Yaw);
+    /** The Details panel's ground type for a mesh the creator added, for scripts: gives the actor's mesh the game's terrain collision of the named type (Soil, or a type of an imported game level). Returns empty, or what stopped it. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeSetGroundType(AActor* Actor, const FString& Type);
+
     /** The Content Browser's Replace with my own file action, for repeatable editor workflows. Leaves the replacement unsaved. */
     UFUNCTION(BlueprintCallable, Category = "Kadan")
     static UObject* NativeReplaceGameAsset(UObject* Asset, const FString& File, FString& Error);

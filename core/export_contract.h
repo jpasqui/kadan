@@ -41,6 +41,9 @@ struct PlacementEdit {
 };
 struct MapEdit {
     std::string Package;
+    // When the entry applies: "night" for Night Expeditions. Empty writes no mode, which Tsuchi takes as the daytime
+    // story for placement lists and as always for ground. An entry with a mode holds placement lists only.
+    std::string Mode;
     std::vector<std::string> Levels;
     // Placement lists of the mod's own (ActorPlacementInfoAsset packages) the framework gives the map.
     std::vector<std::string> Placements;
@@ -169,6 +172,11 @@ inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Ent
     std::map<std::string,std::string>& Files, std::string& Error, const std::string& FileStem = {}) {
     // Build privately. A failed conversion never returns half a manifest.
     if (!Validate(Mod, Error) || !PackageName(Map.Package)) { Error = "Invalid mod descriptor or map package"; return false; }
+    if (!Map.Mode.empty() && (Map.Mode != "night" || Map.Placements.empty() || !Map.Levels.empty() || !Map.Changes.empty() ||
+            !Map.PlacementChanges.empty() || Map.Navigation)) {
+        Error = "A map entry for the night holds placement lists only";
+        return false;
+    }
     Names Naming; if (!DerivedNames(Mod, Naming, Error)) return false;
     // A creator's level ships at the path it has (Tsuchi loads any package path), except in Kadan's live preview folder.
     std::vector<std::string> SeenLevels;
@@ -299,6 +307,7 @@ inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Ent
     const auto Leaf = FileStem.empty() ? Map.Package.substr(Map.Package.rfind('/') + 1) : FileStem;
     if (!Plain(Leaf)) { Error = "Invalid map output name"; return false; }
     std::string Candidate = "{\"map\":" + Quote(Map.Package);
+    if (!Map.Mode.empty()) Candidate += ",\"mode\":" + Quote(Map.Mode);
     if (!Map.Levels.empty()) Candidate += ",\"levels\":" + StringList(Map.Levels);
     if (!Map.Placements.empty()) Candidate += ",\"placements\":" + StringList(Map.Placements);
     if (!RowChanges.empty()) Candidate += ",\"placement_changes\":{" + RowChanges + '}';
@@ -317,6 +326,7 @@ inline bool FrameworkFiles(const Descriptor& Mod, const std::vector<MapEdit>& Ma
         const auto& Map = Maps[Index];
         std::string Key = Map.Package;
         for (char& C : Key) if (C >= 'A' && C <= 'Z') C = char(C + 'a' - 'A');
+        Key += '\n' + Map.Mode; // a map can have an entry for the night beside its own
         if (std::find(Seen.begin(), Seen.end(), Key) != Seen.end()) { Error = "An edited map is selected twice"; return false; }
         Seen.push_back(Key);
         // Multi-map outputs have disjoint filenames even when two maps have the same asset name.

@@ -3,6 +3,10 @@
 
 class AActor;
 class UStaticMeshComponent;
+// This engine mesh is in the game's asset registry and has simple box collision.
+inline constexpr TCHAR P4TerrainCubePath[] = TEXT("/Engine/BasicShapes/Cube.Cube");
+// The game's terrain tag for soil, which New level's starter floor has.
+inline constexpr uint32 P4SoilGroundTag = 0x80400022u;
 struct KADAN_API FP4GroundType
 {
     FString Name;

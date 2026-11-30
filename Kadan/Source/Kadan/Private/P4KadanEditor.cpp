@@ -1,5 +1,6 @@
 #include "P4KadanPanel.h"
 #include "P4KadanGroundMenu.h"
+#include "P4NewLevel.h"
 namespace P4KadanEditorPrivate
 {
 const FName TabName(TEXT("Kadan"));
@@ -64,6 +65,7 @@ void BuildMenu(FMenuBuilder &Menu)
                       Label(TEXT("Manage the project's mods and review what each ships.")),
                       FSlateIcon(),
                       FUIAction(FExecuteAction::CreateStatic(&Open, 1)));
+    P4NewLevelMenu(Menu);
     Menu.AddMenuEntry(Label(TEXT("Game connection")),
                       Label(TEXT("Talk to the game running in Eden with the Dev Server mod.")),
                       FSlateIcon(),

@@ -113,8 +113,7 @@ void P4KadanProgressOperation(TFunction<void()> Work)
                             return FText::FromString(
                                 !State->CanCancel ? TEXT("Publication is in progress. Wait for it to finish.")
                                 : State->Canceled ? TEXT("Canceling. Kadan stops after the step it is on.")
-                                                  : TEXT("Cancel stops the export after the step it is on. Your "
-                                                         "earlier export stays as it was."));
+                                                  : TEXT(""));
                         })] +
                     SVerticalBox::Slot()
                         .AutoHeight()

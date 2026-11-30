@@ -29,6 +29,7 @@
 #include "P4ExportReadbackContext.h"
 #include "P4MapKitCore/export_contract.h"
 #include "P4MapKitCore/export_package.h"
+#include "P4MapKitCore/explore_counts.h"
 #include "P4NativeHash.h"
 #include "P4OriginalRecord.h"
 #include "P4CreatorSource.h"
@@ -40,6 +41,14 @@
 #include "P4LightCookDefaults.h"
 #include "P4TableExport.h"
 #include "P4AddedContent.h"
+#include "P4DandoriStage.h"
+#include "P4DandoriStageAssets.h"
+#include "P4NewArea.h"
+#include "P4GeneratedScene.h"
+#include "P4NewAreaAssets.h"
+#include "P4NewCave.h"
+#include "P4NewCaveAssets.h"
+#include "P4GamePreviewTemplate.h"
 #include "P4TextureCookProof.h"
 #include "P4CreatorSource.h"
 #include "P4NativeCustomCompilerBridge.h"
@@ -212,6 +221,26 @@ private:
     bool ExportAddedLevels();
     bool BuildLighting();
     bool CookPlacementLists();
+    // The scenes, counts and tables of the mod's Dandori stages and new areas, made in memory, then cooked
+    // (P4DandoriStageAssets.h, P4NewAreaAssets.h).
+    bool BuildDestinations();
+    // The mod's caves: their section and plans, their floors' levels, and their entrances and holes pointed at the
+    // floors (Portals). Run in ReadDeclarations, before any placement list is built.
+    bool ReadCaves(const TArray<const UP4NewCave*>& Caves);
+    // The gameplay objects of an area build's level and the sublevels it streams, put into a placement list in
+    // Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
+    // becomes of them in the save. The cooked level leaves them out; the saved level keeps them. A Dandori stage's
+    // stay in its level. With AtNight, an area with nights, there are up to three lists, by the levels' names
+    // (core/new_area.h, TimeOf): what is there by day and night, by day, and at night; AtNight gets how many objects
+    // only the night has. Counts gets what the first two make for exploration: the night's objects count for nothing,
+    // as the game's do. Any gets whether there is a list.
+    bool BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels, const FString& Folder,
+        TMap<FString, int32>& Counts, bool& Any, int32* AtNight = nullptr);
+    bool CookDestinations();
+    // The "maps" entries of those levels, after every other map's.
+    bool AddDestinationMaps();
+    // Whether every row of a placement list names a class the player's game or a declaration of this mod supplies.
+    bool PlacedClassesShip(const FP4PlacementList& Placements);
     bool CookOwnPackages();
     // The creator's cooked levels that none of the others streams: the ones the manifest names for the map.
     bool CreatorRootLevels(const TArray<FString>& Levels, TArray<FString>& Roots);
@@ -234,6 +263,44 @@ private:
     TSharedRef<FJsonObject> Content = MakeShared<FJsonObject>();
     TSet<FString> ContentClasses;
     TArray<FString> ContentDefinitions;
+    // The mod's Dandori stages: their forms, plans and levels, the "new_stages" section, and what export made.
+    // StageDefinitions holds the area and cave forms too, and DestinationLevels the levels of all three, shipped whole.
+    TArray<FString> StageDefinitions;
+    TArray<const UP4DandoriStage*> StageForms;
+    TArray<FP4DandoriStagePlan> StagePlans;
+    TSet<FString> DestinationLevels;
+    // Of those, the levels the game opens as maps: a stage's, an area build's and a cave floor's own level. Each
+    // brings the navigation Pikmin walk by (P4LevelGameNavigation).
+    TSet<FString> DestinationWorlds;
+    FString NewStages;
+    TArray<TUniquePtr<FP4DandoriStageAssets>> StageAssets;
+    // The mod's new areas: their plans, the "new_maps" section and each build's generated scene and counts.
+    TArray<FP4NewAreaPlan> AreaPlans;
+    FString NewMaps;
+    TArray<TUniquePtr<FP4NewAreaAssets>> AreaAssets;
+    // The mod's new caves: their plans, the "new_caves" section and each cave's generated scenes, counts and menu row.
+    // Their floors' levels are in DestinationLevels. Portals holds the cave's entrance and each floor's holes pointed at
+    // the floors' keys for the length of the run (FP4PointPortals), so every placement list and cooked level names them.
+    TArray<FP4NewCavePlan> CavePlans;
+    FString NewCaves;
+    TArray<TUniquePtr<FP4NewCaveAssets>> CaveAssets;
+    FP4PointPortals Portals;
+    TArray<FString> DestinationPackages;
+    // Each area or cave level with gameplay objects: the level's package and its placement lists' packages, for the
+    // story by day and for the night. A list of what is there at both is in both.
+    struct FDestinationPlacements
+    {
+        FString World;
+        TArray<FString> Day, Night;
+    };
+    TArray<FDestinationPlacements> DestinationPlacements;
+    // The gameplay objects each of those levels and sublevels leaves out of its cooked copy, by level package.
+    TMap<FString, TArray<TWeakObjectPtr<AActor>>> LeftOutOfCook;
+    // By level package: an area's or a cave floor's own list of placement lists, which its World Settings name
+    // while that level is cooked (FP4NameOwnPlacementLists).
+    TMap<FString, TWeakObjectPtr<UObject>> OwnPlacementLists;
+    // By level package: a challenge's game rule and the medal table it names while that level is cooked.
+    TMap<FString, TPair<TWeakObjectPtr<AActor>, UObject*>> MedalTables;
     TArray<FP4ExportMapGroup> Groups;
     std::vector<P4MapKit::Export::MapEdit> Maps;
     TArray<P4Export::FLevelEdit> Edits;

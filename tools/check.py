@@ -24,15 +24,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CORE_TESTS = (
     'authoring_definitions_test.cpp', 'blueprint_import_identities_test.cpp', 'creator_lighting_recipe_test.cpp',
-    'creator_mesh_geometry_test.cpp',
+    'creator_mesh_geometry_test.cpp', 'dandori_stage_test.cpp', 'new_area_test.cpp', 'new_cave_test.cpp', 'cave_info_test.cpp', 'explore_counts_test.cpp',
+    'new_level_test.cpp',
     'cooked_name_sort_test.cpp', 'export_container_test.cpp', 'export_contract_test.cpp', 'export_package_test.cpp',
     'export_registry_test.cpp', 'game_builds_test.cpp', 'lighting_sun_test.cpp', 'lighting_registry_test.cpp',
     'material_source_complements_test.cpp', 'material_source_runtime_textures_test.cpp',
     'material_source_shadow_dispatch_test.cpp', 'material_source_shadow_factor_test.cpp',
     'material_source_shadow_span_test.cpp', 'mesh_collision_fidelity_test.cpp', 'mesh_nav_collision_test.cpp',
-    'native_custom_backend_archive_test.cpp', 'navigation_boundary_test.cpp', 'new_map_census_test.cpp',
+    'native_custom_backend_archive_test.cpp', 'navigation_boundary_test.cpp', 'navigation_cook_test.cpp',
+    'new_map_census_test.cpp',
     'ampere_encode_test.cpp', 'own_sage_payload_test.cpp',
-    'package_compare_test.cpp', 'package_index_test.cpp', 'physics_body_test.cpp', 'placement_params_test.cpp', 'quality_test.cpp', 'gate_wall_test.cpp',
+    'package_compare_test.cpp', 'package_index_test.cpp', 'physics_body_test.cpp', 'placement_params_test.cpp', 'quality_test.cpp', 'gate_wall_test.cpp', 'build_wall_test.cpp',
     'static_mesh_facts_test.cpp', 'table_edit_export_test.cpp',
 )
 # Tests that link the compiler, staged as the plugin builds it (tools/native_custom_backend_sources.py).

@@ -288,12 +288,13 @@ bool P4SetCreatorGroundType(AActor* Actor, const FP4GroundType& Type, FString& E
             Error = TEXT("Give the mesh material slots before choosing its ground type.");
             return false;
         }
-        if (!P4HasIntrinsicGameSource(Mesh) && !P4IsCreatorAsset(Mesh))
+        const bool Shapes = Mesh->BodySetup && Mesh->BodySetup->AggGeom.GetElementCount() > 0;
+        const bool TerrainCube = Shapes && Mesh->GetPathName() == P4TerrainCubePath;
+        if (!TerrainCube && !P4HasIntrinsicGameSource(Mesh) && !P4IsCreatorAsset(Mesh))
         {
             Error = TEXT("Import the surface mesh from your own source file first.");
             return false;
         }
-        const bool Shapes = Mesh->BodySetup && Mesh->BodySetup->AggGeom.GetElementCount() > 0;
         const bool Triangles = Mesh->ContainsPhysicsTriMeshData(false);
         const bool UsesTriangles = Mesh->BodySetup &&
             Mesh->BodySetup->GetCollisionTraceFlag() == CTF_UseComplexAsSimple;

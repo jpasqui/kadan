@@ -25,8 +25,9 @@ bool FP4ExportRun::WriteManifest()
         if (!Materials->Release(Error))
             return Fail(Error);
         if (Materials->HasDirectionalLightFunctions())
-            return Fail(TEXT("A directional light function needs Tsuchi, which keeps a shadow channel for it. Export "
-                             "this mod for Tsuchi, or use the light function on a spot or point light."));
+            Result.Told.Add(TEXT("A directional light function ships, but the game keeps a shadow channel for it only "
+                                 "with Tsuchi, so it may not draw as it does in the editor. Use it on a spot or point "
+                                 "light, or export this mod for Tsuchi."));
         Metadata = Prepared / TEXT("romfs/" P4_GAME_PROJECT "/Content/Paks");
         Result.Told.Add(TEXT("The mod is cooked for the game without Tsuchi: copy its romfs folder over the game's. "
                              "Edited levels keep the navigation they hold."));
@@ -71,7 +72,8 @@ bool FP4ExportRun::WriteManifest()
             }
             else if (Each && Each->Navigation.Kept)
                 Result.Told.Append(Each->Navigation.Told);
-            else
+            // A level of the mod's own has no navigation of the game's to keep: it ships what was built in it.
+            else if (!DestinationLevels.Contains(UTF8_TO_TCHAR(Maps[Index].Package.c_str())))
                 Result.Told.Add(FString::Printf(
                     TEXT("Nothing you changed is walked on or stands in the way, so %s keeps the game's navigation."),
                     *MapName));
@@ -97,24 +99,31 @@ bool FP4ExportRun::WriteManifest()
                     : FString::Printf(
                           TEXT("%d of your added static meshes have baked lighting from the game's own lights."),
                           Result.BakedActors.Num()));
-        for (const auto& List : PlacementLists)
-            if (List->Rows.Num())
-            {
-                const FP4PlacementList& Placements = *List;
-                int32 Changed = 0;
-                for (const FP4PlacementRow& Row : Placements.Rows)
-                    Changed += Row.Blobs.Num() ? 1 : 0;
-                Result.Told.Add(FString::Printf(
-                    TEXT(
-                        "%d gameplay objects are in the placement list %s, and the game saves what becomes of them. %d of them have options you changed."),
-                    Placements.Rows.Num(), *Placements.Package, Changed));
-            }
     }
     else
         Neutral["mod.json"] = "{\"id\":" + P4MapKit::Export::Quote(Mod.Id) +
             ",\"name\":" + P4MapKit::Export::Quote(Mod.Name) + ",\"version\":" + P4MapKit::Export::Quote(Mod.Version) +
             ",\"framework\":" + std::to_string(P4MapKit::Export::MinimumFrameworkApi) + "}";
-    if (Tables->Values.Num() || Content->Values.Num())
+    // What the placement lists hold, whether Tsuchi gives them or the level names its own.
+    for (const auto& List : PlacementLists)
+        if (List->Rows.Num())
+        {
+            const FP4PlacementList& Placements = *List;
+            int32 Changed = 0;
+            for (const FP4PlacementRow& Row : Placements.Rows)
+                Changed += Row.Blobs.Num() ? 1 : 0;
+            if (Placements.bOwn)
+                Result.Told.Add(FString::Printf(
+                    TEXT(
+                        "%d gameplay objects are in the level's own placement list %s. The game makes them as the level starts and saves what becomes of them. %d of them have options you changed."),
+                    Placements.Rows.Num(), *Placements.Package, Changed));
+            else
+                Result.Told.Add(FString::Printf(
+                    TEXT(
+                        "%d gameplay objects are in the placement list %s, and the game saves what becomes of them. %d of them have options you changed."),
+                    Placements.Rows.Num(), *Placements.Package, Changed));
+        }
+    if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty() || !NewMaps.IsEmpty() || !NewCaves.IsEmpty())
     {
         TSharedPtr<FJsonObject> Manifest;
         FString ManifestText = UTF8_TO_TCHAR(Neutral["mod.json"].c_str());
@@ -136,6 +145,27 @@ bool FP4ExportRun::WriteManifest()
             }
             Manifest->SetObjectField(TEXT("content"), ExistingContent);
         }
+        if (!NewMaps.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewMaps), Section) || !Section.IsValid())
+                return Fail(TEXT("The new areas could not be declared."));
+            Manifest->SetObjectField(TEXT("new_maps"), Section);
+        }
+        if (!NewStages.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewStages), Section) || !Section.IsValid())
+                return Fail(TEXT("The Dandori stages could not be declared."));
+            Manifest->SetObjectField(TEXT("new_stages"), Section);
+        }
+        if (!NewCaves.IsEmpty())
+        {
+            TSharedPtr<FJsonObject> Section;
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewCaves), Section) || !Section.IsValid())
+                return Fail(TEXT("The new caves could not be declared."));
+            Manifest->SetObjectField(TEXT("new_caves"), Section);
+        }
         ManifestText = P4TableManifestJson(Manifest);
         if (ManifestText.IsEmpty())
             return Fail(TEXT("The table changes could not be written."));
@@ -144,6 +174,18 @@ bool FP4ExportRun::WriteManifest()
             Result.Told.Add(TEXT("The manifest contains your table changes."));
         if (Content->Values.Num())
             Result.Told.Add(TEXT("The manifest declares your new treasures and creatures."));
+        for (const FP4NewAreaPlan& Plan : AreaPlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The area %s is declared, with its scene and placement counts made for it, and opens once the quest Kadan wrote for it ends."),
+                *Plan.Id));
+        for (const FP4DandoriStagePlan& Plan : StagePlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The Dandori stage %s is declared, with its scenes, starting Pikmin and menu entry made for it."),
+                *Plan.Id));
+        for (const FP4NewCavePlan& Plan : CavePlans)
+            Result.Told.Add(FString::Printf(
+                TEXT("The cave %s is declared, with its scenes, each floor's placement counts and its screen entry made for it."),
+                *Plan.Id));
     }
     if (Materials->HasDirectionalLightFunctions())
     {
@@ -206,8 +248,11 @@ bool FP4ExportRun::PackContainer()
         if (List->Asset.IsValid())
         {
             Shipped.Add(List->Package);
-            Shipped.Add(List->ListPackage);
+            if (List->ListAsset.IsValid())
+                Shipped.Add(List->ListPackage);
         }
+    for (const FString& Package : DestinationPackages)
+        Shipped.AddUnique(Package);
     if (Request.PreparePreviewPackages)
     {
         TArray<FString> Extra;

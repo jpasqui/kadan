@@ -2,6 +2,11 @@
 #include "P4GameNames.h"
 #include "P4AuthoringRows.h"
 #include "P4ExportProcess.h"
+#include "P4ModDescriptor.h"
+#include "P4GroundTypes.h"
+#include "P4NewLevel.h"
+#include "Dom/JsonObject.h"
+#include "Editor.h"
 #include "Engine/Engine.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
@@ -513,4 +518,83 @@ bool UP4AuthoringTools::NativeKadanProjectReady()
 {
     FString Why;
     return P4KadanProjectReady(Why);
+}
+
+namespace
+{
+FString NewLevelJson(bool Valid, const FString& Error, const FP4NewLevelResult& Result)
+{
+    auto Root = MakeShared<FJsonObject>();
+    Root->SetBoolField(TEXT("valid"), Valid);
+    Root->SetStringField(TEXT("error"), Error);
+    Root->SetStringField(TEXT("world"), Result.World);
+    Root->SetStringField(TEXT("form"), Result.Form);
+    auto List = [](const TArray<FString>& Items)
+    {
+        TArray<TSharedPtr<FJsonValue>> Values;
+        for (const FString& Item : Items)
+            Values.Add(MakeShared<FJsonValueString>(Item));
+        return Values;
+    };
+    Root->SetArrayField(TEXT("sublevels"), List(Result.Sublevels));
+    Root->SetArrayField(TEXT("floors"), List(Result.Floors));
+    Root->SetArrayField(TEXT("added"), List(Result.Added));
+    Root->SetArrayField(TEXT("problems"), List(Result.Problems));
+    FString Text;
+    FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
+    return Text;
+}
+EP4LevelKind LevelKind(int32 Kind)
+{
+    const EP4LevelKind Kinds[] = {EP4LevelKind::Area, EP4LevelKind::Challenge, EP4LevelKind::HubBattle,
+        EP4LevelKind::TitleBattle, EP4LevelKind::NightArea, EP4LevelKind::Cave, EP4LevelKind::CaveLastFloor};
+    return Kind >= 0 && Kind < int32(UE_ARRAY_COUNT(Kinds)) ? Kinds[Kind] : EP4LevelKind::TitleBattle;
+}
+} // namespace
+
+FString UP4AuthoringTools::NativeNewLevel(
+    int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation, int32 Floors)
+{
+    FP4NewLevelResult Result;
+    FString Error;
+    FP4ModDescriptor Mod;
+    if (!P4ReadModDescriptor(FPaths::ProjectDir(), ModId, Mod, Error))
+        return NewLevelJson(false, Error, Result);
+    FP4NewLevelOptions Options;
+    Options.Open = BuildNavigation;
+    Options.Floors = Floors;
+    const bool Valid = P4MakeNewLevel(LevelKind(Kind), Mod, Id, Options, Result, Error);
+    return NewLevelJson(Valid, Error, Result);
+}
+
+FString UP4AuthoringTools::NativePlaceInLevel(const FString& ClassPath, const FString& Part, FVector Location, float Yaw)
+{
+    AActor* Actor = P4PlaceInLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, ClassPath, Part, Location, Yaw);
+    return Actor ? Actor->GetPathName() : FString();
+}
+
+FString UP4AuthoringTools::NativeSetGroundType(AActor* Actor, const FString& Type)
+{
+    if (!IsInGameThread() || !IsValid(Actor))
+        return TEXT("Choose an actor of the open level.");
+    FP4GroundType Chosen;
+    for (const FP4GroundType& Known : P4ImportedGroundTypes())
+        if (Known.Name.Equals(Type, ESearchCase::IgnoreCase))
+            Chosen = Known;
+    // Soil is there without an imported level of the game's, as for the starter floor.
+    if (Chosen.Name.IsEmpty() && Type.Equals(TEXT("Soil"), ESearchCase::IgnoreCase))
+        Chosen = {TEXT("Soil"), P4SoilGroundTag};
+    if (Chosen.Name.IsEmpty())
+        return TEXT("No ground type is named ") + Type + TEXT(".");
+    FString Error;
+    return P4SetCreatorGroundType(Actor, Chosen, Error) ? FString() : Error;
+}
+
+FString UP4AuthoringTools::NativeSetUpLevel(int32 Kind, bool BuildNavigation)
+{
+    FP4NewLevelResult Result;
+    FString Error;
+    const bool Valid = P4SetUpLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, LevelKind(Kind),
+        BuildNavigation, Result, Error);
+    return NewLevelJson(Valid, Error, Result);
 }

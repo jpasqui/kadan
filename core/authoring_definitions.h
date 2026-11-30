@@ -605,11 +605,12 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
         for (unsigned char B : V.Name)
             if ((B & 0xc0) != 0x80)
                 Units += B >= 0xf0 ? 2 : 1;
-        if (Units > 160 || V.Builds.empty() || V.Builds.size() > C.FreeAreas.size())
+        // Tsuchi takes one world and scene for a map, built for one number, and gives the map another number when
+        // that one is taken (tsuchi add-a-map.md, Area number).
+        if (Units > 160 || V.Builds.size() != 1)
             return Fail(E, "definition-map-builds", "builds");
         std::string J = "{";
         Add(J, "name", Export::Quote(V.Name));
-        std::string B = "[";
         std::set<unsigned> Areas;
         for (const auto& X : V.Builds)
         {
@@ -638,12 +639,10 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
             if (X.World.Origin != AssetOrigin::Creator || X.Scene.Origin != AssetOrigin::Creator ||
                 X.RootScene.Origin != AssetOrigin::Creator || X.Counts.Origin != AssetOrigin::Creator)
                 return Fail(E, "definition-map-authored-assets", "builds");
-            if (B.size() > 1)
-                B += ',';
-            B += "{\"world\":" + Export::Quote(X.World.Path) + ",\"scene\":" + Export::Quote(X.Scene.Path) + '}';
+            Add(J, "world", Export::Quote(X.World.Path));
+            Add(J, "scene", Export::Quote(X.Scene.Path));
             R.Slots.push_back({X.Area, Id});
         }
-        Add(J, "builds", B + ']');
         if (V.Preview.Present)
         {
             if (!Asset(V.Preview.Value, Mod, "Texture2D", R, E, "preview"))

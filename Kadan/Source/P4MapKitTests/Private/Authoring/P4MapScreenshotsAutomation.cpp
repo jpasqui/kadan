@@ -286,6 +286,33 @@ public:
             Views.Add({TEXT("focus-") + Name, Camera, (Origin - Camera).Rotation()});
             Test.AddInfo(FString::Printf(TEXT("Focus %s: %s at %s"), *Name, *Found->GetName(), *Origin.ToString()));
         }
+        // P4_NATIVE_SCREEN_ACTORS: comma-separated actor names. Two views of each actor the map has by that name,
+        // from the front and from the side, close enough to see its parts.
+        TArray<FString> Named;
+        FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SCREEN_ACTORS")).ParseIntoArray(Named, TEXT(","), true);
+        for (const FString& Name : Named)
+        {
+            AActor* Found = nullptr;
+            for (ULevel* Level : World->GetLevels())
+                for (AActor* Actor : Level ? Level->Actors : TArray<AActor*>())
+                    if (IsValid(Actor) && Actor->GetName() == Name)
+                        Found = Found ? Found : Actor;
+            if (!Found)
+            {
+                Test.AddWarning(TEXT("The map has no actor ") + Name);
+                continue;
+            }
+            FVector Origin, Extent;
+            Found->GetActorBounds(true, Origin, Extent, true);
+            const float Radius = FMath::Clamp(Extent.Size(), 150.f, 1500.f);
+            const FVector Front = Found->GetActorRightVector(), Side = Found->GetActorForwardVector();
+            for (const auto& Way : {TPair<const TCHAR*, FVector>(TEXT("front"), -Front), TPair<const TCHAR*, FVector>(TEXT("side"), Side)})
+            {
+                const FVector Camera = Origin + (Way.Value * 2.2f + FVector(0, 0, 0.8f)) * Radius;
+                Views.Add({TEXT("actor-") + Name + TEXT("-") + Way.Key, Camera, (Origin - Camera).Rotation()});
+            }
+            Test.AddInfo(FString::Printf(TEXT("Actor %s at %s, bounds %s"), *Name, *Origin.ToString(), *Extent.ToString()));
+        }
         if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SCREEN_CONTROLS")) == TEXT("1"))
         {
             const FView Matched = Views[Views.Num() > 1 ? 1 : 0];

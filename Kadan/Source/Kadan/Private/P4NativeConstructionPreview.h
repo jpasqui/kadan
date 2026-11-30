@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+class AActor;
 class UWorld;
 class UMaterial;
 class FProperty;
@@ -9,11 +10,14 @@ class UObject;
 // to a map's actors on transient instances, which a save leaves out as the game's own editor leaves its instances out.
 // Returns how many steps were applied. Steps already applied are not applied again.
 KADAN_API int32 P4ApplyNativeConstructionPreviews(UWorld*);
+// Component edits can reconstruct their owner after the property-changed notification.
+void P4QueueBuildPreview(AActor* Actor);
+void P4CancelQueuedBuildPreviews();
 // The editor's drawing of a decal master in the game's water box decal mode (DBM_DBuffer_C4_WaterBox): a transient
 // copy of the master whose outputs carry the game's wet look as a stock color decal. The master itself when it has
 // another mode; null when the copy cannot be built.
 KADAN_API UMaterial* P4WaterBoxDecalPreview(UMaterial* Master, FString& Error);
-// Gate walls (P4GateWallPreview.h) are part of the call above too.
+// Gates and build objects (P4GateWallPreview.h and P4BuildObjectPreview.h) are included in the call above.
 // The environment controllers' step of the same (P4NativeEnvironmentRecord.inl); part of the call above.
 KADAN_API int32 P4ApplyNativeEnvironmentPreviews(UWorld*);
 // Before a preview changes a saved value: the map's own value is kept, once per object and property.
@@ -27,6 +31,19 @@ struct KADAN_API FP4SuspendNativePreviews
 {
     FP4SuspendNativePreviews();
     ~FP4SuspendNativePreviews();
+};
+// While one is alive inside such a suspension, the previews are in again: the level's navigation is built with the
+// game's objects standing as the game builds them (a gate's wall as long as its options make it, a climbing wall as
+// high, its links at its foot and top). Outside a suspension it does nothing.
+struct KADAN_API FP4ResumeNativePreviews
+{
+    FP4ResumeNativePreviews();
+    ~FP4ResumeNativePreviews();
+    FP4ResumeNativePreviews(const FP4ResumeNativePreviews&) = delete;
+    FP4ResumeNativePreviews& operator=(const FP4ResumeNativePreviews&) = delete;
+
+private:
+    int32 Depth = 0;
 };
 // The same as a pair of calls, for an engine event's begin and end.
 KADAN_API void P4SetNativePreviewsSuspended(bool Suspended);

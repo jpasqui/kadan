@@ -282,9 +282,12 @@ TArray<FString> EditedFromClass(UObject* Object)
     const UObject* Class = Object ? Object->GetArchetype() : nullptr;
     if (!Class || Class->GetClass() != Object->GetClass())
         return Out;
+    // A part the object owns (an instanced subobject, as a sound handler's units) is always the object's own copy
+    // of its class's, so it is compared by what it holds: one of the same name, made from the class's and with the
+    // same values, is the class's.
     for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
         if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_EditConst) &&
-            !It->Identical_InContainer(Object, Class))
+            !It->Identical_InContainer(Object, Class, 0, PPF_DeepComparison))
             Out.Add(It->GetName());
     return Out;
 }
@@ -311,6 +314,85 @@ bool CommonRow(const FIn& Row, uint64 Id, bool Teki, FString& Error)
     if (!Set)
         Error = TEXT("The game's placement row is not laid out as Kadan expects (ActorGenerator)");
     return Set;
+}
+
+// ------------------------------------------------------------------ exploration counts (core/explore_counts.h)
+namespace Explore = P4MapKit::ExploreCounts;
+
+// The category a class counts for, by its ancestry, or empty.
+FString ExploreKindOf(const UClass* Class)
+{
+    std::vector<std::string> Ancestry;
+    for (const UClass* Each = Class; Each; Each = Each->GetSuperClass())
+        Ancestry.push_back(Utf8(Each->GetPathName()));
+    return Wide(Explore::KindOfAncestry(Ancestry));
+}
+
+void AddSureDrops(const UStruct* Type, const void* Data, Explore::Totals& Out, int32 Depth);
+
+// A struct value: a drop (DropItemParameter) counts for its class's category as often as it drops for sure, and
+// what it holds is not looked into; any other struct is looked into.
+void AddSureDropsOf(const UScriptStruct* Type, const void* Data, Explore::Totals& Out, int32 Depth)
+{
+    if (Type->GetFName() != TEXT("DropItemParameter"))
+    {
+        AddSureDrops(Type, Data, Out, Depth + 1);
+        return;
+    }
+    const FStructProperty* Spawn = CastField<FStructProperty>(Type->FindPropertyByName(TEXT("SpawnMiniInfo")));
+    const FClassProperty* Actor =
+        Spawn ? CastField<FClassProperty>(Spawn->Struct->FindPropertyByName(TEXT("DropActor"))) : nullptr;
+    const FIntProperty* Least = CastField<FIntProperty>(Type->FindPropertyByName(TEXT("MinNum")));
+    const FFloatProperty* Ratio = CastField<FFloatProperty>(Type->FindPropertyByName(TEXT("DropRatio")));
+    const FArrayProperty* Conditions = CastField<FArrayProperty>(Type->FindPropertyByName(TEXT("DropConditions")));
+    if (!Actor || !Least || !Ratio)
+        return;
+    // A drop with conditions may not come.
+    if (Conditions && FScriptArrayHelper(Conditions, Conditions->ContainerPtrToValuePtr<void>(Data)).Num() > 0)
+        return;
+    const void* Mini = Spawn->ContainerPtrToValuePtr<void>(Data);
+    const UClass* Class = Cast<UClass>(Actor->GetObjectPropertyValue(Actor->ContainerPtrToValuePtr<void>(Mini)));
+    if (Class)
+        Out.Add(Utf8(ExploreKindOf(Class)),
+            Explore::SureDrops(Least->GetPropertyValue_InContainer(Data), Ratio->GetPropertyValue_InContainer(Data)));
+}
+
+// The drops among an object's values: its struct fields and arrays of structs, not the objects it points to.
+void AddSureDrops(const UStruct* Type, const void* Data, Explore::Totals& Out, int32 Depth)
+{
+    if (Depth > 8)
+        return;
+    for (TFieldIterator<FProperty> It(Type); It; ++It)
+        for (int32 Index = 0; Index < It->ArrayDim; ++Index)
+        {
+            const void* Value = It->ContainerPtrToValuePtr<void>(Data, Index);
+            if (const FStructProperty* Struct = CastField<FStructProperty>(*It))
+                AddSureDropsOf(Struct->Struct, Value, Out, Depth);
+            else if (const FArrayProperty* Array = CastField<FArrayProperty>(*It))
+                if (const FStructProperty* Item = CastField<FStructProperty>(Array->Inner))
+                {
+                    FScriptArrayHelper Items(Array, Value);
+                    for (int32 At = 0; At < Items.Num(); ++At)
+                        AddSureDropsOf(Item->Struct, Items.GetRawPtr(At), Out, Depth);
+                }
+        }
+}
+
+// What one placed object makes: its category and its drops, each as often as the row makes the object, and a
+// creature for TekiDay.
+void CountPlaced(AActor* Actor, const FString& Kind, bool Teki, int32 Made, Explore::Totals& Out)
+{
+    Out.Add(Utf8(Kind), Made);
+    if (Teki)
+        Out.Add(Explore::kCreature, Made);
+    Explore::Totals Drops;
+    AddSureDrops(Actor->GetClass(), Actor, Drops, 0);
+    TInlineComponentArray<UActorComponent*> Components(Actor);
+    for (UActorComponent* Component : Components)
+        if (Component)
+            AddSureDrops(Component->GetClass(), Component, Drops, 0);
+    for (const auto& Drop : Drops.Of)
+        Out.Add(Drop.first, Drop.second * (long long)Made);
 }
 
 // The drops of a value's fields get their generator numbers, in field order. Drops that are generators of their
@@ -348,9 +430,53 @@ void NumberDrops(P::Value& In, const std::vector<P::Field>& Fields, const std::s
 }
 } // namespace
 
+FP4LeaveOutOfSave::FP4LeaveOutOfSave(const TArray<TWeakObjectPtr<AActor>>& Actors)
+{
+    for (const TWeakObjectPtr<AActor>& Actor : Actors)
+    {
+        if (!Actor.IsValid())
+            continue;
+        TArray<UObject*> Inside;
+        GetObjectsWithOuter(Actor.Get(), Inside, true);
+        Inside.Add(Actor.Get());
+        for (UObject* Object : Inside)
+            if (!Object->HasAnyFlags(RF_Transient))
+            {
+                Object->SetFlags(RF_Transient);
+                Marked.Add(Object);
+            }
+    }
+}
+
+FP4LeaveOutOfSave::~FP4LeaveOutOfSave()
+{
+    for (const TWeakObjectPtr<UObject>& Object : Marked)
+        if (Object.IsValid())
+            Object->ClearFlags(RF_Transient);
+}
+
 bool P4IsGameplayActor(const AActor* Actor)
 {
     return Actor && Derives(Actor->GetClass(), TEXT("GActor"));
+}
+
+bool P4IsCaptain(const AActor* Actor)
+{
+    for (const UClass* Class = Actor ? Actor->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
+        if (Class->GetName() == TEXT("GAvatar_C") || Class->GetName() == TEXT("GAvatarOlimar_C") || Class->GetName() == TEXT("GAvatar"))
+            return true;
+    return false;
+}
+
+bool P4IsBaseObject(const AActor* Actor)
+{
+    if (!P4IsGameplayActor(Actor))
+        return false;
+    for (const UActorComponent* Part : Actor->GetComponents())
+        if (Part && (Derives(Part->GetClass(), TEXT("AreaBaseCampComponent")) ||
+                Derives(Part->GetClass(), TEXT("PodAIComponent")) || Derives(Part->GetClass(), TEXT("OnyonAIComponent"))))
+            return true;
+    return false;
 }
 
 FString P4PlacementIssue(const AActor* Actor)
@@ -378,7 +504,8 @@ FString P4PlacementIssue(const AActor* Actor)
 }
 
 bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error)
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore, const FString& Part, bool Nightly,
+    bool Own)
 {
     Out = FP4PlacementList();
     if (!IsInGameThread())
@@ -404,9 +531,12 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         }
     }
     const FString Leaf = FPackageName::GetLongPackageAssetName(MapPackage);
-    const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects"),
-                  ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements");
-    for (const FString& One : {Package, ListPackage})
+    const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects") + Part,
+                  ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements") + Part;
+    TArray<FString> Wanted{Package};
+    if (!Own)
+        Wanted.Add(ListPackage);
+    for (const FString& One : Wanted)
         if (FPackageName::DoesPackageExist(One) || FindPackage(nullptr, *One))
         {
             Error = One + TEXT(" is where export puts this map's placement list. Move what is there.");
@@ -416,7 +546,7 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
     // Placement numbers: the same actors give the same numbers on every export.
     TArray<AActor*> Sorted = Actors;
     Sorted.Sort([](const AActor& A, const AActor& B) { return ActorKey(&A) < ActorKey(&B); });
-    const uint32 List = P::ListWord(Utf8(ModId), Utf8(MapPackage));
+    const uint32 List = P::ListWord(Utf8(ModId), Utf8(MapPackage + Part));
     std::vector<std::string> Keys{"\nmark"};
     for (const AActor* Actor : Sorted)
         Keys.push_back(Utf8(ActorKey(Actor)));
@@ -437,8 +567,12 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         return false;
     }
     FScriptArrayHelper Array(Rows, Rows->ContainerPtrToValuePtr<void>(Asset));
-    Array.Resize(Sorted.Num() + 1);
+    // A list Tsuchi gives starts with the mark row. A level's own list has none: the game's lists have no such row.
+    const int32 First = Own ? 0 : 1;
+    Out.bOwn = Own;
+    Array.Resize(Sorted.Num() + First);
     // The mark row: no class, so the game never makes anything of it and it is never used up.
+    if (!Own)
     {
         const FIn Mark{RowField->Struct, Array.GetRawPtr(0)};
         if (!CommonRow(Mark, Taken[0], true, Error))
@@ -449,22 +583,38 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         SetName(Mark, TEXT("SubLevelName"), FName(*Leaf));
     }
     UClass* GActor = GameClass(TEXT("GActor"));
+    Explore::Totals Totals;
     for (int32 Index = 0; Index < Sorted.Num(); ++Index)
     {
         AActor* Actor = Sorted[Index];
         const uint64 Id = Taken[size_t(Index) + 1];
-        const FIn Row{RowField->Struct, Array.GetRawPtr(Index + 1)};
+        const FIn Row{RowField->Struct, Array.GetRawPtr(Index + First)};
         UClass* Class = Actor->GetClass();
         UActorComponent* AI = ChainComponentOf(Actor);
         const bool Teki = AI && Derives(AI->GetClass(), TEXT("TekiAIComponent"));
         FP4PlacementRow Told;
         Told.Actor = Actor->GetName();
+        Told.bOwnList = Own;
         Told.Class = Class->GetPathName();
+        Told.Kind = Explore ? ExploreKindOf(Class) : FString();
         Told.Id = Id;
         Told.Transform = Actor->GetActorTransform();
         if (!CommonRow(Row, Id, Teki, Error))
         {
             P4ReleasePlacementList(Out);
+            return false;
+        }
+        FIn Again;
+        if (Nightly && (!Inner(Row, TEXT("RebirthInfo"), Again) || !SetEnum(Again, TEXT("RebirthType"), TEXT("AlwaysRebirth"))))
+        {
+            P4ReleasePlacementList(Out);
+            Error = TEXT("The game's placement row has no AlwaysRebirth for a Night Expedition's objects");
+            return false;
+        }
+        if (!Told.Kind.IsEmpty() && !SetEnum(Row, TEXT("ExploreRateType"), *Told.Kind))
+        {
+            P4ReleasePlacementList(Out);
+            Error = TEXT("The game's placement row has no exploration category ") + Told.Kind;
             return false;
         }
         bool Set = true;
@@ -490,6 +640,13 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
             TakeChangedMember(Row, Actor, TEXT("RebirthInfo")) && TakeChangedMember(Row, Actor, TEXT("CarriedInfo"));
         FIn Generate;
         Set = Set && Inner(Row, TEXT("GenerateInfo"), Generate) && SetInt(Generate, TEXT("DebugUniqueId"), 0, true, Id);
+        if (Set)
+        {
+            void* Value = nullptr;
+            const FNumericProperty* Number = Numeric(MemberOf(Generate, TEXT("GenerateNum"), Value));
+            const int64 Times = Number && Number->IsInteger() ? Number->GetSignedIntPropertyValue(Value) : 1;
+            CountPlaced(Actor, Told.Kind, Teki, int32(FMath::Clamp<int64>(Times, 1, 10000)), Totals);
+        }
         {
             const UObject* Archetype = Actor->GetArchetype();
             const auto Copy = [&](const TCHAR* From, const TCHAR* To, bool OnlyChanged)
@@ -633,6 +790,14 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
             }
         }
         Out.Rows.Add(MoveTemp(Told));
+    }
+    for (const auto& Count : Totals.Of)
+        Out.Counts.Add(Wide(Count.first), int32(FMath::Min<long long>(Count.second, MAX_int32)));
+    // A level's own list is named by the level's own list of placement lists, which export fills.
+    if (Own)
+    {
+        Error.Reset();
+        return true;
     }
     // The list asset of the map, holding the placement list.
     UPackage* MadeList = CreatePackage(*ListPackage);

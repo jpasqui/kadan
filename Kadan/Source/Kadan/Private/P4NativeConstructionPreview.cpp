@@ -1,9 +1,11 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4Common.h"
+#include "P4BuildObjectPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4MaterialGraph.h"
 #include "P4OriginalBuiltLighting.h"
 #include "Components/DecalComponent.h"
+#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "GameFramework/Actor.h"
@@ -24,6 +26,9 @@
 
 namespace
 {
+TSet<TWeakObjectPtr<AActor>> BuildActorsToRedraw;
+FDelegateHandle BuildRedrawHandle;
+
 // A decal component the class's construction gives a dynamic instance of a material the actor holds, with the
 // instance's height parameter set to a component's world height.
 struct FDecalStep
@@ -134,6 +139,34 @@ UMaterialInterface* PreviewOf(UMaterialInterface* Source, FString& Error)
     return Copy;
 }
 } // namespace
+
+void P4QueueBuildPreview(AActor* Actor)
+{
+    BuildActorsToRedraw.Add(Actor);
+    if (BuildRedrawHandle.IsValid())
+        return;
+    BuildRedrawHandle = FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+        [](float)
+        {
+            BuildRedrawHandle.Reset();
+            const TSet<TWeakObjectPtr<AActor>> Walls = MoveTemp(BuildActorsToRedraw);
+            BuildActorsToRedraw.Reset();
+            for (const TWeakObjectPtr<AActor>& Wall : Walls)
+            {
+                P4ApplyGateWallPreview(Wall.Get());
+                P4ApplyBuildObjectPreview(Wall.Get());
+            }
+            return false;
+        }));
+}
+
+void P4CancelQueuedBuildPreviews()
+{
+    if (BuildRedrawHandle.IsValid())
+        FTicker::GetCoreTicker().RemoveTicker(BuildRedrawHandle);
+    BuildRedrawHandle.Reset();
+    BuildActorsToRedraw.Reset();
+}
 
 UMaterial* P4WaterBoxDecalPreview(UMaterial* Master, FString& Error)
 {
@@ -325,6 +358,22 @@ FP4SuspendNativePreviews::~FP4SuspendNativePreviews()
         SwapAll();
 }
 
+FP4ResumeNativePreviews::FP4ResumeNativePreviews() : Depth(SuspendDepth)
+{
+    if (!Depth)
+        return;
+    SuspendDepth = 0;
+    SwapAll();
+}
+
+FP4ResumeNativePreviews::~FP4ResumeNativePreviews()
+{
+    if (!Depth)
+        return;
+    SuspendDepth = Depth;
+    SwapAll();
+}
+
 void P4SetNativePreviewsSuspended(bool Suspended)
 {
     if (Suspended ? SuspendDepth++ == 0 : --SuspendDepth == 0)
@@ -405,5 +454,5 @@ int32 P4ApplyNativeConstructionPreviews(UWorld* World)
                 }
     }
     return Applied + P4ApplyOriginalBuiltLightingPreviews(World) + P4ApplyNativeEnvironmentPreviews(World) +
-        P4ApplyGateWallPreviews(World);
+        P4ApplyGateWallPreviews(World) + P4ApplyBuildObjectPreviews(World);
 }

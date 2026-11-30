@@ -60,6 +60,11 @@ class CoreSources(unittest.TestCase):
     def staged(self, name):
         return self.plugin / core.TARGET / name
 
+    def test_this_checkouts_includes_resolve(self):
+        # What dev_build.py does first, with and without the test module.
+        self.assertTrue(core.source_plan())
+        self.assertTrue(core.source_plan(tests=True))
+
     def test_transitive_closure_excludes_unused_research_without_git(self):
         self.write(core.CORE + '/research.h', '#error research must stay out\n')
         core.stage(self.plugin, repo=self.repo)

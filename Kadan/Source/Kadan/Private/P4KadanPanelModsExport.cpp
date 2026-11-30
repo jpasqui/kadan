@@ -368,9 +368,13 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
         ShippingRows.Add(MakeShared<FP4ExportSelectionRow>(Row));
     MapIssue = CreatorReview.Rows.ContainsByPredicate(
         [](const FP4ExportSelectionRow& Row) { return Row.Issue == EP4ExportIssueKind::PersistentMapRequired; });
-    ExportDetails = FString::Join(CreatorReview.Blockers, TEXT("\n"));
+    TArray<FString> Details = CreatorReview.Blockers;
+    Details.Append(CreatorReview.NeedsTsuchi);
+    ExportDetails = FString::Join(Details, TEXT("\n"));
     for (const FString& Blocker : CreatorReview.Blockers)
         UE_LOG(LogTemp, Warning, TEXT("Kadan export: %s"), *Blocker);
+    for (const FString& Notice : CreatorReview.NeedsTsuchi)
+        UE_LOG(LogTemp, Warning, TEXT("Kadan export without Tsuchi: %s"), *Notice);
     if (CreatorReview.Blockers.Num() &&
         !CreatorReview.Rows.ContainsByPredicate(
             [](const FP4ExportSelectionRow& Row)

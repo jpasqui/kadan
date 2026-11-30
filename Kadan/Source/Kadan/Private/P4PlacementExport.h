@@ -9,28 +9,66 @@ class UWorld;
 // A gameplay object: an actor of one of the game's actor classes (GActor). The game saves what it
 // makes of these only when they come from a placement list, so export puts them in one, never in a level.
 KADAN_API bool P4IsGameplayActor(const AActor* Actor);
+// A player's captain (the game's GAvatar or a class of it). The game's levels place it in their Player sublevel,
+// never in a placement list, so a new area keeps it in its level.
+KADAN_API bool P4IsCaptain(const AActor* Actor);
+// One of a base's objects: the ship, a camp or an Onion (an actor with the game's PodAIComponent,
+// AreaBaseCampComponent or OnyonAIComponent). The game places the player at the base when a world starts, so these
+// have to be among the generators it makes then: in the level's own list (core/new_area.md).
+KADAN_API bool P4IsBaseObject(const AActor* Actor);
 // Why a placed gameplay object cannot be a row of a placement list. Empty when it can.
 KADAN_API FString P4PlacementIssue(const AActor* Actor);
 
 // The placement list of one map: an ActorPlacementInfoAsset whose first row is the mark row, and an
 // ActorPlacementInfoListAsset that holds it. Both live in packages of the mod's own that exist only in
 // memory until they are cooked; P4ReleasePlacementList takes them out again.
+// A level's own list (bOwn) is the ActorPlacementInfoAsset alone, with no mark row: the level's own list of
+// placement lists names it, the game makes its generators as the world starts, and Tsuchi gives it nothing.
 struct FP4PlacementList
 {
     FString Package, ListPackage;
     TStrongObjectPtr<UObject> Asset, ListAsset;
+    bool bOwn = false;
     uint64 MarkId = 0;
     TArray<FP4PlacementRow> Rows;
     // What the creator set that the rows do not hold, one line each, for the export's notices.
     TArray<FString> Told;
+    // How many of each exploration category the placed objects make, as core/explore_counts.h counts them: the
+    // rows' kinds, the creatures (TekiDay) and what the objects drop for sure. Only categories with some are named.
+    TMap<FString, int32> Counts;
 };
 
 // Builds the list for the gameplay objects placed in the edits of MapPackage. Each row names its class by
-// path, takes the actor's place, team and generator settings, and gets a placement number of the mod's own.
+// path, takes the actor's place, team and generator settings, what it counts for in exploration, and gets a
+// placement number of the mod's own.
 // A blob is written only when the creator changed one of its options, in full, from the actor's values.
+// Explore is for a map whose counts export writes from the list (a new area): the rows then name what they count
+// for. A game map's rows count for nothing, as its counts asset is the game's and holds the game's totals.
+// A map can have several lists, each with a Part of its own ("_Night"), which goes into the list's name and its
+// numbers, so no two lists of the map share a number. Nightly is for a Night Expedition's objects, which come back
+// every night, as the game's do, unless the creator changed an object's RebirthInfo.
+// Own makes a level's own list. Its rows have the numbers they would have in a list with a mark row, so a save
+// that got these objects from a list Tsuchi gave has their generators under the same numbers.
 KADAN_API bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error);
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore = false,
+    const FString& Part = FString(), bool Nightly = false, bool Own = false);
 KADAN_API void P4ReleasePlacementList(FP4PlacementList& List);
+
+// Leaves actors out of the packages saved while it lives: each actor and every object inside it is transient for the
+// length of the scope, so a save writes neither them nor a reference to them, and the saved level the creator has
+// keeps them. An object that was transient before stays so. Export uses it to cook an area's level without the
+// gameplay objects its placement list holds.
+class KADAN_API FP4LeaveOutOfSave
+{
+public:
+    explicit FP4LeaveOutOfSave(const TArray<TWeakObjectPtr<AActor>>& Actors);
+    ~FP4LeaveOutOfSave();
+    FP4LeaveOutOfSave(const FP4LeaveOutOfSave&) = delete;
+    FP4LeaveOutOfSave& operator=(const FP4LeaveOutOfSave&) = delete;
+
+private:
+    TArray<TWeakObjectPtr<UObject>> Marked;
+};
 
 // A row of one of the game's placement lists, as the game's file has it: its number, its class, its versions
 // and every blob that is not empty, by the row's name and half ("AI.Static").

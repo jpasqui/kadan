@@ -10,6 +10,9 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/BlendSpaceBase.h"
 #include "P4KadanAssetPolicy.h"
+#include "P4DandoriStage.h"
+#include "P4NewArea.h"
+#include "P4NewCave.h"
 
 namespace P4Export
 {
@@ -86,8 +89,15 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
     }
+    // A Dandori stage's or a new area's level may hold gameplay objects. An area's go into the level's own placement
+    // list, which a "maps" entry gives the level, and out of the cooked level. A stage's stay in its level, as Tsuchi
+    // gives placement lists only under the story's game rules.
+    const UWorld* StageWorld = Cast<UWorld>(Asset);
+    const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
+    const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
+    const bool CaveLevel = StageWorld && !StageLevel && !AreaLevel && P4IsNewCaveLevel(StageWorld, Names.PackageRoot);
     if (const UWorld* World = Cast<UWorld>(Asset))
-        if (World->PersistentLevel)
+        if (World->PersistentLevel && !StageLevel && !AreaLevel && !CaveLevel)
             for (const AActor* Actor : World->PersistentLevel->Actors)
                 if (P4IsGameplayActor(Actor))
                 {
@@ -97,6 +107,17 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
                         *Actor->GetName());
                     return Result;
                 }
+    if (StageWorld && StageWorld->PersistentLevel && (StageLevel || AreaLevel || CaveLevel))
+        for (const AActor* Actor : StageWorld->PersistentLevel->Actors)
+            if (P4IsGameplayActor(Actor))
+            {
+                const FString Issue = P4PlacementIssue(Actor);
+                if (!Issue.IsEmpty())
+                {
+                    Result.Reason = Issue;
+                    return Result;
+                }
+            }
     // The creator's file in place of the game's asset stays at the game's path (K9). Every other asset of the
     // creator's ships at the path it has, in any folder.
     const bool Replacement = P4IsGameReplacement(Asset);
@@ -148,6 +169,38 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         }
         return Result;
     }
+    if (const UP4DandoriStage* Stage = Cast<UP4DandoriStage>(Asset))
+    {
+        FP4DandoriStagePlan Plan;
+        if (P4PlanDandoriStage(Stage, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
+            Result.Reason = TEXT(
+                "The Dandori stage is declared in the manifest. Export makes its scenes, starting Pikmin and menu entry.");
+        }
+        return Result;
+    }
+    if (const UP4NewCave* NewCave = Cast<UP4NewCave>(Asset))
+    {
+        FP4NewCavePlan Plan;
+        if (P4PlanNewCave(NewCave, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
+            Result.Reason = TEXT("The cave is declared in the manifest. Export makes its scenes, each floor's counts and its screen entry.");
+        }
+        return Result;
+    }
+    if (const UP4NewArea* NewArea = Cast<UP4NewArea>(Asset))
+    {
+        FP4NewAreaPlan Plan;
+        if (P4PlanNewArea(NewArea, Mod, Plan, Result.Reason))
+        {
+            Result.Route = EP4ExportAssetRoute::CreatorContent;
+            Result.Reason = TEXT(
+                "The area is declared in the manifest. Export makes its scene and placement counts, and the quest that opens it, on game version 1.1.1.");
+        }
+        return Result;
+    }
     if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
     {
         Result.Reason = P4CreatorBlueprintIssue(Blueprint, Names.PackageRoot);
@@ -172,7 +225,13 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
                 return Result;
             }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
-        Result.Reason = TEXT("Your level and its level script can be loaded by the selected game map.");
+        Result.Reason = StageLevel
+            ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
+            : AreaLevel
+            ? TEXT("Your area's level ships whole. Its gameplay objects go into the level's placement list, and the game saves what becomes of them.")
+            : CaveLevel
+            ? TEXT("Your cave's floor ships whole. Its gameplay objects go into the floor's placement list, and the game saves what becomes of them.")
+            : TEXT("Your level and its level script can be loaded by the selected game map.");
         return Result;
     }
     if (const USoundWave* Sound = Cast<USoundWave>(Asset))
