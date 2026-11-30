@@ -22,8 +22,7 @@ You can also edit data tables and create treasures, creatures, and Pikmin types.
 what you need from the game and [exports your selection](/guides/export/) as one mod.
 
 :::caution[WIP]
-Table edits export, but they haven't been tested in the game yet. Kadan can't export new maps,
-or new treasures, creatures, and Pikmin types, yet.
+Table edits export, but they haven't been tested in the game yet.
 :::
 
 The mods that you export are loaded by [Tsuchi](https://tsuchi.jpasqui.dev/), so you'll need
