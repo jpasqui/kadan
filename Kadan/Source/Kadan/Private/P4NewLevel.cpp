@@ -838,14 +838,11 @@ private:
             FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Error));
             return FReply::Handled();
         }
-        FString Text = TEXT("Made ") + FPackageName::GetShortName(Result.World) +
+        FString Text = TEXT("Created ") + FPackageName::GetShortName(Result.World) +
             (Result.Floors.Num() > 1 ? TEXT(" to ") + FPackageName::GetShortName(Result.Floors.Last()) : FString()) +
-            TEXT(" with ") + FString::Join(Result.Added, TEXT(", ")) + TEXT(".");
-        if (Result.Floors.Num())
-            Text += TEXT("\n\nPlace an entrance (GMadoriRuins) in an area's level of yours and choose it as the form's Entrance. Export points it and the holes at the floors.");
+            TEXT(".");
         if (!Result.Form.IsEmpty())
-            Text += TEXT("\n\nIts form is ") + FPackageName::GetShortName(Result.Form) +
-                TEXT(". Add the form to the mod's selection to export the level.");
+            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details.");
         if (Result.Problems.Num())
             Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
         FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
