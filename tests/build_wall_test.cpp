@@ -51,6 +51,14 @@ int main()
         CHECK(Wall.Columns == 0 && Wall.ColumnHeights.empty());
         CHECK(Near(Wall.TopHeight, 37.5f));
     }
+    // The two links: Area001's wall of three columns goes down from 170 behind it to 50 before it, and up the other way.
+    {
+        const Link Down = ClimbLink(true, 3, false), Up = ClimbLink(false, 3, false);
+        CHECK(Near(Down.FromY, 80) && Near(Down.FromZ, 170) && Near(Down.ToY, -80) && Near(Down.ToZ, 50) && Down.LowCost);
+        CHECK(Near(Up.FromY, -80) && Near(Up.FromZ, 50) && Near(Up.ToY, 80) && Near(Up.ToZ, 170) && !Up.LowCost);
+        CHECK(!ClimbLink(true, 3, true).LowCost);
+        CHECK(Near(ClimbLink(false, 0, false).ToZ, 50));
+    }
     CHECK(Lay(-3, 10).Columns == 0);
     CHECK(Lay(MostColumns + 10, 0).Columns == MostColumns);
     if (Failures)

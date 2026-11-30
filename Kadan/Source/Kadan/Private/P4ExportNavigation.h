@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "P4MapKitCore/navigation_map_export.h"
+#include "UObject/WeakObjectPtr.h"
 
 class AActor;
 class ULevel;
@@ -46,6 +47,42 @@ KADAN_API bool P4BakeMapNavigation(UWorld* World, const FString& MapPackage, con
 // Builds a world's navigation as it is and collects its navigation meshes as the exporter reads them:
 // the Olimar-mode ones (Hero in the name) or the others.
 KADAN_API bool P4BakeWorldNavigation(UWorld* World, bool Hero, std::vector<P4MapKit::NavigationExport::BakedActor>& Out, FString& Error);
+
+// A creator's own level (an area's, a cave floor's or a stage's) holds its navigation as the game's levels do: its
+// World Settings name the game's navigation system, and the level has one navigation mesh of the game's classes for
+// each of the game's three sizes (Pikmin, and those carrying small and large loads), built by the editor. The game's
+// system discards a navigation mesh of any other class, the engine's own included, and such a level has no
+// navigation in the game (core/navigation_cook.md).
+//
+// Names the game's system in the level's World Settings, runs it for the open level in place of the engine's, takes
+// out the navigation meshes it has no agent for, and builds. Built has a few words for each mesh there is now.
+KADAN_API bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error);
+
+// Whether the level has a built navigation mesh for each of those sizes. With Rebuild, a level open in the editor with
+// the game's system running is built again first, so the meshes are of the scene as it is. Told has the words for the
+// creator, and Why what to do when one is missing.
+KADAN_API bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& Why);
+
+// While it lives, the level's navigation settings read as those of the game's levels: a static navigation system, for
+// every agent of the game's. The editor's copy is not static, so the editor builds the meshes as the level changes,
+// and has the three sizes only.
+class KADAN_API FP4CookGameNavigationSettings
+{
+public:
+    explicit FP4CookGameNavigationSettings(UWorld* World);
+    ~FP4CookGameNavigationSettings();
+    FP4CookGameNavigationSettings(const FP4CookGameNavigationSettings&) = delete;
+    FP4CookGameNavigationSettings& operator=(const FP4CookGameNavigationSettings&) = delete;
+
+private:
+    TWeakObjectPtr<class UNavigationSystemConfig> Config;
+    uint32 Mask = 0;
+    bool bStrict = false;
+};
+
+// A cooked level's navigation meshes of the game's classes get the flags the game's maps give each polygon's area
+// (core/navigation_cook.h). The body keeps its size.
+bool P4TranslateNavigationCook(const std::vector<uint8>& Header, std::vector<uint8>& Body, FString& Error);
 
 // Whether export can build the navigation of the map open in World, checked without building. Why says
 // what the creator does first. The Kadan review shows it before export.

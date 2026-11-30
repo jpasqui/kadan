@@ -36,6 +36,8 @@ int main() {
     CHECK(N.Scene == "/Game/Mods/example_course/Caves/hollow/SD_Cave_example_course_hollow.SD_Cave_example_course_hollow");
     CHECK(N.Floors.size() == 2 && N.Floors[1].Key == "Cave_example_course_hollow_F01");
     CHECK(N.Floors[0].CountsPackage == "/Game/Mods/example_course/Caves/hollow/APN_Cave_example_course_hollow_F00");
+    CHECK(N.Floors[0].Lists == "/Game/Mods/example_course/Caves/hollow/APL_Cave_example_course_hollow_F00."
+                               "APL_Cave_example_course_hollow_F00");
     CHECK(N.Floors[0].World == In.Floors[0] && N.Floors[1].ListFolder == "/Game/Mods/example_course/Caves/hollow/F01");
     CHECK(N.MenuRow == N.Key && N.MenuTable == "/Game/Mods/example_course/Caves/hollow/DT_Cave_example_course_hollow_Menu."
                                                "DT_Cave_example_course_hollow_Menu");

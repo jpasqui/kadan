@@ -28,7 +28,8 @@ Its second floor was not read. In the game's placement lists, all 91 story cave 
 last has a hole, and the last has the exit. `EPortalType` has `DungeonExit` as 2 and `DownPortal` as 4.
 
 Every level's world settings are `MyWorldSettings` with `bEnableNavigationSystem` off; a Kadan project's setup
-makes that the project's world settings class, so a new level has it. All share the sublevel set Background, Demo,
+makes that the project's world settings class, so a new level has it. Every level has a navigation mesh of the game's
+classes for each of its three agents, and its settings name the game's navigation system (`navigation_cook.md`). All share the sublevel set Background, Demo,
 Effects, Foliage, GameArea, NPC, Objects, Player, Sound, SoundOption and Teki; title battles add `LVS_Objects` and
 `LVS_Demo`.
 
@@ -38,7 +39,9 @@ Effects, Foliage, GameArea, NPC, Objects, Player, Sound, SoundOption and Teki; t
   `Maps` (area) or `Stages` folder. An area's base is `AreaNNN` for the first number the mod's areas do not use; a
   stage's is its ID with a capital letter.
 - The recipe's actors with their values (Unreal property text), a 20 m square starter platform with game terrain
-  collision, navigation bounds of 40 by 40 m, the world settings, and the navigation (`P4BakeWorldNavigation`).
+  collision, navigation bounds of 40 by 40 m, the world settings, and the navigation: the game's three meshes, built
+  under the game's navigation system (`P4BuildGameNavigation`, `navigation_cook.md`). **Set up level** builds them in
+  a level that has the engine's mesh, which the game discards.
 - The form: `NA_<Id>`, `DS_<Id>` or `NC_<Id>`, its levels set.
 - **New area with a Night Expedition** is an area whose form has one night. It also has the sublevel
   `AreaNNN_Objects_Night`, with one Lumiknoll and four glow sources (`new_area.md`, Night Expeditions). **Set up
@@ -102,7 +105,7 @@ copy.
 
 - `new_level_test.cpp` is a host test; `P4MapKit.Kadan.NewLevel` and `P4MapKit.Kadan.NewLevelKinds`
   (a cave and an area with a night) are editor automation tests with stand-in classes. Neither new kind has been made
-  with the game's classes, nor played.
+  with the game's classes, nor played. `P4MapKit.Kadan.NewLevel` also checks the new level's navigation meshes.
 - `P4MapKit.Kadan.LibraryEmptyPackage` is the editor automation test of the library's empty package. The cook of the
   storage classes in a creator's package has no automation test: it was read from the cooked level of an exported new
   area and seen in the game (2026-11-29).

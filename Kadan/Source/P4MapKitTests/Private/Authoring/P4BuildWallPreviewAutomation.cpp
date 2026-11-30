@@ -6,12 +6,15 @@
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
+#include "AI/Navigation/NavLinkDefinition.h"
 #include "Engine/StaticMesh.h"
 
 // The climbing wall of Cave033_F00 (GWallFlexibleCave_C) drawn by the build wall preview: the level holds one column
 // of eight pieces, the template, and the wall's height option (NeedColumnNum) asks for two. The game builds the
 // other column when the wall begins play; the preview draws it in the editor, and draws the columns, top and
-// collision of a new height, while saves and exports see the map as it is.
+// collision of a new height, while saves and exports see the map as it is. The wall's two navigation links are put
+// where the game's construction puts them for the height, and the previews come back in while an export builds the
+// level's navigation.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4BuildWallPreviewTest, "P4MapKit.Editor.BuildWallPreviewCave033",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FP4BuildWallPreviewTest::RunTest(const FString&)
@@ -59,6 +62,24 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         for (AActor* Actor : Level ? Level->Actors : TArray<AActor*>())
             if (P4IsPreviewBuildObject(Actor) && Actor->GetClass()->GetName().StartsWith(TEXT("GWallFlexibleCave")))
                 Wall = Wall ? Wall : Actor;
+    if (!Wall)
+        // What the map holds in the wall's place: every level's size, and each actor that is a wall or a build object.
+        for (ULevel* Level : World->GetLevels())
+        {
+            if (!Level)
+                continue;
+            AddInfo(FString::Printf(TEXT("%s has %d actors"), *Level->GetOutermost()->GetName(), Level->Actors.Num()));
+            for (AActor* Actor : Level->Actors)
+                if (Actor && (Actor->GetClass()->GetName().Contains(TEXT("Wall")) || P4IsPreviewBuildObject(Actor)))
+                {
+                    TArray<FString> Parts;
+                    for (UActorComponent* Component : Actor->GetComponents())
+                        if (Component && Component->GetClass()->GetName().Contains(TEXT("AI")))
+                            Parts.Add(Component->GetClass()->GetName());
+                    AddInfo(FString::Printf(TEXT("%s of %s, a build object %d: %s"), *Actor->GetName(),
+                        *Actor->GetClass()->GetName(), int32(P4IsPreviewBuildObject(Actor)), *FString::Join(Parts, TEXT(", "))));
+                }
+        }
     if (!TestNotNull(TEXT("the cave's climbing wall is in the map"), Wall))
         return false;
     UActorComponent* AI = nullptr;
@@ -136,7 +157,39 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         return Placed;
     };
 
+    // The wall's two links: down from behind the top to before the foot, and up the other way (core/build_wall.h).
+    const auto Links = [&](int32 Expected)
+    {
+        const FBoolProperty* Off = FindFProperty<FBoolProperty>(AI->GetClass(), TEXT("bDisableNavLink"));
+        const bool bDisabled = Off && Off->GetPropertyValue_InContainer(AI);
+        const FVector High(0.f, 80.f, 50.f + 40.f * Expected), Low(0.f, -80.f, 50.f);
+        int32 Placed = 0;
+        TInlineComponentArray<UChildActorComponent*> Children(Wall);
+        for (UChildActorComponent* Child : Children)
+        {
+            const bool bUpper = Child && Child->ComponentHasTag(TEXT("UpperNavLink"));
+            AActor* Proxy = Child ? Child->GetChildActor() : nullptr;
+            FArrayProperty* Field = Proxy ? FindFProperty<FArrayProperty>(Proxy->GetClass(), TEXT("PointLinks")) : nullptr;
+            const FStructProperty* Inner = Field ? CastField<FStructProperty>(Field->Inner) : nullptr;
+            if (!Inner || Inner->Struct != FNavigationLink::StaticStruct() ||
+                (!bUpper && !Child->ComponentHasTag(TEXT("LowerNavLink"))))
+                continue;
+            FScriptArrayHelper Held(Field, Field->ContainerPtrToValuePtr<void>(Proxy));
+            if (!Held.Num())
+                continue;
+            const FNavigationLink& Link = *reinterpret_cast<const FNavigationLink*>(Held.GetRawPtr(0));
+            const UClass* Area = Link.GetAreaClass();
+            const TCHAR* Wanted = bUpper && !bDisabled ? TEXT("NavArea_DefaultLowCost") : TEXT("NavArea_Branch");
+            AddInfo(FString::Printf(TEXT("%s: %s to %s, direction %d, area %s"), *Child->GetName(), *Link.Left.ToString(),
+                *Link.Right.ToString(), int32(Link.Direction), Area ? *Area->GetName() : TEXT("none")));
+            Placed += Link.Left.Equals(bUpper ? High : Low, 0.01f) && Link.Right.Equals(bUpper ? Low : High, 0.01f) &&
+                Link.Direction == ENavLinkDirection::LeftToRight && Link.bUseSnapHeight && Area && Area->GetName() == Wanted;
+        }
+        return Placed == 2;
+    };
+
     TestTrue(TEXT("the map opens with both columns drawn"), Columns(2));
+    TestTrue(TEXT("the wall's two links span two columns"), Links(2));
 
     // The map's own values, with the previews out.
     FVector TopAt, BoxAt, ClimbScale;
@@ -196,6 +249,7 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
         Tagged(TEXT("NavBoxTo"))->GetRelativeLocation().Equals(BoxAt + FVector(0, 0, 80), 0.01f));
     TestTrue(TEXT("the climbing collision spans the taller wall"),
         Tagged(TEXT("ClimbMesh"))->GetRelativeScale3D().Equals(FVector(1, 1, 5), 0.0001f));
+    TestTrue(TEXT("the links span the taller wall"), Links(4));
     {
         // A save or an export sees the map's own values, and the preview's again after.
         FP4SuspendNativePreviews Out;
@@ -204,6 +258,18 @@ bool FP4BuildWallPreviewTest::RunTest(const FString&)
             Tagged(TEXT("WallTo"))->GetRelativeLocation().Equals(TopAt, 0.01f));
         TestTrue(TEXT("the map's climbing collision while the previews are out"),
             Tagged(TEXT("ClimbMesh"))->GetRelativeScale3D().Equals(ClimbScale, 0.0001f));
+        TestFalse(TEXT("the map's own links while the previews are out, not the taller wall's"), Links(4));
+        {
+            // An export builds the level's navigation with the previews in again.
+            FP4ResumeNativePreviews In;
+            TestEqual(TEXT("the pieces are drawn while navigation is built inside an export"),
+                P4BuildObjectPreviewPieces(Wall).Num(), 24);
+            TestTrue(TEXT("the top is the taller wall's then"),
+                Tagged(TEXT("WallTo"))->GetRelativeLocation().Equals(TopAt + FVector(0, 0, 80), 0.01f));
+        }
+        TestEqual(TEXT("and out again after the build"), P4BuildObjectPreviewPieces(Wall).Num(), 0);
+        TestTrue(TEXT("the map's top again after the build"),
+            Tagged(TEXT("WallTo"))->GetRelativeLocation().Equals(TopAt, 0.01f));
     }
     TestEqual(TEXT("the pieces come back with the previews"), P4BuildObjectPreviewPieces(Wall).Num(), 24);
 

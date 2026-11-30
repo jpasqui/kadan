@@ -32,6 +32,19 @@ struct KADAN_API FP4SuspendNativePreviews
     FP4SuspendNativePreviews();
     ~FP4SuspendNativePreviews();
 };
+// While one is alive inside such a suspension, the previews are in again: the level's navigation is built with the
+// game's objects standing as the game builds them (a gate's wall as long as its options make it, a climbing wall as
+// high, its links at its foot and top). Outside a suspension it does nothing.
+struct KADAN_API FP4ResumeNativePreviews
+{
+    FP4ResumeNativePreviews();
+    ~FP4ResumeNativePreviews();
+    FP4ResumeNativePreviews(const FP4ResumeNativePreviews&) = delete;
+    FP4ResumeNativePreviews& operator=(const FP4ResumeNativePreviews&) = delete;
+
+private:
+    int32 Depth = 0;
+};
 // The same as a pair of calls, for an engine event's begin and end.
 KADAN_API void P4SetNativePreviewsSuspended(bool Suspended);
 // Whether the previews are out at the moment, and whether Object's Property is one of the remembered values. While

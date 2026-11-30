@@ -2,10 +2,14 @@
 #include "P4ExportDriverTestShared.h"
 #include "P4NewArea.h"
 #include "P4NewAreaAssets.h"
+#include "P4GameNavigationTestSupport.h"
 #include "P4GeneratedScene.h"
 #include "P4PlacementExport.h"
+#include "Components/ChildActorComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
+#include "Engine/Level.h"
+#include "GameFramework/WorldSettings.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
 
@@ -120,6 +124,17 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     FP4ExportRoot Root;
     Root.Path = FormName;
     RequestData.Roots.Add(Root);
+    // A level the game opens as a map brings its own navigation. Without the game's, Pikmin have none there.
+    P4GameNavigationTest::FAgents GameAgents;
+    {
+        FP4ExportModResult None;
+        FString Why;
+        TestFalse(TEXT("An area whose level has no navigation of the game's is refused"),
+            P4ExportMod(RequestData, None, Why));
+        TestTrue(TEXT("The refusal says to set the level up: ") + Why, Why.Contains(TEXT("Set up level")));
+    }
+    if (!P4GameNavigationTest::Build(*this, Level.World))
+        return false;
     FP4ExportModResult Exported;
     if (!TestTrue(TEXT("The area exports from its form alone"), P4ExportMod(RequestData, Exported, Error)))
     {
@@ -128,12 +143,40 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
             AddError(Problem);
         return false;
     }
-    TArray<FString> Expected{WorldName, GroundName, Build.ScenePackage, Build.CountsPackage};
+    TArray<FString> Expected{WorldName, GroundName, Build.ScenePackage, Build.CountsPackage, Build.ListsPackage};
     Expected.Sort();
     TArray<FString> Packages = Exported.Packages;
     Packages.Sort();
-    TestTrue(TEXT("The levels and the build's scene and counts ship, and nothing else: ") + FString::Join(Packages, TEXT(", ")),
+    TestTrue(TEXT("The levels and the build's scene, counts and own list of placement lists ship, and nothing else: ") +
+            FString::Join(Packages, TEXT(", ")),
         Packages == Expected);
+    TestTrue(TEXT("Export says the level ships its navigation: ") + FString::Join(Exported.Told, TEXT(" | ")),
+        Exported.Told.ContainsByPredicate([](const FString& Line)
+            { return Line.Contains(TEXT("ships the navigation built in it")) && Line.Contains(TEXT("Pikmin")); }));
+    TestFalse(TEXT("Export does not say a level of the mod's own keeps the game's navigation"),
+        Exported.Told.ContainsByPredicate([](const FString& Line) { return Line.Contains(TEXT("keeps the game's navigation")); }));
+    TestTrue(TEXT("Export says the area has no base, so where the player starts"),
+        Exported.Told.ContainsByPredicate([](const FString& Line)
+            { return Line.Contains(TEXT("Area005_P has no base")) && Line.Contains(TEXT("origin")); }));
+    // The cooked level names that list. The game makes none of a map's placed objects while its World Settings name
+    // no list, and Tsuchi then never gives the map the mod's. The creator's level keeps its own settings.
+    TArray<uint8> CookedLevel;
+    const FString CookedFile = RequestData.WorkDirectory / (RequestData.Mod.Id + TEXT(".export-work/cooked/Carrot4/Content")) /
+        (WorldName.RightChop(6) + TEXT(".umap"));
+    const FTCHARToUTF8 ListName(*Build.ListsPackage);
+    bool NamesList = false;
+    if (TestTrue(TEXT("The cooked level is in the export's work folder: ") + CookedFile,
+            FFileHelper::LoadFileToArray(CookedLevel, *CookedFile)))
+        for (int32 At = 0; At + ListName.Length() <= CookedLevel.Num() && !NamesList; ++At)
+            NamesList = FMemory::Memcmp(CookedLevel.GetData() + At, ListName.Get(), ListName.Length()) == 0;
+    TestTrue(TEXT("The cooked level names the build's own list of placement lists"), NamesList);
+    {
+        const AWorldSettings* Settings = Level.World->PersistentLevel->GetWorldSettings(false);
+        FArrayProperty* Lists = Settings
+            ? FindFProperty<FArrayProperty>(Settings->GetClass(), TEXT("ActorPlacementInfoListAssets")) : nullptr;
+        TestTrue(TEXT("The creator's level names no list after the export"),
+            Lists && FScriptArrayHelper(Lists, Lists->ContainerPtrToValuePtr<void>(Settings)).Num() == 0);
+    }
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
@@ -285,6 +328,9 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     if (!TestTrue(TEXT("The area's levels are created"), Level.World && Objects.World))
         return false;
     Level.Stream(ObjectsName);
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
+        return false;
     FActorSpawnParameters Spawn;
     Spawn.Name = TEXT("P4AreaKochappy");
     const FTransform Place(FRotator(0.f, 90.f, 0.f), FVector(120.f, -40.f, 10.f));
@@ -296,6 +342,36 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
             Placed && P4IsGameplayActor(Placed) && Treasure && P4IsGameplayActor(Treasure)))
         return false;
     const bool Creature = IsCreature(Placed);
+    // The base's ship: an object with the game's PodAIComponent. The game places the player at the base as the world
+    // starts, so the ship's row goes into a list the level names itself.
+    const FString ShipPackage = TEXT("/Game/Carrot4/Placeables/Pod/GPod");
+    const FGameClassHere ShipClass(GActor, ShipPackage, TEXT("GPod"));
+    Spawn.Name = TEXT("P4AreaShip");
+    const FTransform ShipPlace(FVector(-600.f, 200.f, 10.f));
+    AActor* Ship = ShipClass.Class ? Objects.World->SpawnActor(ShipClass.Class, &ShipPlace, Spawn) : nullptr;
+    UClass* PodAI = P4GameClassNamed(TEXT("PodAIComponent"));
+    if (!TestTrue(TEXT("The ship is placed, and the project has the game's pod component"), Ship && PodAI))
+        return false;
+    if (!P4IsBaseObject(Ship))
+    {
+        UActorComponent* Pod = NewObject<UActorComponent>(Ship, PodAI, TEXT("P4AreaPodAI"));
+        Ship->AddInstanceComponent(Pod);
+        Pod->RegisterComponent();
+    }
+    TestTrue(TEXT("The ship is one of a base's objects, and the treasure is not"),
+        P4IsBaseObject(Ship) && !P4IsBaseObject(Treasure) && !P4IsBaseObject(Placed));
+    // A part the Bulborb's own component makes (a child actor), as a gate's pillars are: the game makes it again when
+    // it places the Bulborb, so it is no row of its own.
+    UChildActorComponent* PartOwner = NewObject<UChildActorComponent>(Placed, TEXT("P4AreaPart"));
+    PartOwner->SetupAttachment(Placed->GetRootComponent());
+    Placed->AddInstanceComponent(PartOwner);
+    PartOwner->SetChildActorClass(TreasureClass.Class);
+    PartOwner->RegisterComponent();
+    AActor* Part = PartOwner->GetChildActor();
+    if (!TestTrue(TEXT("The Bulborb has a gameplay object as a part of its own"),
+            Part && P4IsGameplayActor(Part) && Part->GetParentActor() == Placed))
+        return false;
+    const FString PartName = Part->GetName();
 
     const FString FormName = Names.PackageRoot / TEXT("Areas/NA_Placed");
     UPackage* FormPackage = CreatePackage(*FormName);
@@ -340,8 +416,30 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
         [](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4AreaKochappy"); });
     const FP4PlacementRow* TreasureRow = Exported.PlacementRows.FindByPredicate(
         [](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4AreaKaki"); });
-    TestTrue(TEXT("The list has the Bulborb's row and the treasure's"),
-        Exported.PlacementRows.Num() == 2 && BulborbRow && TreasureRow);
+    const FP4PlacementRow* ShipRow = Exported.PlacementRows.FindByPredicate(
+        [](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4AreaShip"); });
+    TestTrue(TEXT("The rows are the Bulborb's, the treasure's and the ship's, and the Bulborb's part has none"),
+        Exported.PlacementRows.Num() == 3 && BulborbRow && TreasureRow && ShipRow &&
+            !Exported.PlacementRows.ContainsByPredicate([&](const FP4PlacementRow& Row) { return Row.Actor == PartName; }));
+    // The list is the level's own: the cooked list of placement lists names it, so the game makes its objects as the
+    // world starts, the base among them. Tsuchi gives nothing, so there is no list of lists of Tsuchi's shape.
+    TestTrue(TEXT("Every row is in the level's own list"),
+        ShipRow && ShipRow->bOwnList && BulborbRow && BulborbRow->bOwnList && TreasureRow && TreasureRow->bOwnList);
+    TestTrue(TEXT("The level's own list ships"), Exported.Packages.Contains(List));
+    TestFalse(TEXT("No list of lists for Tsuchi ships"), Exported.Packages.ContainsByPredicate(
+        [](const FString& Package) { return Package.EndsWith(TEXT("Area005_P_Placements")); }));
+    TestTrue(TEXT("Export says the objects are in the level's own list"), Exported.Told.ContainsByPredicate(
+        [](const FString& Line) { return Line.Contains(TEXT("3 gameplay objects are in the level's own placement list")); }));
+    {
+        const FString Cooked = RequestData.WorkDirectory / (RequestData.Mod.Id + TEXT(".export-work/cooked/Carrot4/Content"));
+        const auto File = [&](const FString& Package) { return Cooked / (Package.RightChop(6) + TEXT(".uasset")); };
+        TestTrue(TEXT("The cooked list of placement lists names the level's own list"),
+            FileNames(File(Build.ListsPackage), TEXT("Area005_P_Objects")));
+        TestTrue(TEXT("The list places the ship"), FileNames(File(List), ShipPackage));
+        TestTrue(TEXT("The list places the Bulborb"), FileNames(File(List), ClassPackage));
+    }
+    TestFalse(TEXT("With a base, export does not say the area has none"),
+        Exported.Told.ContainsByPredicate([](const FString& Line) { return Line.Contains(TEXT("has no base")); }));
     if (BulborbRow && TreasureRow)
     {
         TestEqual(TEXT("The treasure's row counts for treasures"), TreasureRow->Kind, FString(TEXT("Otakara")));
@@ -351,28 +449,30 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
         Creature ? TEXT("1 creatures, 1 treasures") : TEXT("1 treasures"));
     TestTrue(TEXT("Export tells the build's counts: ") + FString::Join(Exported.Told, TEXT(" | ")),
         Exported.Told.Contains(Counted));
-    for (const FString& Package : {WorldName, ObjectsName, Build.ScenePackage, Build.CountsPackage})
+    for (const FString& Package : {WorldName, ObjectsName, Build.ScenePackage, Build.CountsPackage, Build.ListsPackage})
         TestTrue(TEXT("Ships ") + Package, Exported.Packages.Contains(Package));
     TestFalse(TEXT("The Bulborb's class is the player's game's and does not ship"), Exported.Packages.Contains(ClassPackage));
 
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (TestTrue(TEXT("One maps entry gives the level its list"),
-            Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1))
-    {
-        const TSharedPtr<FJsonObject> Entry = (*Maps)[0]->AsObject();
-        TestEqual(TEXT("The entry is the build's level"), Entry->GetStringField(TEXT("map")), WorldName);
-        const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
-        TestTrue(TEXT("The entry names the list"), Entry->TryGetArrayField(TEXT("placements"), Lists) &&
-            Lists->Num() == 1 && (*Lists)[0]->AsString() == List);
-        TestFalse(TEXT("The entry loads no levels into the level"), Entry->HasField(TEXT("levels")));
-    }
+    TestFalse(TEXT("No maps entry gives the level a list: the level names its own"), Manifest->HasField(TEXT("maps")));
     TestTrue(TEXT("The manifest still declares the area"), Manifest->HasField(TEXT("new_maps")));
 
+    // The cooked sublevel has neither the placed objects nor the part.
+    {
+        const FString CookedObjects = RequestData.WorkDirectory /
+            (RequestData.Mod.Id + TEXT(".export-work/cooked/Carrot4/Content")) / (ObjectsName.RightChop(6) + TEXT(".umap"));
+        TestTrue(TEXT("The cooked sublevel is in the export's work folder: ") + CookedObjects,
+            IFileManager::Get().FileExists(*CookedObjects));
+        TestFalse(TEXT("The cooked sublevel leaves the Bulborb out"), FileNames(CookedObjects, TEXT("P4AreaKochappy")));
+        TestFalse(TEXT("The cooked sublevel leaves the Bulborb's part out"), FileNames(CookedObjects, PartName));
+        TestFalse(TEXT("The cooked sublevel leaves the ship out"), FileNames(CookedObjects, TEXT("P4AreaShip")));
+    }
     // The saved level keeps the object, and the object is as it was.
     TestTrue(TEXT("The sublevel still holds the Bulborb"), Objects.World->PersistentLevel->Actors.Contains(Placed));
+    TestTrue(TEXT("The sublevel still holds the Bulborb's part"), Objects.World->PersistentLevel->Actors.Contains(Part));
+    TestFalse(TEXT("The part is not left transient"), Part->HasAnyFlags(RF_Transient));
     TestFalse(TEXT("The Bulborb is not left transient"), Placed->HasAnyFlags(RF_Transient));
     TestFalse(TEXT("Its components are not left transient"),
         Placed->GetRootComponent() && Placed->GetRootComponent()->HasAnyFlags(RF_Transient));
@@ -402,7 +502,8 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
 }
 
 // An area with nights: its objects go into a list for day and night, one for the day and one for the night, by their
-// sublevels' names. The story's "maps" entry gives the first two and the night's entry the first and the last. The
+// sublevels' names. The first is the level's own, which the game reads itself. The story's "maps" entry gives the
+// day's and the night's entry the night's. The
 // night's objects count for nothing and come back every night, no two rows share a number, and the nights' starting
 // Pikmin are rows of the area's own table.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportNewAreaNightsTest, "P4MapKit.Export.NewAreaNights",
@@ -428,6 +529,9 @@ bool FP4ExportNewAreaNightsTest::RunTest(const FString&)
     const FString Sublevels = Names.PackageRoot / TEXT("Maps/Sublevels/Area005_Objects");
     FAreaWorld Level(WorldName), Both(Sublevels), Day(Sublevels + TEXT("_Day")), Night(Sublevels + TEXT("_Night"));
     if (!TestTrue(TEXT("The area's levels are created"), Level.World && Both.World && Day.World && Night.World))
+        return false;
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
         return false;
     for (const TCHAR* Part : {TEXT(""), TEXT("_Day"), TEXT("_Night")})
         Level.Stream(Sublevels + Part);
@@ -554,6 +658,18 @@ bool FP4ExportNewAreaNightsTest::RunTest(const FString&)
         Numbers.Add(Row.Id);
     TestTrue(TEXT("Each object has a row with a number of its own"),
         Exported.PlacementRows.Num() == 3 && Numbers.Num() == 3);
+    int32 OwnRows = 0;
+    for (const FP4PlacementRow& Row : Exported.PlacementRows)
+        OwnRows += Row.bOwnList ? 1 : 0;
+    TestEqual(TEXT("The object for day and night is in the level's own list, and the other two are not"), OwnRows, 1);
+    {
+        const FString Lists = RequestData.WorkDirectory / (RequestData.Mod.Id + TEXT(".export-work/cooked/Carrot4/Content")) /
+            (Build.ListsPackage.RightChop(6) + TEXT(".uasset"));
+        TestTrue(TEXT("The cooked list of placement lists names the list for day and night"),
+            FileNames(Lists, TEXT("Area005_P_Objects")));
+        TestFalse(TEXT("It names neither the day's list nor the night's"),
+            FileNames(Lists, TEXT("Area005_P_Objects_Day")) || FileNames(Lists, TEXT("Area005_P_Objects_Night")));
+    }
     TestTrue(TEXT("The night's treasure does not count for exploration: ") + FString::Join(Exported.Told, TEXT(" | ")),
         Exported.Told.Contains(TEXT("Area005_P counts for exploration: 2 treasures.")));
     TestTrue(TEXT("The nights' table ships"), Exported.Packages.Contains(Build.NightsPackage));
@@ -565,16 +681,17 @@ bool FP4ExportNewAreaNightsTest::RunTest(const FString&)
     if (TestTrue(TEXT("The level has an entry for the story and one for the night"),
             Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 2))
     {
+        // The list for day and night is the level's own, which the game reads in both, so neither entry names it.
         const auto Gives = [&](int32 Index, const FString& Own)
         {
             const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
             const TSharedPtr<FJsonObject> Entry = (*Maps)[Index]->AsObject();
             return Entry->GetStringField(TEXT("map")) == WorldName && Entry->TryGetArrayField(TEXT("placements"), Lists) &&
-                Lists->Num() == 2 && (*Lists)[0]->AsString() == List && (*Lists)[1]->AsString() == List + Own;
+                Lists->Num() == 1 && (*Lists)[0]->AsString() == List + Own;
         };
-        TestTrue(TEXT("The story gets the shared list and the day's"), Gives(0, TEXT("_Day")));
+        TestTrue(TEXT("The story gets the day's list"), Gives(0, TEXT("_Day")));
         TestFalse(TEXT("The story's entry names no mode"), (*Maps)[0]->AsObject()->HasField(TEXT("mode")));
-        TestTrue(TEXT("The night gets the shared list and its own"), Gives(1, TEXT("_Night")));
+        TestTrue(TEXT("The night gets its own list"), Gives(1, TEXT("_Night")));
         FString Mode;
         TestTrue(TEXT("The night's entry is for the night"),
             (*Maps)[1]->AsObject()->TryGetStringField(TEXT("mode"), Mode) && Mode == TEXT("night"));

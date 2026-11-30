@@ -87,6 +87,7 @@ struct Build {
     std::string WorldPackage, World;          // the creator's AreaNNN_P
     std::string ScenePackage, Scene;          // SD_AreaNNN
     std::string CountsPackage, Counts;        // APN_AreaNNN_P
+    std::string ListsPackage, Lists;          // APL_AreaNNN_P: the level's own list of placement lists, empty
     std::string NightsPackage, Nights;        // DT_AreaNNN_Nights, or empty without nights
     std::string Folder;
 };
@@ -173,6 +174,8 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
         B.Scene = Object(B.ScenePackage);
         B.CountsPackage = B.Folder + "/APN_" + B.Token + "_P";
         B.Counts = Object(B.CountsPackage);
+        B.ListsPackage = B.Folder + "/APL_" + B.Token + "_P";
+        B.Lists = Object(B.ListsPackage);
         if (!In.Nights.empty()) {
             B.NightsPackage = B.Folder + "/DT_" + B.Token + "_Nights";
             B.Nights = Object(B.NightsPackage);

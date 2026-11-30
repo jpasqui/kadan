@@ -300,6 +300,9 @@ bool Show(AActor* Gate, FGate& State)
             Place(State, Part, FVector(Wall.PillarRX, At.Y, At.Z));
         else if (Part == Physics)
             Place(State, Part, FVector(InsideX, At.Y, At.Z));
+        // The gate's ground mesh ends at the wall's middle too (gate_wall.h: seen in the game, not read from its code).
+        else if (Tagged(Part, TEXT("FixedGroundMesh")))
+            Place(State, Part, FVector(InsideX, At.Y, At.Z));
         else if (Tagged(Part, TEXT("AddWall")) || Tagged(Part, TEXT("AddGround")))
         {
             // The pieces the map's level holds give way to the preview's.

@@ -204,6 +204,15 @@ AActor* Place(ULevel* Level, UClass* Class, const FVector& Location, float Yaw)
     return Level->OwningWorld->SpawnActor(Class, &Where, Spawn);
 }
 
+void BuildBoundsBrush(ANavMeshBoundsVolume* Bounds, const FVector& Size)
+{
+    UCubeBuilder* Builder = NewObject<UCubeBuilder>();
+    Builder->X = Size.X;
+    Builder->Y = Size.Y;
+    Builder->Z = Size.Z;
+    BuildVolumeBrush(Bounds, Builder);
+}
+
 // Places one of the recipe's actors with its values. A value that cannot be set is a problem, not a failure.
 AActor* PlaceRecipeActor(ULevel* Level, const NL::Actor& Recipe, TArray<FString>& Problems)
 {
@@ -214,12 +223,7 @@ AActor* PlaceRecipeActor(ULevel* Level, const NL::Actor& Recipe, TArray<FString>
         return nullptr;
     }
     if (ANavMeshBoundsVolume* Bounds = Cast<ANavMeshBoundsVolume>(Actor))
-    {
-        UCubeBuilder* Builder = NewObject<UCubeBuilder>();
-        Builder->X = Builder->Y = 4000.f;
-        Builder->Z = 2000.f;
-        BuildVolumeBrush(Bounds, Builder);
-    }
+        BuildBoundsBrush(Bounds, FVector(4000.f, 4000.f, 2000.f));
     // The actor's own values, then its components', which the construction scripts make again.
     const auto Set = [&](bool Components)
     {
@@ -269,7 +273,7 @@ bool PlaceFloor(ULevel* Level, float FloorSize, TArray<FString>& Problems)
     Floor->SetActorLabel(TEXT("Starter Floor"));
     Floor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
     FString Error;
-    if (!P4SetCreatorGroundType(Floor, {TEXT("Soil"), 0x80400022u}, Error))
+    if (!P4SetCreatorGroundType(Floor, {TEXT("Soil"), P4SoilGroundTag}, Error))
     {
         Problems.Add(TEXT("The starter floor could not get terrain collision. ") + Error);
         Floor->GetWorld()->EditorDestroyActor(Floor, true);
@@ -331,10 +335,12 @@ void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Add
 
 void BuildNavigation(UWorld* World, TArray<FString>& Added, TArray<FString>& Problems)
 {
-    std::vector<P4MapKit::NavigationExport::BakedActor> Baked;
+    // The game's three navigation meshes, built in the level under the game's own navigation system. The game
+    // discards a mesh the engine's system builds (core/navigation_cook.md).
+    TArray<FString> Built;
     FString Error;
-    if (P4BakeWorldNavigation(World, false, Baked, Error))
-        Added.Add(TEXT("the level's navigation"));
+    if (P4BuildGameNavigation(World, Built, Error))
+        Added.Add(TEXT("the level's navigation (") + FString::Join(Built, TEXT(", ")) + TEXT(")"));
     else
         Problems.Add(TEXT("The navigation was not built: ") + Error);
 }
@@ -702,6 +708,16 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
     if (BuildNav)
         BuildNavigation(World, Out.Added, Out.Problems);
     return true;
+}
+
+AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size)
+{
+    ANavMeshBoundsVolume* Bounds = IsInGameThread()
+        ? Cast<ANavMeshBoundsVolume>(Place(Level, ANavMeshBoundsVolume::StaticClass(), FVector::ZeroVector, 0.f))
+        : nullptr;
+    if (Bounds)
+        BuildBoundsBrush(Bounds, Size);
+    return Bounds;
 }
 
 AActor* P4PlaceInLevel(UWorld* World, const FString& ClassPath, const FString& Part, const FVector& Location, float Yaw)

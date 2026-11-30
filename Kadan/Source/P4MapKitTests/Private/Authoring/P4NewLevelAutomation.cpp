@@ -1,7 +1,9 @@
 #if P4_MAPKIT_TESTS
 #include "P4NewLevel.h"
 #include "P4DandoriStage.h"
+#include "P4ExportNavigation.h"
 #include "P4GameNames.h"
+#include "P4GameNavigationTestSupport.h"
 #include "P4GroundTypes.h"
 #include "P4ModDescriptor.h"
 #include "P4NewArea.h"
@@ -240,6 +242,38 @@ bool FP4NewLevelTest::RunTest(const FString&)
     TestEqual(TEXT("The ship is in the Objects sublevel"), CountIn(TEXT("Meadow_Objects"), UTF8_TO_TCHAR(NL::kShip)), 1);
     TestEqual(TEXT("The ship's camp is in the Objects sublevel"), CountIn(TEXT("Meadow_Objects"), UTF8_TO_TCHAR(NL::kShipCamp)), 1);
     TestEqual(TEXT("The navigation bounds are in the level itself"), CountIn(FString(), TEXT("/Script/NavigationSystem.NavMeshBoundsVolume")), 1);
+    // The navigation is the game's: a mesh of the game's class for each of its three sizes, and none of the engine's,
+    // which the game discards. The menu builds it when it makes the level; a test's level is not opened, so it is
+    // built here, as Set up level builds it.
+    {
+        P4GameNavigationTest::FAgents GameAgents;
+        FString NavigationTold, NavigationWhy;
+        TestFalse(TEXT("A level without the game's navigation is told to be set up"),
+            P4LevelGameNavigation(World, false, NavigationTold, NavigationWhy));
+        TestTrue(TEXT("It says how: ") + NavigationWhy, NavigationWhy.Contains(TEXT("Set up level")));
+        TArray<FString> Built;
+        FString BuildError;
+        const bool Navigation = TestTrue(TEXT("The game's navigation is built in the new level: ") + BuildError,
+                P4BuildGameNavigation(World, Built, BuildError)) &&
+            TestTrue(TEXT("The level then has the game's navigation: ") + NavigationWhy,
+                P4LevelGameNavigation(World, false, NavigationTold, NavigationWhy));
+        TestEqual(TEXT("Three meshes are built: ") + FString::Join(Built, TEXT(", ")), Built.Num(), 3);
+        if (Navigation)
+        {
+            AddInfo(NavigationTold);
+            TestEqual(TEXT("No navigation mesh of the engine's own class is left"),
+                CountIn(FString(), TEXT("/Script/NavigationSystem.RecastNavMesh")) -
+                    CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshPikmin")) -
+                    CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshOtakaraSmall")) -
+                    CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshOtakaraBig")), 0);
+            TestEqual(TEXT("One navigation mesh for Pikmin"),
+                CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshPikmin")), 1);
+            TestEqual(TEXT("One navigation mesh for small loads"),
+                CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshOtakaraSmall")), 1);
+            TestEqual(TEXT("One navigation mesh for large loads"),
+                CountIn(FString(), TEXT(P4_GAME_SCRIPT_PACKAGE ".RecastNavMeshOtakaraBig")), 1);
+        }
+    }
     AStaticMeshActor* Floor = nullptr;
     for (ULevel* Level : World->GetLevels())
         if (Level && FPackageName::GetShortName(Level->GetOutermost()->GetName()) == TEXT("Meadow_Ground"))

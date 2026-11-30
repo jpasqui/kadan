@@ -72,7 +72,8 @@ bool FP4ExportRun::WriteManifest()
             }
             else if (Each && Each->Navigation.Kept)
                 Result.Told.Append(Each->Navigation.Told);
-            else
+            // A level of the mod's own has no navigation of the game's to keep: it ships what was built in it.
+            else if (!DestinationLevels.Contains(UTF8_TO_TCHAR(Maps[Index].Package.c_str())))
                 Result.Told.Add(FString::Printf(
                     TEXT("Nothing you changed is walked on or stands in the way, so %s keeps the game's navigation."),
                     *MapName));
@@ -98,23 +99,30 @@ bool FP4ExportRun::WriteManifest()
                     : FString::Printf(
                           TEXT("%d of your added static meshes have baked lighting from the game's own lights."),
                           Result.BakedActors.Num()));
-        for (const auto& List : PlacementLists)
-            if (List->Rows.Num())
-            {
-                const FP4PlacementList& Placements = *List;
-                int32 Changed = 0;
-                for (const FP4PlacementRow& Row : Placements.Rows)
-                    Changed += Row.Blobs.Num() ? 1 : 0;
-                Result.Told.Add(FString::Printf(
-                    TEXT(
-                        "%d gameplay objects are in the placement list %s, and the game saves what becomes of them. %d of them have options you changed."),
-                    Placements.Rows.Num(), *Placements.Package, Changed));
-            }
     }
     else
         Neutral["mod.json"] = "{\"id\":" + P4MapKit::Export::Quote(Mod.Id) +
             ",\"name\":" + P4MapKit::Export::Quote(Mod.Name) + ",\"version\":" + P4MapKit::Export::Quote(Mod.Version) +
             ",\"framework\":" + std::to_string(P4MapKit::Export::MinimumFrameworkApi) + "}";
+    // What the placement lists hold, whether Tsuchi gives them or the level names its own.
+    for (const auto& List : PlacementLists)
+        if (List->Rows.Num())
+        {
+            const FP4PlacementList& Placements = *List;
+            int32 Changed = 0;
+            for (const FP4PlacementRow& Row : Placements.Rows)
+                Changed += Row.Blobs.Num() ? 1 : 0;
+            if (Placements.bOwn)
+                Result.Told.Add(FString::Printf(
+                    TEXT(
+                        "%d gameplay objects are in the level's own placement list %s. The game makes them as the level starts and saves what becomes of them. %d of them have options you changed."),
+                    Placements.Rows.Num(), *Placements.Package, Changed));
+            else
+                Result.Told.Add(FString::Printf(
+                    TEXT(
+                        "%d gameplay objects are in the placement list %s, and the game saves what becomes of them. %d of them have options you changed."),
+                    Placements.Rows.Num(), *Placements.Package, Changed));
+        }
     if (Tables->Values.Num() || Content->Values.Num() || !NewStages.IsEmpty() || !NewMaps.IsEmpty() || !NewCaves.IsEmpty())
     {
         TSharedPtr<FJsonObject> Manifest;
@@ -240,7 +248,8 @@ bool FP4ExportRun::PackContainer()
         if (List->Asset.IsValid())
         {
             Shipped.Add(List->Package);
-            Shipped.Add(List->ListPackage);
+            if (List->ListAsset.IsValid())
+                Shipped.Add(List->ListPackage);
         }
     for (const FString& Package : DestinationPackages)
         Shipped.AddUnique(Package);

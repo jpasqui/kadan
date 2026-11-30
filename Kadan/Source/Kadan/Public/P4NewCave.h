@@ -69,6 +69,7 @@ struct KADAN_API FP4NewCaveFloor
     TArray<FString> Sublevels;
     FString Key; // what an entrance's or a hole's ToLevelName names: <cave key>_F00
     FString ScenePackage, CountsPackage, ListFolder;
+    FString ListsPackage; // the floor's own list of placement lists, empty, which its cooked World Settings name
 };
 
 struct KADAN_API FP4NewCavePlan

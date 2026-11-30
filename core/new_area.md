@@ -41,9 +41,57 @@ Read from the game's 1.1.1 files and an imported copy, 2026-11-26.
   the game's template with the first base, player stream and arrival demo, and makes the scene and counts
   (`P4CookGamePreviewContent`). Area export makes the area the same way and declares it under `new_maps`.
 - The area's gameplay objects go into a placement list of the level's own (`<area folder>/Placements/
-  Area005_P_Objects`), which a `maps` entry gives that level, and the cooked level leaves them out. Tsuchi's
-  `add-a-map.md` names this route (a `maps` entry for the map's world), and the list's mark row lets the save keep
-  what becomes of them. Test status: `P4MapKit.Export.NewAreaPlacements` is an editor automation test.
+  Area005_P_Objects`), and the cooked level leaves them out. The objects that are there by day and by night are in
+  the list the level's own `APL_Area005_P` names, which the game reads itself as the world starts (below). Only the
+  lists of a day's or a night's objects are given by a `maps` entry, Tsuchi's route for a map's world
+  (`add-a-map.md`), with a mark row that lets the save keep what becomes of them. Test status:
+  `P4MapKit.Export.NewAreaPlacements` is an editor automation test.
+- The game makes none of a level's placed objects when the level's World Settings name no list of placement lists.
+  In the 1.1.1 binary, the function that builds a world's object generators (`FUN_01c034a0`) returns before building
+  any when `MyWorldSettings.ActorPlacementInfoListAssets` is empty, and the game then never marks them built. Tsuchi
+  gives a `maps` entry's lists only once they are built, so a new area had no ship, camp or any other object. Every
+  area of the game's names one such asset, `APL_AreaNNN_P`. Kadan generates one (`APL_Area005_P`, of the
+  game's `ActorPlacementInfoListAsset` class) beside the area's scene, and the level names it in its cooked copy only
+  (`FP4NameOwnPlacementLists`); the creator's level keeps what it had. Seen in the game (1.1.1, 2026-11-29): with it,
+  a new area's ship and camp are there and its four generators are built. Test status: `new_area_test.cpp` is a host
+  test of the name, and `P4MapKit.Export.NewArea` an editor automation test that the cooked level names the list.
+- A child actor of a placed object (a gate's pillars, a climbing wall's two ends, the ship's box) is made by its
+  parent's own component when the game places the parent. So it has no row of its own and is not in the cooked
+  level. Before 2026-11-29 both happened: a level with two gates and a climbing wall had 11 rows for 8 objects and
+  the children a second time in the level. Seen in the game since (1.1.1, 2026-11-29): the same level has 8 rows,
+  four pillars for two gates, and one of each end of the wall. `P4MapKit.Export.NewAreaPlacements` is an editor
+  automation test of it. The first test export also shipped the game's `BP_NavLinkProxyForObjTest` whole: the
+  wall's two link proxies are child actors, and the cooked level named their class while it held them.
+- **The level's own list.** The objects that are there by day and by night (`Area005_P_Objects`) are the level's
+  own list: an `ActorPlacementInfoAsset` with no mark row, which `APL_Area005_P` names, so the game makes its
+  generators as the world starts. No `maps` entry names it. Tsuchi gives a `maps` entry's lists later, at its first
+  look at the world once the game has made its generators, and that is too late for two things. Seen in the game
+  (1.1.1, 2026-11-29 and 30) on a test area whose base was moved to (-1200, 0):
+  - With every object in the list Tsuchi gives: on the first visit the ship and camp were at (-1200, 0), but the
+    captain and Oatchi started 15 cm from the map's origin, the camp read `CampState` `Active` and not `Current`,
+    and Pikmin told to build a climbing wall went to the ship for material and stayed in `Build/TakeOut` with the
+    wall at 0 of 24. On the second visit of the same session (`story.travel` to the area again) the save had the
+    area's generators and the game made them as the world started: the captain started at (-1200, -15), the camp
+    read `Current`, and 30 Pikmin built the wall to 24 of 24.
+  - With only the base in the level's own list: the first visit started at the base with the camp `Current`, but
+    the wall again stayed at 0 of 24 with the Pikmin in `Build/TakeOut`.
+  - With every such object in the level's own list: the first visit started at the base, each object was there
+    once, and 30 Pikmin built the wall to 24 of 24 in 20 seconds. The same on 2.0.0.
+  An area whose base stays at the origin starts the player at the base either way, which is why the first test area
+  did not show it.
+  - The rows keep the placement numbers they would have in a list with a mark row (`P4BuildPlacementList`, `Own`),
+    so a save that got these objects from a list Tsuchi gave has their generators under the same numbers.
+  - A day's or a night's objects (`..._Objects_Day`, `..._Objects_Night`) are still given by Tsuchi: how the game
+    picks its own lists by the time of day has not been read. Export tells of a base object or an object Pikmin build
+    in such a sublevel, and of an area with no base among the objects for day and night (`P4IsBaseObject`: an actor
+    with the game's `PodAIComponent`, `AreaBaseCampComponent` or `OnyonAIComponent`).
+  - Area001's bases are `GPodCamp01`, `GPodCamp` and `GPodCamp02` with a `GOnyonCamp` each, numbered 0 to 3, the
+    first `Current` and the others `Active`. The game's table of bases (`DT_AreaBaseCampTransition`) has rows for 1 to
+    3 only, and Tsuchi's row for a new area names base 1. `story.travel`'s second argument is the base's number.
+  - Test status: `P4MapKit.Export.NewAreaPlacements` and `NewAreaNights` are editor automation tests of the list,
+    its rows, what the cooked list of placement lists names and what the manifest's `maps` gives. The game checks
+    are the ones above; no night has been played.
+- The level brings its own navigation, built in it for the game's three sizes (`navigation_cook.md`).
 - Each row of that list names what it counts for in the area's exploration, and the area's counts are what the
   list makes: its rows' kinds, its creatures and what its objects always drop (`explore_counts.md`). Test status:
   `P4MapKit.Export.NewAreaPlacements` and `P4MapKit.Export.PlacementCounts` are editor automation tests, and
@@ -86,10 +134,11 @@ its source on 2026-11-29, and from the game's 442 placement lists on 1.1.1.
   Lumiknolls for each of its nights has not been found either.
 - Tsuchi gives a `maps` entry without a mode by day only, and one with `"mode": "night"` at night only. So an area
   with nights has up to three lists, by its levels' names (`TimeOf`): `AreaNNN_P_Objects` for day and night,
-  `..._Objects_Day` and `..._Objects_Night`. The story's entry names the first two, and the night's the first and the
-  last, or the night would have no base. Tsuchi marks a list by its path, so the shared list keeps one mark. Each
-  list makes its placement numbers from its own name, as Tsuchi passes over a row whose number the map already has.
-  An area without nights has one list, as before.
+  `..._Objects_Day` and `..._Objects_Night`. The first is the level's own list, which the game reads itself (Areas,
+  above), so it holds the base in the story and at night. The story's entry names the day's list and the night's
+  entry the night's. Each list makes its placement numbers from its own name, as Tsuchi passes over a row whose
+  number the map already has. An area without nights has one list and no `maps` entry. That the game reads the
+  level's own list at night too has not been checked in the game.
 - Apart from the demo rows, almost every row of the game's night lists has the rebirth type `AlwaysRebirth`, and none
   counts for exploration. Kadan's night list does the same, unless the creator changed an object's `RebirthInfo`.
 - `night_message`, Yonny's line, has no field: on 1.1.1 the game did not pick it over its shared night lines

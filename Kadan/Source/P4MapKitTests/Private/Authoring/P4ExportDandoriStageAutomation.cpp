@@ -4,6 +4,7 @@
 #include "P4DandoriStageAssets.h"
 #include "P4ExportWork.h"
 #include "P4GameNames.h"
+#include "P4GameNavigationTestSupport.h"
 #include "Engine/DataTable.h"
 #include "HAL/FileManager.h"
 #include "Misc/ScopeExit.h"
@@ -56,6 +57,9 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     FStageWorld Level(WorldName);
     FStageWorld Player(PlayerName);
     if (!TestTrue(TEXT("The stage's levels are created"), Level.World && Player.World))
+        return false;
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
         return false;
     ULevelStreamingAlwaysLoaded* Streaming = NewObject<ULevelStreamingAlwaysLoaded>(Level.World, NAME_None, RF_Transactional);
     Streaming->SetWorldAssetByPackageName(FName(*PlayerName));
@@ -191,6 +195,9 @@ bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
     const FString WorldName = Names.PackageRoot / TEXT("Stages/Grove_P");
     FStageWorld Level(WorldName);
     if (!TestNotNull(TEXT("The stage's level is created"), Level.World))
+        return false;
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
         return false;
     AActor* Rule = Level.World->SpawnActor(RuleClass);
     FStructProperty* Settings = FindFProperty<FStructProperty>(RuleClass, TEXT("GameSettings"));

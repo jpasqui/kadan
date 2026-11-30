@@ -193,8 +193,9 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
         Build.Scene = Wide(B.Scene);
         Build.CountsPackage = Wide(B.CountsPackage);
         Build.Counts = Wide(B.Counts);
+        Build.ListsPackage = Wide(B.ListsPackage);
         Build.NightsPackage = Wide(B.NightsPackage);
-        for (const FString& Package : {Build.ScenePackage, Build.CountsPackage, Build.NightsPackage})
+        for (const FString& Package : {Build.ScenePackage, Build.CountsPackage, Build.ListsPackage, Build.NightsPackage})
             if (!Package.IsEmpty() && FPackageName::DoesPackageExist(Package))
                 return Fail(Error, Package + TEXT(" is where export puts the area's generated assets. Move that asset elsewhere."));
         Plan.Builds.Add(MoveTemp(Build));
@@ -288,9 +289,10 @@ bool FP4NewAreaAssets::Create(const FP4NewAreaPlan& Plan, uint64 CountsVersion, 
     }
     UClass* SceneClass = P4GameClassNamed(TEXT("GameSceneData"));
     UClass* CountsClass = P4GameClassNamed(TEXT("ActorPlacedNumAsset"));
-    if (!SceneClass || !CountsClass)
+    UClass* ListsClass = P4GameClassNamed(TEXT("ActorPlacementInfoListAsset"));
+    if (!SceneClass || !CountsClass || !ListsClass)
     {
-        Error = TEXT("This project lacks the game's scene and counts types. Import a map first.");
+        Error = TEXT("This project lacks the game's scene, counts and placement list types. Import a map first.");
         return false;
     }
     UObject* Stock = Generated.Game(P4NewAreaStockParentPath(), SceneClass, Error);
@@ -298,7 +300,9 @@ bool FP4NewAreaAssets::Create(const FP4NewAreaPlan& Plan, uint64 CountsVersion, 
     {
         UObject* Scene = Stock ? Generated.Make(Build.ScenePackage, SceneClass, Error) : nullptr;
         UObject* Counts = Scene ? Generated.Make(Build.CountsPackage, CountsClass, Error) : nullptr;
-        if (!Counts || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
+        // The level's own list of placement lists, as made: it holds none.
+        UObject* Lists = Counts ? Generated.Make(Build.ListsPackage, ListsClass, Error) : nullptr;
+        if (!Lists || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
             !P4WriteGameScene(Scene, Stock, Build.World, Counts, Error))
         {
             Release();

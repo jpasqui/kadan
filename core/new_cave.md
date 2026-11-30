@@ -31,10 +31,14 @@ All in `<mod content>/Caves/<cave ID>/`, with the key `Cave_<mod ID>_<cave ID>` 
 - `DT_<key>_Menu`, row `<key>`: a `DT_UICaveInfo` row written whole (`cave_info.md`): the form's Pikmin shown and
   found and darkness, and each floor's treasures and castaways as its placement list counts them. Nothing is
   copied from a stock cave's row, whose counts and Olimar log entry are that cave's.
-- A placement list for each floor that holds gameplay objects (`F00/`, `F01/`), given to the floor's level through a
-  `maps` entry, as an area's is: Tsuchi gives a `maps` entry's lists in story caves too. The cooked floor leaves the
-  objects out, and the creator's level keeps them. A floor's counts are what its list makes, without creatures,
-  which the game's caves count none of (`explore_counts.md`).
+- A placement list for each floor that holds gameplay objects (`F00/`, `F01/`). It is the floor's own list, as an
+  area's is (`new_area.md`, The level's own list): the floor's `APL_<key>_FNN` names it and the game makes its
+  objects as the floor starts, the ship and camp among them. The cooked floor leaves the objects out, and the
+  creator's level keeps them. A floor's counts are what its list makes, without creatures, which the game's caves
+  count none of (`explore_counts.md`).
+- `APL_<key>_FNN` for each floor: the list of placement lists the floor's cooked level names. The game makes none
+  of a level's placed objects without one (`new_area.md`, Areas). The cave's floors have not been played with it.
+- Each floor's level brings its own navigation (`navigation_cook.md`).
 
 ## Portals
 

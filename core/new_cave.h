@@ -33,6 +33,7 @@ struct Floor {
     std::string Key;                    // <cave key>_F00: what an entrance's or a hole's ToLevelName names
     std::string ScenePackage, Scene;    // SD_<key>, its parent the cave's scene, opening World
     std::string CountsPackage, Counts;  // APN_<key>, what the floor holds
+    std::string ListsPackage, Lists;    // APL_<key>: the floor's own list of placement lists, empty
     std::string ListFolder;             // where the floor's placement list goes
 };
 
@@ -96,6 +97,8 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
         F.Scene = Object(F.ScenePackage);
         F.CountsPackage = Here + "/APN_" + F.Key;
         F.Counts = Object(F.CountsPackage);
+        F.ListsPackage = Here + "/APL_" + F.Key;
+        F.Lists = Object(F.ListsPackage);
         F.ListFolder = Here + "/F" + Two(I);
         N.Floors.push_back(std::move(F));
     }

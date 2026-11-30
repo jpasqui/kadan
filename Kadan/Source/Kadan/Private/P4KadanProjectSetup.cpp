@@ -3,6 +3,7 @@
 #include "P4AuthoringRows.h"
 #include "P4ExportProcess.h"
 #include "P4ModDescriptor.h"
+#include "P4GroundTypes.h"
 #include "P4NewLevel.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
@@ -570,6 +571,23 @@ FString UP4AuthoringTools::NativePlaceInLevel(const FString& ClassPath, const FS
 {
     AActor* Actor = P4PlaceInLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, ClassPath, Part, Location, Yaw);
     return Actor ? Actor->GetPathName() : FString();
+}
+
+FString UP4AuthoringTools::NativeSetGroundType(AActor* Actor, const FString& Type)
+{
+    if (!IsInGameThread() || !IsValid(Actor))
+        return TEXT("Choose an actor of the open level.");
+    FP4GroundType Chosen;
+    for (const FP4GroundType& Known : P4ImportedGroundTypes())
+        if (Known.Name.Equals(Type, ESearchCase::IgnoreCase))
+            Chosen = Known;
+    // Soil is there without an imported level of the game's, as for the starter floor.
+    if (Chosen.Name.IsEmpty() && Type.Equals(TEXT("Soil"), ESearchCase::IgnoreCase))
+        Chosen = {TEXT("Soil"), P4SoilGroundTag};
+    if (Chosen.Name.IsEmpty())
+        return TEXT("No ground type is named ") + Type + TEXT(".");
+    FString Error;
+    return P4SetCreatorGroundType(Actor, Chosen, Error) ? FString() : Error;
 }
 
 FString UP4AuthoringTools::NativeSetUpLevel(int32 Kind, bool BuildNavigation)

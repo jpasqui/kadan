@@ -358,6 +358,22 @@ FP4SuspendNativePreviews::~FP4SuspendNativePreviews()
         SwapAll();
 }
 
+FP4ResumeNativePreviews::FP4ResumeNativePreviews() : Depth(SuspendDepth)
+{
+    if (!Depth)
+        return;
+    SuspendDepth = 0;
+    SwapAll();
+}
+
+FP4ResumeNativePreviews::~FP4ResumeNativePreviews()
+{
+    if (!Depth)
+        return;
+    SuspendDepth = Depth;
+    SwapAll();
+}
+
 void P4SetNativePreviewsSuspended(bool Suspended)
 {
     if (Suspended ? SuspendDepth++ == 0 : --SuspendDepth == 0)

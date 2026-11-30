@@ -67,6 +67,8 @@ struct FP4PlacementRow
     uint64 Id = 0;
     FTransform Transform;
     TMap<FString, TArray<uint8>> Blobs;
+    // The row is in the level's own list (FP4PlacementList::bOwn), which the game reads as the level starts.
+    bool bOwnList = false;
 };
 // A gameplay object of the game's that a level edit moves, changes or removes and that the game builds from a
 // row of its placement lists: the actor, the list's package (an AP_ asset of the game's) and the row's number.

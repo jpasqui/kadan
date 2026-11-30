@@ -282,9 +282,12 @@ TArray<FString> EditedFromClass(UObject* Object)
     const UObject* Class = Object ? Object->GetArchetype() : nullptr;
     if (!Class || Class->GetClass() != Object->GetClass())
         return Out;
+    // A part the object owns (an instanced subobject, as a sound handler's units) is always the object's own copy
+    // of its class's, so it is compared by what it holds: one of the same name, made from the class's and with the
+    // same values, is the class's.
     for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
         if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_EditConst) &&
-            !It->Identical_InContainer(Object, Class))
+            !It->Identical_InContainer(Object, Class, 0, PPF_DeepComparison))
             Out.Add(It->GetName());
     return Out;
 }
@@ -465,6 +468,17 @@ bool P4IsCaptain(const AActor* Actor)
     return false;
 }
 
+bool P4IsBaseObject(const AActor* Actor)
+{
+    if (!P4IsGameplayActor(Actor))
+        return false;
+    for (const UActorComponent* Part : Actor->GetComponents())
+        if (Part && (Derives(Part->GetClass(), TEXT("AreaBaseCampComponent")) ||
+                Derives(Part->GetClass(), TEXT("PodAIComponent")) || Derives(Part->GetClass(), TEXT("OnyonAIComponent"))))
+            return true;
+    return false;
+}
+
 FString P4PlacementIssue(const AActor* Actor)
 {
     if (!P4IsGameplayActor(Actor))
@@ -490,7 +504,8 @@ FString P4PlacementIssue(const AActor* Actor)
 }
 
 bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, const FString& MapPackage,
-    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore, const FString& Part, bool Nightly)
+    const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore, const FString& Part, bool Nightly,
+    bool Own)
 {
     Out = FP4PlacementList();
     if (!IsInGameThread())
@@ -518,7 +533,10 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
     const FString Leaf = FPackageName::GetLongPackageAssetName(MapPackage);
     const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects") + Part,
                   ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements") + Part;
-    for (const FString& One : {Package, ListPackage})
+    TArray<FString> Wanted{Package};
+    if (!Own)
+        Wanted.Add(ListPackage);
+    for (const FString& One : Wanted)
         if (FPackageName::DoesPackageExist(One) || FindPackage(nullptr, *One))
         {
             Error = One + TEXT(" is where export puts this map's placement list. Move what is there.");
@@ -549,8 +567,12 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         return false;
     }
     FScriptArrayHelper Array(Rows, Rows->ContainerPtrToValuePtr<void>(Asset));
-    Array.Resize(Sorted.Num() + 1);
+    // A list Tsuchi gives starts with the mark row. A level's own list has none: the game's lists have no such row.
+    const int32 First = Own ? 0 : 1;
+    Out.bOwn = Own;
+    Array.Resize(Sorted.Num() + First);
     // The mark row: no class, so the game never makes anything of it and it is never used up.
+    if (!Own)
     {
         const FIn Mark{RowField->Struct, Array.GetRawPtr(0)};
         if (!CommonRow(Mark, Taken[0], true, Error))
@@ -566,12 +588,13 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
     {
         AActor* Actor = Sorted[Index];
         const uint64 Id = Taken[size_t(Index) + 1];
-        const FIn Row{RowField->Struct, Array.GetRawPtr(Index + 1)};
+        const FIn Row{RowField->Struct, Array.GetRawPtr(Index + First)};
         UClass* Class = Actor->GetClass();
         UActorComponent* AI = ChainComponentOf(Actor);
         const bool Teki = AI && Derives(AI->GetClass(), TEXT("TekiAIComponent"));
         FP4PlacementRow Told;
         Told.Actor = Actor->GetName();
+        Told.bOwnList = Own;
         Told.Class = Class->GetPathName();
         Told.Kind = Explore ? ExploreKindOf(Class) : FString();
         Told.Id = Id;
@@ -770,6 +793,12 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
     }
     for (const auto& Count : Totals.Of)
         Out.Counts.Add(Wide(Count.first), int32(FMath::Min<long long>(Count.second, MAX_int32)));
+    // A level's own list is named by the level's own list of placement lists, which export fills.
+    if (Own)
+    {
+        Error.Reset();
+        return true;
+    }
     // The list asset of the map, holding the placement list.
     UPackage* MadeList = CreatePackage(*ListPackage);
     UObject* Holder = NewObject<UObject>(

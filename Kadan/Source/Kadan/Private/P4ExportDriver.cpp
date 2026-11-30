@@ -7,6 +7,7 @@
 #include "P4KadanSourceCatalog.h"
 #include "P4GameMaterialUsage.h"
 #include "P4CreatorSurfaceAdvice.h"
+#include "P4BuildObjectPreview.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/new_area.h"
 #include "Components/StaticMeshComponent.h"
@@ -161,6 +162,7 @@ bool FP4ExportRun::ReadDeclarations()
         for (const FP4DandoriStagePlan& Plan : StagePlans)
         {
             DestinationLevels.Add(Plan.World);
+            DestinationWorlds.Add(Plan.World);
             DestinationLevels.Append(Plan.Sublevels);
         }
     }
@@ -173,6 +175,7 @@ bool FP4ExportRun::ReadDeclarations()
             for (const FP4NewAreaBuild& Build : Plan.Builds)
             {
                 DestinationLevels.Add(Build.World);
+                DestinationWorlds.Add(Build.World);
                 DestinationLevels.Append(Build.Sublevels);
             }
         int32 WithNights = 0;
@@ -234,6 +237,7 @@ bool FP4ExportRun::ReadCaves(const TArray<const UP4NewCave*>& Caves)
         for (const FP4NewCaveFloor& Floor : Plan.Floors)
         {
             DestinationLevels.Add(Floor.World);
+            DestinationWorlds.Add(Floor.World);
             DestinationLevels.Append(Floor.Sublevels);
         }
         // The entrance names the first floor and each hole the next, by the floor's key, for the rest of the run: so the
@@ -431,44 +435,94 @@ bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray
         const ETime Time =
             AtNight ? P4MapKit::NewArea::TimeOf(TCHAR_TO_UTF8(*FPackageName::GetShortName(Package))) : ETime::Both;
         TArray<AActor*>& Placed = Time == ETime::Night ? Night : Time == ETime::Day ? Day : Both;
+        const auto Places = [](const AActor* Actor) { return P4IsGameplayActor(Actor) && !P4IsCaptain(Actor); };
         for (AActor* Actor : Level->PersistentLevel->Actors)
-            if (IsValid(Actor) && P4IsGameplayActor(Actor) && !P4IsCaptain(Actor))
+        {
+            if (!IsValid(Actor))
+                continue;
+            // A child actor is made by its parent's own component. The game makes it again when it places the
+            // parent from the list, so one whose parent is placed is neither a row of its own nor in the cooked level.
+            const AActor* Top = Actor;
+            while (const AActor* Parent = Top->GetParentActor())
+                Top = Parent;
+            if (Top != Actor)
+            {
+                if (Places(Top))
+                    LeftOutOfCook.FindOrAdd(Package).Add(Actor);
+                continue;
+            }
+            if (Places(Actor))
             {
                 Placed.Add(Actor);
                 LeftOutOfCook.FindOrAdd(Package).Add(Actor);
             }
+        }
     }
     if (AtNight)
         *AtNight = Night.Num();
     FDestinationPlacements Lists;
     Lists.World = World;
+    bool HasBase = false, HasOwn = false;
     const auto Build = [&](const TArray<AActor*>& Placed, const TCHAR* Part, bool ByDay, bool ByNight) -> bool
     {
         if (!Placed.Num())
             return true;
         PlacementLists.Add(MakeUnique<FP4PlacementList>());
         FP4PlacementList& Placements = *PlacementLists.Last();
-        if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, ByDay, Part, !ByDay))
+        // The objects that are there by day and by night are the level's own list, which the game reads as the
+        // world starts. Tsuchi gives a "maps" entry's lists after that, which is too late for the base, where the game
+        // places the player, and for what Pikmin build, which then gets no material (core/new_area.md).
+        const bool Shared = !FCString::Strlen(Part);
+        if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, ByDay, Part, !ByDay, Shared))
             return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
         Result.Told.Append(Placements.Told);
         if (!PlacedClassesShip(Placements))
             return false;
-        if (ByDay)
+        if (Placements.bOwn)
         {
+            const auto* OwnLists = OwnPlacementLists.Find(World);
+            UObject* Holder = OwnLists ? OwnLists->Get() : nullptr;
+            FArrayProperty* Assets =
+                Holder ? CastField<FArrayProperty>(Holder->GetClass()->FindPropertyByName(TEXT("AssetList"))) : nullptr;
+            FObjectPropertyBase* Entry = Assets ? CastField<FObjectPropertyBase>(Assets->Inner) : nullptr;
+            if (!Entry)
+                return Fail(FPackageName::GetShortName(World) + TEXT(": the level's own list of placement lists was not made."));
+            FScriptArrayHelper Held(Assets, Assets->ContainerPtrToValuePtr<void>(Holder));
+            Held.Resize(1);
+            Entry->SetObjectPropertyValue(Held.GetRawPtr(0), Placements.Asset.Get());
+            HasOwn = true;
+            HasBase = Placed.ContainsByPredicate([](const AActor* Actor) { return P4IsBaseObject(Actor); });
+        }
+        else
+            for (const AActor* Actor : Placed)
+            {
+                const bool Base = P4IsBaseObject(Actor);
+                if (Base || P4IsPreviewBuildObject(Actor))
+                    Result.Told.AddUnique(FString::Printf(
+                        TEXT("%s: %s is in a sublevel for the day or the night only, so the game gets it after the level has started. %s Put it in a sublevel without _Day or _Night in its name."),
+                        *FPackageName::GetShortName(World), *Actor->GetName(),
+                        Base ? TEXT("The game has placed the player by then, at the map's origin when it found no base.")
+                             : TEXT("On the first visit Pikmin then get no material to build it.")));
+            }
+        if (ByDay)
             for (const TPair<FString, int32>& Count : Placements.Counts)
                 Counts.FindOrAdd(Count.Key) += Count.Value;
+        if (ByDay && !Placements.bOwn)
             Lists.Day.Add(Placements.Package);
-        }
-        if (ByNight)
+        if (ByNight && !Placements.bOwn)
             Lists.Night.Add(Placements.Package);
         return true;
     };
     if (!Build(Both, TEXT(""), true, AtNight != nullptr) || !Build(Day, TEXT("_Day"), true, false) ||
         !Build(Night, TEXT("_Night"), false, true))
         return false;
-    Any = Lists.Day.Num() || Lists.Night.Num();
-    if (Any)
+    Any = HasOwn || Lists.Day.Num() || Lists.Night.Num();
+    if (Lists.Day.Num() || Lists.Night.Num())
         DestinationPlacements.Add(MoveTemp(Lists));
+    if (!HasBase)
+        Result.Told.AddUnique(FString::Printf(
+            TEXT("%s has no base (a ship with its camp) among the objects that are there by day and by night, so the player starts at the map's origin."),
+            *FPackageName::GetShortName(World)));
     return true;
 }
 
@@ -657,11 +711,14 @@ bool FP4ExportRun::StageMaterials()
         Known.Append(Generated->Packages());
     for (const auto& Generated : AreaAssets)
         Known.Append(Generated->Packages());
+    for (const auto& Generated : CaveAssets)
+        Known.Append(Generated->Packages());
     for (const auto& List : PlacementLists)
         if (List->Asset.IsValid())
         {
             Known.Add(List->Package);
-            Known.Add(List->ListPackage);
+            if (List->ListAsset.IsValid())
+                Known.Add(List->ListPackage);
         }
     return true;
 }
@@ -926,12 +983,14 @@ bool FP4ExportRun::CookPlacementLists()
             continue;
         for (UObject* Asset : {Placements.Asset.Get(), Placements.ListAsset.Get()})
         {
+            if (!Asset)
+                continue;
             const FString Package = Asset->GetOutermost()->GetName();
             if (!CookObject(Asset, Stage, Error) || !Follow(Package, CookedBase(Stage, Package) + TEXT(".uasset")))
                 return Fail(Error);
         }
         Result.Placements.Add(Placements.Package);
-        if (!Result.PlacementMark)
+        if (!Result.PlacementMark && !Placements.bOwn)
             Result.PlacementMark = Placements.MarkId;
         Result.PlacementRows.Append(Placements.Rows);
     }
@@ -968,6 +1027,7 @@ bool FP4ExportRun::BuildDestinations()
             return Fail(Plan.Id + TEXT(": ") + Error);
         for (const FP4NewAreaBuild& Build : Plan.Builds)
         {
+            OwnPlacementLists.Add(Build.World, FindObject<UObject>(nullptr, *P4ObjectPathOf(Build.ListsPackage)));
             TMap<FString, int32> Counts;
             bool Any = false;
             int32 AtNight = 0;
@@ -1010,6 +1070,7 @@ bool FP4ExportRun::BuildDestinations()
         for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
         {
             const FP4NewCaveFloor& Floor = Plan.Floors[Index];
+            OwnPlacementLists.Add(Floor.World, FindObject<UObject>(nullptr, *P4ObjectPathOf(Floor.ListsPackage)));
             TMap<FString, int32> Counts;
             bool Any = false;
             if (!BuildDestinationPlacements(Floor.World, Floor.Sublevels, Floor.ListFolder, Counts, Any))
@@ -1227,6 +1288,17 @@ bool FP4ExportRun::CookOwnPackages()
             case EP4ExportAssetRoute::CreatorLevel:
             {
                 // An area's gameplay objects are in its placement list instead (BuildDestinations).
+                // A level the game opens as a map brings the navigation Pikmin walk by, built in it for the game's
+                // three sizes. It is built again here while its placed objects are still in the scene: a gate marks
+                // the ground under it, as it does in the game's own maps.
+                if (DestinationWorlds.Contains(Package))
+                {
+                    FString NavigationTold, NavigationWhy;
+                    if (!P4LevelGameNavigation(Cast<UWorld>(Asset), true, NavigationTold, NavigationWhy))
+                        return Fail(NavigationWhy);
+                    Result.Told.AddUnique(NavigationTold);
+                }
+                FP4CookGameNavigationSettings NavigationSettings(Cast<UWorld>(Asset));
                 const auto* Left = LeftOutOfCook.Find(Package);
                 FP4LeaveOutOfSave Leave(Left ? *Left : TArray<TWeakObjectPtr<AActor>>());
                 // A challenge's game rule names the stage's medal table in the cooked level only.
@@ -1234,6 +1306,14 @@ bool FP4ExportRun::CookOwnPackages()
                 if (Medal && !Medal->Key.IsValid())
                     return Fail(Package + TEXT(" lost the game rule that names its challenge's medals. Export again."));
                 FP4PointRuleAtMedals Point(Medal ? Medal->Key.Get() : nullptr, Medal ? Medal->Value : nullptr);
+                // An area's or a cave floor's level names its own list of placement lists in the cooked level only.
+                // Without one the game makes none of the map's placed objects, and Tsuchi gives it no list.
+                const auto* Lists = OwnPlacementLists.Find(Package);
+                if (Lists && !Lists->IsValid())
+                    return Fail(Package + TEXT(" lost its list of placement lists. Export again."));
+                FP4NameOwnPlacementLists Named(Cast<UWorld>(Asset), Lists ? Lists->Get() : nullptr);
+                if (Lists && !Named.Named())
+                    return Fail(Package + TEXT(" has World Settings that are not the game's, so the game would place none of its objects. Set up the project from Kadan's Import page, then open the level and save it."));
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {

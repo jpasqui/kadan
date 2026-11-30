@@ -49,7 +49,8 @@ of that kind start with:
   the kind. A Dandori Challenge's rule has its clock, five minutes to start with.
 - The captain on the ship and its camp, where the player starts. A battle has each team's captain,
   Onion and camp.
-- A starter floor, the navigation bounds and the navigation built for them.
+- A starter floor, the navigation bounds and the navigation built for them: one mesh each for
+  Pikmin, Pikmin carrying a small load and Pikmin carrying a large one, as the game's levels have.
 - For an area with a Night Expedition, a Lumiknoll and four glow sources, in a sublevel of their own
   for the night. See [Night Expeditions](/guides/export/#night-expeditions).
 - For a cave, a hole on each floor but the last, and a way out on the last. You place the cave's
@@ -86,16 +87,37 @@ meshes as references, or import meshes of your own into your mod's folder. Check
 [Assets and replacements](/guides/export/#assets) for the source-content rules.
 
 Give the ground and obstacles the collision they need, and keep the navigation bounds over the
-ground the player and Pikmin walk on. After changing the ground, choose **Kadan > Set up level**
-again to rebuild the navigation.
+ground the player and Pikmin walk on. Export builds the navigation again for the level you have
+open, with its gates and other objects in place, and tells you how much ground each of the three
+sizes has. **Kadan > Set up level** builds it too.
+
+Let the walls on both sides of a gate reach past its pillars. A gate marks only its own wall as blocked,
+so a gap beside a pillar is a way around it for Pikmin, who then walk into the pillar.
+
+Pikmin climb a wall they build by two links that are part of the navigation, from 80 cm in front of
+the wall to 80 cm behind it at its top. Kadan places them for the wall's height. Put ground Pikmin
+can stand on at both ends: the ledge behind a wall is about level with the wall's top, 37.5 cm plus
+40 cm for each column above the wall's foot. Build the navigation again after you change a wall's
+height.
+Pikmin don't carry a load down a wall, as in the game's own areas, so give carriers another way.
+
+The game only uses navigation built for its own three sizes. A level whose navigation Unreal built
+on its own has none in the game, so export refuses it and asks you to choose **Kadan > Set up
+level** first.
 
 ## Placements
 
 Drag the Blueprints for enemies, treasures and gates into the `Objects` sublevel, then set their
 placement options in the **Details** panel. Move the captain and the base where you want the player
-to start. In an area, Kadan puts the gameplay objects into the area's placement list when you
+to start. In an area, Kadan puts the gameplay objects into the area's placement lists when you
 export, so the game saves what becomes of them, and counts them for the area's exploration. In a
 Dandori stage they stay in the level.
+
+Keep the ship, its camp and anything Pikmin build in a sublevel that's there by day and by night,
+such as `Objects`. Export puts those objects into a list the game reads as the area starts. The
+objects of a `_Day` or `_Night` sublevel reach the game a moment later. That's too late for a base,
+so the player starts at the map's origin, and for a wall or bridge, which gets no material on the
+first visit. Export tells you about both, and when an area has no base.
 
 ## Lighting
 

@@ -146,6 +146,7 @@ bool P4PlanNewCave(const UP4NewCave* Form, const FP4ModDescriptor& Mod, FP4NewCa
         Floor.Key = Wide(F.Key);
         Floor.ScenePackage = Wide(F.ScenePackage);
         Floor.CountsPackage = Wide(F.CountsPackage);
+        Floor.ListsPackage = Wide(F.ListsPackage);
         Floor.ListFolder = Wide(F.ListFolder);
         Plan.Floors.Add(MoveTemp(Floor));
     }
@@ -153,7 +154,7 @@ bool P4PlanNewCave(const UP4NewCave* Form, const FP4ModDescriptor& Mod, FP4NewCa
         if (FPackageName::DoesPackageExist(Package))
             return Fail(Error, Package + TEXT(" is where export puts the cave's generated assets. Move that asset elsewhere."));
     for (const FP4NewCaveFloor& Floor : Plan.Floors)
-        for (const FString& Package : {Floor.ScenePackage, Floor.CountsPackage})
+        for (const FString& Package : {Floor.ScenePackage, Floor.CountsPackage, Floor.ListsPackage})
             if (FPackageName::DoesPackageExist(Package))
                 return Fail(Error, Package + TEXT(" is where export puts the cave's generated assets. Move that asset elsewhere."));
     Out = MoveTemp(Plan);
@@ -248,10 +249,11 @@ bool FP4NewCaveAssets::Create(const FP4NewCavePlan& Plan, uint64 CountsVersion, 
     }
     UClass* SceneClass = P4GameClassNamed(TEXT("GameSceneData"));
     UClass* CountsClass = P4GameClassNamed(TEXT("ActorPlacedNumAsset"));
+    UClass* ListsClass = P4GameClassNamed(TEXT("ActorPlacementInfoListAsset"));
     UScriptStruct* MenuRow = P4GameStructNamed(TEXT("UICaveInfoTable"));
-    if (!SceneClass || !CountsClass || !MenuRow)
+    if (!SceneClass || !CountsClass || !ListsClass || !MenuRow)
     {
-        Error = TEXT("This project lacks the game's scene, counts or table types. Import a map first.");
+        Error = TEXT("This project lacks the game's scene, counts, placement list or table types. Import a map first.");
         return false;
     }
     auto Fail = [&](const FString& Why)
@@ -271,7 +273,9 @@ bool FP4NewCaveAssets::Create(const FP4NewCavePlan& Plan, uint64 CountsVersion, 
     {
         UObject* FloorScene = Generated.Make(Floor.ScenePackage, SceneClass, Error);
         UObject* Counts = FloorScene ? Generated.Make(Floor.CountsPackage, CountsClass, Error) : nullptr;
-        if (!Counts || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
+        // The floor's own list of placement lists, as made: it holds none.
+        UObject* Lists = Counts ? Generated.Make(Floor.ListsPackage, ListsClass, Error) : nullptr;
+        if (!Lists || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
             !P4WriteGameScene(FloorScene, Scene, Floor.World, Counts, Error))
             return Fail(FString());
         FloorCounts.Add(Counts);

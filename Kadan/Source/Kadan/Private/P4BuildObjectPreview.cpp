@@ -1,7 +1,9 @@
 // The editor preview of geometry the game builds when a work object begins play.
 #include "P4BuildObjectPreview.h"
+#include "P4GameNames.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/build_wall.h"
+#include "AI/Navigation/NavLinkDefinition.h"
 #include "AI/NavigationSystemBase.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -15,6 +17,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/ScopeExit.h"
+#include "NavAreas/NavArea.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
@@ -34,6 +37,8 @@ struct FBuildPreview
     // By component name: construction makes a wall's components again, and the map's values stay the ones read
     // before the preview first changed them.
     TMap<FName, FOwn> Own;
+    // By child actor component name: the first link of a wall's link proxy as the map has it.
+    TMap<FName, FNavigationLink> OwnLinks;
     TArray<TWeakObjectPtr<UStaticMeshComponent>> Pieces;
     TMap<TWeakObjectPtr<USceneComponent>, bool> Visibility;
     TWeakObjectPtr<UStaticMeshComponent> ReplacedMeshComponent;
@@ -152,10 +157,45 @@ void SetPreviewVisibility(FBuildPreview& State, USceneComponent* Part, bool bVis
     Part->SetVisibility(bVisible);
 }
 
+// The first point link of a wall's link proxy (the engine's ANavLinkProxy, by its fields: its module is not one the
+// plugin links), or null for a child that is none or has no link.
+FNavigationLink* ProxyLink(const UChildActorComponent* Child, AActor*& Proxy)
+{
+    Proxy = Child ? Child->GetChildActor() : nullptr;
+    if (!Proxy || !DerivesNative(Proxy->GetClass(), TEXT("CarrotNavLinkProxy")))
+        return nullptr;
+    FArrayProperty* Field = FindFProperty<FArrayProperty>(Proxy->GetClass(), TEXT("PointLinks"));
+    const FStructProperty* Inner = Field ? CastField<FStructProperty>(Field->Inner) : nullptr;
+    if (!Inner || Inner->Struct != FNavigationLink::StaticStruct())
+        return nullptr;
+    FScriptArrayHelper Links(Field, Field->ContainerPtrToValuePtr<void>(Proxy));
+    return Links.Num() ? reinterpret_cast<FNavigationLink*>(Links.GetRawPtr(0)) : nullptr;
+}
+
+void LinkChanged(AActor* Proxy)
+{
+    Proxy->MarkComponentsRenderStateDirty();
+    FNavigationSystem::UpdateActorData(*Proxy);
+}
+
 // The map's own values again, and no pieces of the preview's.
 void Restore(AActor* Wall, FBuildPreview& State)
 {
     DropPieces(State);
+    if (State.OwnLinks.Num())
+    {
+        TInlineComponentArray<UChildActorComponent*> Children(Wall);
+        for (UChildActorComponent* Child : Children)
+        {
+            AActor* Proxy = nullptr;
+            FNavigationLink* Link = ProxyLink(Child, Proxy);
+            const FNavigationLink* Own = Link ? State.OwnLinks.Find(Child->GetFName()) : nullptr;
+            if (!Own)
+                continue;
+            *Link = *Own;
+            LinkChanged(Proxy);
+        }
+    }
     TInlineComponentArray<USceneComponent*> Parts(Wall);
     for (USceneComponent* Part : Parts)
     {
@@ -406,6 +446,43 @@ bool ShowPieceStation(AActor* Station, UActorComponent* AI, FBuildPreview& State
     return true;
 }
 
+// The wall's two links, where the game's own construction puts them (core/build_wall.h). The level's navigation is
+// static in the game: Pikmin climb a wall only by links built into it here. The map's own links are kept by the
+// component's name, as the wall's other values are, and come back when the previews are taken out: an import
+// compares the level with the game's file without them.
+void PlaceClimbLinks(AActor* Wall, UActorComponent* AI, int32 Need, FBuildPreview& State)
+{
+    const FBoolProperty* Off = FindFProperty<FBoolProperty>(AI->GetClass(), TEXT("bDisableNavLink"));
+    const bool bDisabled = Off && Off->GetPropertyValue_InContainer(AI);
+    TInlineComponentArray<UChildActorComponent*> Children(Wall);
+    for (UChildActorComponent* Child : Children)
+    {
+        AActor* Proxy = nullptr;
+        FNavigationLink* Found = ProxyLink(Child, Proxy);
+        if (!Found)
+            continue;
+        if (!State.OwnLinks.Contains(Child->GetFName()))
+            State.OwnLinks.Add(Child->GetFName(), *Found);
+        const B::Link Ends = B::ClimbLink(Tagged(Child, TEXT("UpperNavLink")), Need, bDisabled);
+        UClass* Area = FindObject<UClass>(nullptr,
+            Ends.LowCost ? TEXT(P4_GAME_SCRIPT_PACKAGE ".NavArea_DefaultLowCost") : TEXT(P4_GAME_SCRIPT_PACKAGE ".NavArea_Branch"));
+        FNavigationLink& Link = *Found;
+        const FVector From(0.f, Ends.FromY, Ends.FromZ), To(0.f, Ends.ToY, Ends.ToZ);
+        const bool bSame = Link.Left.Equals(From, 0.001f) && Link.Right.Equals(To, 0.001f) &&
+            Link.Direction == ENavLinkDirection::LeftToRight && Link.bUseSnapHeight &&
+            (!Area || Link.GetAreaClass() == Area);
+        if (bSame)
+            continue;
+        Link.Left = From;
+        Link.Right = To;
+        Link.Direction = ENavLinkDirection::LeftToRight;
+        Link.bUseSnapHeight = true;
+        if (Area && Area->IsChildOf(UNavArea::StaticClass()))
+            Link.SetAreaClass(Area);
+        LinkChanged(Proxy);
+    }
+}
+
 void ShowWall(AActor* Wall, UActorComponent* AI, FBuildPreview& State)
 {
     const int32 Need = Int(AI, TEXT("NeedColumnNum"));
@@ -468,6 +545,7 @@ void ShowWall(AActor* Wall, UActorComponent* AI, FBuildPreview& State)
         ColumnMeshes(Column->GetChildActor(), Meshes);
     if (Parent)
         ShowColumns(Wall, State, Parent, Meshes, Up * B::ColumnHeight, Layout.Columns, true);
+    PlaceClimbLinks(Wall, AI, Need, State);
 }
 
 bool Show(AActor* Actor, FBuildPreview& State)

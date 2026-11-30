@@ -32,6 +32,8 @@ int main() {
     CHECK(B[0].World == "/Game/Mods/example_course/Maps/Area005_P.Area005_P");
     CHECK(B[0].Scene == "/Game/Mods/example_course/Areas/course/Area005/SD_Area005.SD_Area005");
     CHECK(B[0].Counts == "/Game/Mods/example_course/Areas/course/Area005/APN_Area005_P.APN_Area005_P");
+    // The level's own list of placement lists, named as the game names an area's (APL_Area001_P).
+    CHECK(B[0].Lists == "/Game/Mods/example_course/Areas/course/Area005/APL_Area005_P.APL_Area005_P");
     CHECK(B[0].Token == "Area005");
     const std::string J = Entry(In, B);
     // The add-a-map.md example, as Kadan writes it.

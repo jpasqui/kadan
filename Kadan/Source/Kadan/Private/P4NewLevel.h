@@ -63,6 +63,10 @@ KADAN_API bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNavigati
 // saves that level. Null when the class or the sublevel is not there.
 KADAN_API AActor* P4PlaceInLevel(UWorld* World, const FString& ClassPath, const FString& Part, const FVector& Location, float Yaw);
 
+// Places navigation bounds of Size (in cm) around the level's origin, with the brush the editor's own volume tools
+// make. Null when the level is not in a world.
+KADAN_API AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size);
+
 // The Kadan menu's New level and Set up level entries.
 class FMenuBuilder;
 void P4NewLevelMenu(FMenuBuilder& Menu);

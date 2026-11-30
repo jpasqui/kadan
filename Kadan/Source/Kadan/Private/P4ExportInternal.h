@@ -269,6 +269,9 @@ private:
     TArray<const UP4DandoriStage*> StageForms;
     TArray<FP4DandoriStagePlan> StagePlans;
     TSet<FString> DestinationLevels;
+    // Of those, the levels the game opens as maps: a stage's, an area build's and a cave floor's own level. Each
+    // brings the navigation Pikmin walk by (P4LevelGameNavigation).
+    TSet<FString> DestinationWorlds;
     FString NewStages;
     TArray<TUniquePtr<FP4DandoriStageAssets>> StageAssets;
     // The mod's new areas: their plans, the "new_maps" section and each build's generated scene and counts.
@@ -293,6 +296,9 @@ private:
     TArray<FDestinationPlacements> DestinationPlacements;
     // The gameplay objects each of those levels and sublevels leaves out of its cooked copy, by level package.
     TMap<FString, TArray<TWeakObjectPtr<AActor>>> LeftOutOfCook;
+    // By level package: an area's or a cave floor's own list of placement lists, which its World Settings name
+    // while that level is cooked (FP4NameOwnPlacementLists).
+    TMap<FString, TWeakObjectPtr<UObject>> OwnPlacementLists;
     // By level package: a challenge's game rule and the medal table it names while that level is cooked.
     TMap<FString, TPair<TWeakObjectPtr<AActor>, UObject*>> MedalTables;
     TArray<FP4ExportMapGroup> Groups;

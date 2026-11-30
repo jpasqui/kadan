@@ -4,6 +4,9 @@
 #include "P4GamePreviewWorld.h"
 #include "Dom/JsonObject.h"
 #include "Engine/DataTable.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/PackageName.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -220,4 +223,38 @@ bool P4WriteCounts(UObject* Counts, uint64 Version, const TMap<FString, int32>& 
         return false;
     }
     return true;
+}
+
+namespace
+{
+// Where a level's World Settings name the map's lists of placement lists, or null for settings that are not the game's.
+FArrayProperty* OwnPlacementListsField(const UObject* Settings)
+{
+    FArrayProperty* Field =
+        Settings ? FindFProperty<FArrayProperty>(Settings->GetClass(), TEXT("ActorPlacementInfoListAssets")) : nullptr;
+    return Field && CastField<FSoftObjectProperty>(Field->Inner) ? Field : nullptr;
+}
+} // namespace
+
+FP4NameOwnPlacementLists::FP4NameOwnPlacementLists(UWorld* World, UObject* Lists)
+{
+    AWorldSettings* Found = World && World->PersistentLevel ? World->PersistentLevel->GetWorldSettings(false) : nullptr;
+    FArrayProperty* Field = OwnPlacementListsField(Found);
+    if (!Lists || !Field)
+        return;
+    bNamed = true;
+    FScriptArrayHelper Array(Field, Field->ContainerPtrToValuePtr<void>(Found));
+    if (Array.Num())
+        return;
+    Array.Resize(1);
+    CastFieldChecked<FSoftObjectProperty>(Field->Inner)->SetPropertyValue(Array.GetRawPtr(0), FSoftObjectPtr(Lists));
+    Settings = Found;
+    bAdded = true;
+}
+
+FP4NameOwnPlacementLists::~FP4NameOwnPlacementLists()
+{
+    FArrayProperty* Field = bAdded ? OwnPlacementListsField(Settings.Get()) : nullptr;
+    if (Field)
+        FScriptArrayHelper(Field, Field->ContainerPtrToValuePtr<void>(Settings.Get())).Resize(0);
 }

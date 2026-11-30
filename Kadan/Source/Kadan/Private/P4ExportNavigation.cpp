@@ -7,8 +7,11 @@
 #include "P4KadanImport.h"
 #include "P4NavigationLayer.h"
 #include "P4LevelChanges.h"
+#include "P4NativeConstructionPreview.h"
 #include "P4PlacementExport.h"
+#include "P4MapKitCore/navigation_cook.h"
 #include "P4MapKitCore/navigation_map_export.h"
+#include "AbstractNavData.h"
 #include "Components/PrimitiveComponent.h"
 #include "Detour/DetourNavMesh.h"
 #include "Editor.h"
@@ -554,6 +557,282 @@ bool Build(UWorld* World, bool Hero, std::vector<Nav::BakedActor>& Out, FString&
     return true;
 }
 } //namespace
+
+namespace
+{
+UClass* GameNavigationSystemClass()
+{
+    UClass* Class = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".CarrotNavigationSystem"));
+    return Class && Class->IsChildOf(UNavigationSystemV1::StaticClass()) && !Class->HasAnyClassFlags(CLASS_Abstract)
+        ? Class
+        : nullptr;
+}
+
+// The game's agents a mod's own level has a navigation mesh for: all but the Olimar-mode ones, as 119 of the 123 game
+// maps read (areas, cave floors and stages) have. Mask is their places among the game's agents.
+struct FGameAgents
+{
+    FNavAgentSelector Mask{0};
+    TArray<FNavDataConfig> Agents;
+};
+
+bool GameAgents(FGameAgents& Out, FString& Error)
+{
+    UClass* Class = GameNavigationSystemClass();
+    if (!Class)
+    {
+        Error = TEXT(
+            "The game's navigation system is unavailable. Set up the project from Kadan's Import page and restart the editor.");
+        return false;
+    }
+    const TArray<FNavDataConfig>& All = GetDefault<UNavigationSystemV1>(Class)->GetSupportedAgents();
+    for (int32 Index = 0; Index < All.Num(); ++Index)
+    {
+        UClass* Data = All[Index].GetNavDataClass<ANavigationData>();
+        if (!Data || !Data->IsChildOf(ARecastNavMesh::StaticClass()) || IsHero(All[Index].Name.ToString()))
+            continue;
+        Out.Mask.Set(Index);
+        Out.Agents.Add(All[Index]);
+    }
+    if (!Out.Agents.Num())
+    {
+        Error = TEXT(
+            "This project has none of the game's navigation agents. Set up the project from Kadan's Import page and restart the editor.");
+        return false;
+    }
+    return true;
+}
+
+// What an agent's mesh is for, in the creator's words.
+FString AgentLabel(const FNavDataConfig& Agent)
+{
+    const FString Name = Agent.Name.ToString();
+    return Name == TEXT("Pikmin") ? FString(TEXT("Pikmin"))
+        : Name == TEXT("SmallOtakara") ? FString(TEXT("small loads"))
+        : Name == TEXT("BigOtakara")   ? FString(TEXT("large loads"))
+                                       : Name;
+}
+
+void CountMesh(const ARecastNavMesh* Mesh, int32& Tiles, int32& Polygons)
+{
+    Tiles = Polygons = 0;
+    const dtNavMesh* Detour = Mesh ? Mesh->GetRecastMesh() : nullptr;
+    if (!Detour)
+        return;
+    for (int32 Index = 0; Index < Detour->getMaxTiles(); ++Index)
+    {
+        const dtMeshTile* Tile = Detour->getTile(Index);
+        if (Tile && Tile->header)
+        {
+            ++Tiles;
+            Polygons += Tile->header->polyCount;
+        }
+    }
+}
+
+// The world's navigation mesh for the agent, in any of its loaded levels.
+ARecastNavMesh* AgentMesh(const UWorld* World, const FNavDataConfig& Agent)
+{
+    const UClass* Class = Agent.GetNavDataClass<ANavigationData>();
+    for (const ULevel* Level : World->GetLevels())
+        if (Level)
+            for (AActor* Actor : Level->Actors)
+                if (ARecastNavMesh* Mesh = Cast<ARecastNavMesh>(Actor))
+                    if (IsValid(Mesh) && Mesh->GetClass() == Class)
+                        return Mesh;
+    return nullptr;
+}
+
+// The level's own navigation config, when it names the game's system.
+UNavigationSystemModuleConfig* GameNavigationConfig(const UWorld* World)
+{
+    AWorldSettings* Settings = World && World->PersistentLevel ? World->PersistentLevel->GetWorldSettings(false) : nullptr;
+    FObjectPropertyBase* Field = FindFProperty<FObjectPropertyBase>(
+        AWorldSettings::StaticClass(), TEXT("NavigationSystemConfig"));
+    UNavigationSystemModuleConfig* Config = Settings && Field
+        ? Cast<UNavigationSystemModuleConfig>(Field->GetObjectPropertyValue_InContainer(Settings))
+        : nullptr;
+    UClass* Class = GameNavigationSystemClass();
+    return Config && Class && Config->NavigationSystemClass == FSoftClassPath(Class) ? Config : nullptr;
+}
+} // namespace
+
+bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error)
+{
+    Built.Reset();
+    Error.Reset();
+    if (!IsInGameThread() || !IsValid(World) || !World->PersistentLevel || World->WorldType != EWorldType::Editor)
+    {
+        Error = TEXT("Open the level in the editor before building its navigation.");
+        return false;
+    }
+    FGameAgents Game;
+    if (!GameAgents(Game, Error))
+        return false;
+    UClass* GameClass = GameNavigationSystemClass();
+    AWorldSettings* Settings = World->PersistentLevel->GetWorldSettings(false);
+    FObjectPropertyBase* ConfigField = FindFProperty<FObjectPropertyBase>(
+        AWorldSettings::StaticClass(), TEXT("NavigationSystemConfig"));
+    FBoolProperty* StrictField = FindFProperty<FBoolProperty>(
+        UNavigationSystemModuleConfig::StaticClass(), TEXT("bStrictlyStatic"));
+    if (!Settings || !ConfigField || !StrictField)
+    {
+        Error = TEXT("The level's World Settings cannot name a navigation system.");
+        return false;
+    }
+    UNavigationSystemModuleConfig* Config = Cast<UNavigationSystemModuleConfig>(
+        ConfigField->GetObjectPropertyValue_InContainer(Settings));
+    bool Changed = false;
+    if (!Config || Config->GetOuter() != Settings)
+    {
+        Settings->Modify();
+        Config = NewObject<UNavigationSystemModuleConfig>(Settings, NAME_None, RF_Transactional);
+        ConfigField->SetObjectPropertyValue_InContainer(Settings, Config);
+        Changed = true;
+    }
+    const FSoftClassPath Path(GameClass);
+    // A static system builds nothing in the editor. The cooked level says static, as the game's do.
+    if (Config->NavigationSystemClass != Path || !Config->SupportedAgentsMask.IsSame(Game.Mask) ||
+        StrictField->GetPropertyValue_InContainer(Config))
+    {
+        Settings->Modify();
+        Config->Modify();
+        Config->NavigationSystemClass = Path;
+        Config->SupportedAgentsMask = Game.Mask;
+        StrictField->SetPropertyValue_InContainer(Config, false);
+        Changed = true;
+    }
+    UNavigationSystemV1* System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+    if (Changed || !System || System->GetClass() != GameClass)
+    {
+        // The game's system keeps no navigation mesh of a class none of its agents has. Those are taken out here,
+        // before it starts, so that none is left half removed in the level.
+        TArray<ANavigationData*> Stale;
+        for (TActorIterator<ANavigationData> It(World); It; ++It)
+            if (IsValid(*It) && !It->IsA<AAbstractNavData>() &&
+                !Game.Agents.ContainsByPredicate([&It](const FNavDataConfig& Agent)
+                    { return Agent.GetNavDataClass<ANavigationData>() == It->GetClass(); }))
+                Stale.Add(*It);
+        for (ANavigationData* Actor : Stale)
+            World->EditorDestroyActor(Actor, true);
+        // The world's system is replaced: UWorld::SetNavigationSystem cleans the one before up.
+        FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode, nullptr, true, true);
+        System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+        if (!System || System->GetClass() != GameClass)
+        {
+            Error = TEXT("The game's navigation system could not be started for this level.");
+            return false;
+        }
+    }
+    {
+        // The game's objects stand as the game builds them while the navigation is built: a gate's wall as long as
+        // its options make it, a climbing wall as high, with its links at its foot and top.
+        FP4ResumeNativePreviews Previews;
+        P4ApplyNativeConstructionPreviews(World);
+        System->Build();
+    }
+    for (const FNavDataConfig& Agent : Game.Agents)
+    {
+        int32 Tiles = 0, Polygons = 0;
+        CountMesh(AgentMesh(World, Agent), Tiles, Polygons);
+        if (!Tiles)
+        {
+            Error = FString::Printf(
+                TEXT(
+                    "No ground inside the level's Nav Mesh Bounds Volume is wide enough for %s (a radius of %d cm). Keep the level's ground inside the volume."),
+                *AgentLabel(Agent), FMath::RoundToInt(Agent.AgentRadius));
+            return false;
+        }
+        Built.Add(FString::Printf(TEXT("%s %d polygons"), *AgentLabel(Agent), Polygons));
+    }
+    World->PersistentLevel->MarkPackageDirty();
+    return true;
+}
+
+bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& Why)
+{
+    Told.Reset();
+    Why.Reset();
+    if (!IsInGameThread() || !IsValid(World) || !World->PersistentLevel)
+    {
+        Why = TEXT("The level is not loaded.");
+        return false;
+    }
+    FGameAgents Game;
+    if (!GameAgents(Game, Why))
+        return false;
+    const FString Name = FPackageName::GetShortName(World->GetOutermost()->GetName());
+    if (!GameNavigationConfig(World))
+    {
+        Why = Name + TEXT(" has no navigation the game can use: its World Settings do not name the game's navigation ") +
+            TEXT("system. Open the level and choose Kadan > Set up level.");
+        return false;
+    }
+    if (Rebuild && World->WorldType == EWorldType::Editor)
+        if (UNavigationSystemV1* System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+            if (System->GetClass() == GameNavigationSystemClass())
+            {
+                // An export reads the map without the editor's previews of the game's objects. The navigation is
+                // built with them in, as the game's editor built it with the objects constructed.
+                FP4ResumeNativePreviews Previews;
+                P4ApplyNativeConstructionPreviews(World);
+                System->Build();
+            }
+    TArray<FString> Parts;
+    for (const FNavDataConfig& Agent : Game.Agents)
+    {
+        int32 Tiles = 0, Polygons = 0;
+        CountMesh(AgentMesh(World, Agent), Tiles, Polygons);
+        if (!Tiles)
+        {
+            Why = FString::Printf(
+                TEXT(
+                    "%s has no navigation for %s (a radius of %d cm). Keep its ground inside a Nav Mesh Bounds Volume, then open the level and choose Kadan > Set up level."),
+                *Name, *AgentLabel(Agent), FMath::RoundToInt(Agent.AgentRadius));
+            return false;
+        }
+        Parts.Add(FString::Printf(TEXT("%s %d polygons"), *AgentLabel(Agent), Polygons));
+    }
+    Told = Name + TEXT(" ships the navigation built in it: ") + FString::Join(Parts, TEXT(", ")) + TEXT(".");
+    return true;
+}
+
+FP4CookGameNavigationSettings::FP4CookGameNavigationSettings(UWorld* World)
+{
+    UNavigationSystemModuleConfig* Found = GameNavigationConfig(World);
+    FBoolProperty* StrictField = FindFProperty<FBoolProperty>(
+        UNavigationSystemModuleConfig::StaticClass(), TEXT("bStrictlyStatic"));
+    if (!Found || !StrictField)
+        return;
+    Config = Found;
+    Mask = Found->SupportedAgentsMask.PackedBits;
+    bStrict = StrictField->GetPropertyValue_InContainer(Found);
+    Found->SupportedAgentsMask = FNavAgentSelector();
+    StrictField->SetPropertyValue_InContainer(Found, true);
+}
+
+FP4CookGameNavigationSettings::~FP4CookGameNavigationSettings()
+{
+    UNavigationSystemConfig* Found = Config.Get();
+    FBoolProperty* StrictField = FindFProperty<FBoolProperty>(
+        UNavigationSystemModuleConfig::StaticClass(), TEXT("bStrictlyStatic"));
+    if (!Found || !StrictField)
+        return;
+    Found->SupportedAgentsMask.PackedBits = Mask;
+    StrictField->SetPropertyValue_InContainer(Found, bStrict);
+}
+
+bool P4TranslateNavigationCook(const std::vector<uint8>& Header, std::vector<uint8>& Body, FString& Error)
+{
+    std::vector<Nav::CookedMesh> Meshes;
+    Nav::Problem Problem;
+    if (Nav::GameFlagsCook(Header, Body, Meshes, Problem))
+        return true;
+    Error = Problem.Message.empty()
+        ? TEXT("The cooked level's navigation could not be read (") + Text(Problem.Code) + TEXT(").")
+        : Text(Problem.Message);
+    return false;
+}
 
 bool P4IsNavigationOnlyActor(const AActor* Actor)
 {

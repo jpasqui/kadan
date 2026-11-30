@@ -213,6 +213,7 @@ core/native_custom_backend_translucent.h
 core/native_custom_backend_translucent_lit.h
 core/navigation_boundary.h
 core/navigation_convert.h
+core/navigation_cook.h
 core/navigation_data.h
 core/navigation_export.h
 core/navigation_map_export.h

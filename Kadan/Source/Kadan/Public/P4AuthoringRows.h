@@ -148,6 +148,9 @@ public:
     /** Place an actor of a class in the open level's sublevel whose name ends with _Part (the level itself for an empty Part) and save that level, without the editor's viewport. Returns the actor's path, or empty. */
     UFUNCTION(BlueprintCallable, Category = "Kadan")
     static FString NativePlaceInLevel(const FString& ClassPath, const FString& Part, FVector Location, float Yaw);
+    /** The Details panel's ground type for a mesh the creator added, for scripts: gives the actor's mesh the game's terrain collision of the named type (Soil, or a type of an imported game level). Returns empty, or what stopped it. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeSetGroundType(AActor* Actor, const FString& Type);
 
     /** The Content Browser's Replace with my own file action, for repeatable editor workflows. Leaves the replacement unsaved. */
     UFUNCTION(BlueprintCallable, Category = "Kadan")

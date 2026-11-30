@@ -11,7 +11,7 @@ class KADAN_API FP4NewAreaAssets
 public:
     bool Create(const FP4NewAreaPlan& Plan, uint64 CountsVersion, FString& Error);
     void Release() { Generated.Release(); }
-    // Per build in plan order: its scene, then its counts.
+    // Per build in plan order: its scene, its counts, then its own list of placement lists.
     TArray<UObject*> Objects() const { return Generated.Objects(); }
     TArray<FString> Packages() const { return Generated.Packages(); }
 

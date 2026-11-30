@@ -358,7 +358,10 @@ bool CookObject(UObject* Asset, const FString& Stage, FString& Error)
     {
         return std::find(Inventory.Names.begin(), Inventory.Names.end(), Name) != Inventory.Names.end();
     };
-    if (!Names("P4RecoveredFoliageType") && !Names("P4RecoveredParticleSystem") &&
+    // A navigation mesh of the game's classes, whose polygons the editor wrote without the game's flags.
+    const bool Navigation = std::any_of(Inventory.Names.begin(), Inventory.Names.end(),
+        [](const std::string& Name) { return Name.rfind("RecastNavMesh", 0) == 0; });
+    if (!Navigation && !Names("P4RecoveredFoliageType") && !Names("P4RecoveredParticleSystem") &&
         !Names("P4RecoveredDirectionalLightComponent") && !Names("P4RecoveredPostProcessComponent") &&
         !P4PackageHasStockEngineFields(Package) && !P4PackageHasGameStockTags(Package) &&
         !P4PackageHasGameNativeTails(Package) && !P4PackageHasGameMaterialModes(Package))
@@ -395,6 +398,10 @@ bool CookObject(UObject* Asset, const FString& Stage, FString& Error)
     if (!P4TranslateGameNativeTailCook(Package, Header, Body, Error))
         return false;
     if (!P4TranslateGameMaterialModeCook(Package, Header, Body, Error))
+        return false;
+    // Last, so that a navigation mesh given back as the game's file had it is read as it will ship. Such a mesh
+    // has the game's flags already and stays as it is.
+    if (Navigation && !P4TranslateNavigationCook(Header, Body, Error))
         return false;
     if (Body != BeforeBody)
     {

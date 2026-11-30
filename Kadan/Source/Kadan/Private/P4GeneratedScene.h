@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/WeakObjectPtr.h"
 
 // Game assets that export makes for a destination the creator declared (a Dandori stage, an area) and the creator
 // never saves: scenes, placement counts and tables. They exist only in memory, in packages of the mod's own, until
@@ -33,6 +34,25 @@ private:
     TArray<TStrongObjectPtr<UObject>> Made;
     TArray<TStrongObjectPtr<UPackage>> StandInPackages;
     TArray<TStrongObjectPtr<UObject>> StandIns;
+};
+
+// Names a list of placement lists in a level's World Settings while it lives (ActorPlacementInfoListAssets), so a
+// save made inside the scope writes it and the creator's level keeps its own. The game makes a map's placed objects
+// only when its World Settings name at least one such list, and Tsuchi gives a mod's lists only to a map whose
+// objects the game has made (core/new_area.md). A level that names a list already keeps it.
+class KADAN_API FP4NameOwnPlacementLists
+{
+public:
+    FP4NameOwnPlacementLists(class UWorld* World, UObject* Lists);
+    ~FP4NameOwnPlacementLists();
+    FP4NameOwnPlacementLists(const FP4NameOwnPlacementLists&) = delete;
+    FP4NameOwnPlacementLists& operator=(const FP4NameOwnPlacementLists&) = delete;
+    // False when the level's World Settings are not the game's, which have nowhere to name a list.
+    bool Named() const { return bNamed; }
+
+private:
+    TWeakObjectPtr<UObject> Settings;
+    bool bNamed = false, bAdded = false;
 };
 
 // The game's types a generated scene uses, by name. Null when the project lacks the game's types.
