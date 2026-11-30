@@ -324,10 +324,12 @@ bool FP4KadanReadOnlyCave000Test::RunTest(const FString&)
         FString File;
         const bool Exists = FPackageName::DoesPackageExist(Pair.Key, nullptr, &File);
         const auto Policy = P4Kadan::GetAssetPolicy(Asset);
-        TestEqual(TEXT("Editing follows recovered data ") + Pair.Key, Policy.AllowEdit, !Policy.ReferenceOnly);
+        // Every import can be edited; one held only in part is refused by export instead.
+        TestTrue(TEXT("Imported asset can be edited ") + Pair.Key, Policy.AllowEdit);
+        TestFalse(TEXT("Imported package has no editor lock ") + Pair.Key, P4Kadan::IsLockedObject(Asset));
         TestTrue(TEXT("Imported package file is writable ") + Pair.Key, Exists && !Disk.IsReadOnly(*File));
-        TestEqual(TEXT("Content Browser follows reference protection ") + Pair.Key,
-            Tools.AllPassWritableFolderFilter({Pair.Key}), Policy.AllowEdit);
+        TestTrue(TEXT("Content Browser can write the imported package ") + Pair.Key,
+            Tools.AllPassWritableFolderFilter({Pair.Key}));
     }
 
     // (c) A game level takes the edits Tsuchi can apply and refuses the others, naming the actor and property.

@@ -158,7 +158,7 @@ public:
             {
                 return;
             }
-            ReferenceOnly |= !P4Kadan::GetAssetPolicy(PolicySource(Material)).AllowEdit;
+            ReferenceOnly |= P4Kadan::GetAssetPolicy(PolicySource(Material)).ReferenceOnly;
         }
         TArray<UObject*> Settings;
         for (const auto& Object : Objects)
@@ -178,7 +178,7 @@ public:
             Settings.Add(Values);
         }
         Note(Category,
-            ReferenceOnly ? TEXT("These settings are shown for reference because the original material was only partially recovered.")
+            ReferenceOnly ? TEXT("Kadan recovered this material only in part. You can change its game settings, but export cannot ship it.")
                           : TEXT("Apply and save the material after changing its game settings."),
             TEXT("KadanMaterialStatus"));
         Note(Category,

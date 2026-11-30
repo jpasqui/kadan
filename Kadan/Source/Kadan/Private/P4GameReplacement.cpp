@@ -1,5 +1,4 @@
 #include "P4GameReplacement.h"
-#include "Animation/Skeleton.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4AuthoringRows.h"
@@ -52,26 +51,38 @@ const TCHAR* const GameKeys[] = {TEXT("P4OriginalRecord"), TEXT("P4NativeTexture
 TSet<FName> Replacing;
 const TCHAR* const BlueprintEditKey = TEXT("P4KadanEditedGameBlueprint");
 const TCHAR* const InstanceEditKey = TEXT("P4KadanEditedGameMaterialInstance");
-const TCHAR* const SkeletonEditKind = TEXT("edited-game-skeleton");
+UMetaData* LoadedMetadata(const UObject* Asset);
+const TCHAR* const HeldEditKey = TEXT("P4KadanEditedGameAsset");
+const TCHAR* const HeldEditKind = TEXT("edited-game-asset");
 
-bool SkeletonReplacement(const UObject* Asset, FP4GameReplacement* Out)
+// A game asset the editor holds whole, of a class export cooks as it is.
+bool HeldCandidate(const UObject* Asset, FP4OriginalRecord& Record)
 {
-    if (P4Kadan::GameAssetShipping(P4Kadan::EGameAssetFamily::Skeleton) != P4Kadan::EGameAssetShipping::WholePackage ||
-        Asset->GetClass() != USkeleton::StaticClass() || P4HasCreatorSource(Asset) ||
-        P4HasIntrinsicGameProxy(Asset))
+    using namespace P4Kadan;
+    if (!HasWholeGameAssetRoute(Asset) || P4HasCreatorSource(Asset) || P4HasIntrinsicGameProxy(Asset) ||
+        P4HasCopiedGameData(Asset))
         return false;
-    FP4OriginalRecord Record;
     FString Error;
-    if (!P4ReadOriginalRecord(const_cast<UObject*>(Asset), Record, Error) || Record.ReferenceOnly ||
-        Record.Kind != TEXT("object") || Record.ComparisonSchema != TEXT("object-lines-v1") ||
-        Record.Fidelity != TEXT("exact") || Record.ComparisonDigest.IsEmpty() ||
-        !P4IsContentPackageIgnoringCase(Record.Package) || P4IsModFolderPackage(Record.Package))
+    return P4ReadOriginalRecord(const_cast<UObject*>(Asset), Record, Error) && HoldsWholeGameAsset(Record) &&
+        Record.Package == Asset->GetOutermost()->GetName() && Record.Class == Asset->GetClass()->GetPathName() &&
+        P4IsContentPackageIgnoringCase(Record.Package) && !P4IsModFolderPackage(Record.Package);
+}
+
+// An edited held asset ships the whole package at the game's path, as an edited actor Blueprint or material
+// instance does. The edit marker says the creator changed it; whether it ships is the comparison with the
+// import (P4GameReplacementShips), so an edit undone, saved or not, does not ship.
+bool HeldReplacement(const UObject* Asset, FP4GameReplacement* Out)
+{
+    FP4OriginalRecord Record;
+    UMetaData* Meta = LoadedMetadata(Asset);
+    if (!Meta || FString(Meta->GetValue(Asset, HeldEditKey)) != Asset->GetOutermost()->GetName() ||
+        !HeldCandidate(Asset, Record))
         return false;
     if (Out)
     {
         Out->Package = Record.Package;
         Out->Class = Record.Class;
-        Out->Kind = SkeletonEditKind;
+        Out->Kind = HeldEditKind;
     }
     return true;
 }
@@ -369,7 +380,7 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
     {
         return true;
     }
-    if (SkeletonReplacement(Asset, Out))
+    if (HeldReplacement(Asset, Out))
         return true;
     if (Asset->GetClass() != UTexture2D::StaticClass() && Asset->GetClass() != UStaticMesh::StaticClass())
         return false;
@@ -418,6 +429,20 @@ void P4RecordGameMaterialInstanceEdit(UObject* Object)
     }
 }
 
+void P4RecordGameAssetEdit(UObject* Object)
+{
+    if (!IsInGameThread() || !IsValid(Object))
+        return;
+    UPackage* Package = Object->GetOutermost();
+    UObject* Asset = FindObject<UObject>(Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
+    FP4OriginalRecord Record;
+    if (!Asset || !HeldCandidate(Asset, Record))
+        return;
+    UMetaData* Meta = Package->GetMetaData();
+    if (FString(Meta->GetValue(Asset, HeldEditKey)) != Package->GetName())
+        Meta->SetValue(Asset, HeldEditKey, *Package->GetName());
+}
+
 bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplacement* Out)
 {
     if (Out)
@@ -445,7 +470,8 @@ bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
         return true;
     }
     const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Asset);
-    const bool Changed = Out->Kind == SkeletonEditKind ? Compared.Comparison == EP4OriginalComparison::Different
+    // A held asset can stay dirty after an edit is undone (a skeleton's socket), so only the comparison counts.
+    const bool Changed = Out->Kind == HeldEditKind ? Compared.Comparison == EP4OriginalComparison::Different
         : Asset->GetOutermost()->IsDirty() || Compared.Comparison != EP4OriginalComparison::Equal;
     if (Changed)
     {

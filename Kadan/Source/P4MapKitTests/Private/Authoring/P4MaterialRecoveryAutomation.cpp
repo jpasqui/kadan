@@ -794,8 +794,7 @@ bool FP4MaterialRecoveryHeld57Test::RunTest(const FString&)
         FString Error;
         const auto Policy = P4Kadan::GetAssetPolicy(Material);
         if (!Material || Material->GetOutermost()->IsDirty() || !P4ReadOriginalRecord(Material, Record, Error) ||
-            FName(*Record.Package) != Identity || !Record.ReferenceOnly || !Policy.Original || Policy.AllowEdit ||
-            !Policy.ReferenceOnly)
+            FName(*Record.Package) != Identity || !Record.ReferenceOnly || !Policy.Original || !Policy.ReferenceOnly)
         {
             AddError(Name + TEXT(" is not a clean reference-only original eligible for fixture reimport. ") +
                 Error);

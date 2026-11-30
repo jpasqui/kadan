@@ -164,11 +164,22 @@ shows supported C4 fields with override checkboxes. Unchecked fields inherit thr
 parent chain. Enable an override to change its value, or use **Open parent** to inspect
 the parent. Reimport older instances that lack typed C4 settings before exporting edits.
 
-## Skeleton sockets
+## Edited game assets
 
-Open a recovered skeleton in Unreal's Skeleton Editor. Right-click a bone in the
-Skeleton Tree and choose **Add Socket**, then save the skeleton. Add the skeleton
-to the mod's export selection to ship it at the game's original package path.
+Edit a game texture, static or skeletal mesh, skeleton or animation in Unreal's own editor, for
+example to add a socket to a skeleton, and save it. Add it, or something that uses it, to the
+mod's export selection. Kadan cooks it whole at the game's own path, with or without Tsuchi, so
+everything in the game that uses it gets your version. If two mods ship the same asset, the
+mod that loads later wins.
+
+Kadan ships an edited asset only while it differs from what you imported. If you undo your
+edit, the game's own is used again. Edited game assets of these kinds haven't been tested in
+the game yet, so test yours there.
+
+Export refuses an edited asset that Kadan holds only part of, and names it in **What ships**:
+a stand-in, a Blueprint that Kadan didn't recover in full, or an asset whose import kept some of
+the game's data for reference. It also refuses an edited game master material, which export
+can't ship yet. To change a master material's parameters, make a material instance of it.
 
 ## Properties
 
@@ -288,8 +299,8 @@ shader files go beside it in `romfs/tsuchi/mods/<your-mod-id>`.
 Your assets, placement lists, sublevels, and lighting build data ship in `.pak`, `.ucas`, and
 `.utoc` files in that same folder, beside `mod.json`. They're named after the mod's ID, such as
 `example_cave_P.pak`. Tsuchi loads them only while your mod is
-on. Supported original actor Blueprints ship whole at their game paths. Other unchanged game
-assets stay references.
+on. Edited game assets that Kadan can ship, such as actor Blueprints, material instances and
+textures, ship whole at their game paths. Unchanged game assets stay references.
 
 If you export the same mod again, then Kadan replaces your last export of it.
 

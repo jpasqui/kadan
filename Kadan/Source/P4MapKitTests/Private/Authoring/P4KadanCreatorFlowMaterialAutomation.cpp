@@ -8,7 +8,7 @@ namespace P4KadanCreatorFlow
 namespace
 {
 // MaterialBefore, Material and MaterialReopen: Game settings in the real Material Details panels of a creator
-// material, its inherited instance and a protected game master.
+// material, its inherited instance and a recovered game master.
 class FMaterialStage final : public FFlowStage
 {
 public:
@@ -56,7 +56,7 @@ private:
 void FMaterialStage::AddSteps()
 {
     Flow.Add(
-        TEXT("Prepare native creator, inherited instance and protected game material fixtures"),
+        TEXT("Prepare native creator, inherited instance and recovered game material fixtures"),
         [this]() { return MaterialDetailsFixture(Flow.Stage == TEXT("MaterialReopen")); }, 180);
     Flow.Add(
         TEXT("Open the material through its production asset action"),
@@ -268,13 +268,13 @@ void FMaterialStage::AddInstanceSteps()
 void FMaterialStage::AddProtectedSteps()
 {
     Flow.Add(
-        TEXT("Open the incomplete imported master in its reference viewer"),
+        TEXT("Open the imported game master in its editor"),
         [this]() { return Details.OpenMaterialDetails(DetailsProtectedMaterial.Get()); }, 120);
-    Flow.Add(TEXT("Search the protected material's Details panel"), [this]()
+    Flow.Add(TEXT("Search the imported game master's Details panel"), [this]()
         { return Details.MaterialSearch(Flow.Stage == TEXT("MaterialBefore") ? TEXT("C4") : TEXT("Game settings")); });
-    Flow.Add(TEXT("Capture the protected imported master Details panel"),
+    Flow.Add(TEXT("Capture the imported game master's Details panel"),
         [this]() { return Details.MaterialCapture(TEXT("protected")); });
-    Flow.Add(TEXT("Reading protected Details preserves source bytes and values"),
+    Flow.Add(TEXT("Reading the game master's Details preserves source bytes and values"),
         [this]() { return ProtectedDetailsUnchanged(); });
     Flow.Add(TEXT("Close the imported master's editor"),
         [this]()
@@ -346,8 +346,10 @@ bool FMaterialStage::MaterialDetailsFixture(bool Retained)
                 UMaterial* Candidate = Interface ? Interface->GetMaterial() : nullptr;
                 FP4OriginalRecord Record;
                 FString Error;
+                // A recovered game master: its record keeps the reference-only mark, and the editor opens it as any
+                // other material (nothing is locked).
                 if (Candidate && P4ReadOriginalRecord(Candidate, Record, Error) &&
-                    Record.ReferenceOnly && !P4Kadan::GetAssetPolicy(Candidate).AllowEdit)
+                    Record.ReferenceOnly && P4Kadan::GetAssetPolicy(Candidate).AllowEdit)
                 {
                     DetailsProtectedMaterial = Candidate;
                     break;
@@ -356,7 +358,7 @@ bool FMaterialStage::MaterialDetailsFixture(bool Retained)
         }
     }
     UMaterial* Protected = DetailsProtectedMaterial.Get();
-    if (!Flow.Expect(Protected != nullptr, TEXT("The imported map has no protected recovered master material")))
+    if (!Flow.Expect(Protected != nullptr, TEXT("The imported map has no recovered game master material")))
     {
         return false;
     }
@@ -364,7 +366,7 @@ bool FMaterialStage::MaterialDetailsFixture(bool Retained)
         Protected->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
     int64 Bytes = 0;
     if (!Flow.Expect(P4HashFile(ProtectedMaterialFile, 64 * 1024 * 1024, Bytes, ProtectedMaterialSha),
-            TEXT("The protected source material could not be hashed")))
+            TEXT("The game master's source material could not be hashed")))
     {
         return false;
     }
@@ -435,7 +437,7 @@ bool FMaterialStage::ProtectedDetailsUnchanged()
     return Flow.Expect(Material && P4HashFile(ProtectedMaterialFile, 64 * 1024 * 1024, Bytes, Sha) &&
             Sha == ProtectedMaterialSha && Material->GetOutermost()->IsDirty() == ProtectedMaterialDirty &&
             Defines == ProtectedMaterialDefines,
-        TEXT("Opening protected Material Details changed saved values or source bytes"));
+        TEXT("Opening the game master's Material Details changed saved values or source bytes"));
 }
 
 TUniquePtr<FFlowStage> MakeMaterialStage(FFlow& Flow)

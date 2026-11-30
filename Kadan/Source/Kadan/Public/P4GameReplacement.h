@@ -3,16 +3,18 @@
 
 class UObject;
 
-// A whole package at a game asset's own path: a K9 creator texture/mesh, or an edited recovered actor
-// Blueprint/material instance once its family is game-qualified. These retain their original recovery provenance;
-// it is not relabelled as a creator-file import. Tsuchi mounts the package over the game's package ID.
+// A whole package at a game asset's own path: a K9 creator texture/mesh, an edited recovered actor
+// Blueprint/material instance, or an edited game asset the editor holds whole (P4Kadan::HoldsWholeGameAsset) of a
+// class export cooks as it is. Edited originals retain their recovery provenance; they are not relabelled as
+// creator-file imports. Tsuchi mounts the package over the game's package ID; without Tsuchi the game's Paks
+// folder does.
 struct FP4GameReplacement
 {
     // The game asset's package and class, the creator's file (as it was named when it was imported) and the
     // digest of the game asset's content (P4GameContentDigest; empty when the game's could not be read).
     FString Package, Class, File, GameDigest;
-    // creator-file (K9), edited-game-material-instance, or edited-game-actor-blueprint. Edited originals have no source
-    // file: its generated class and native ancestor retain their original identities.
+    // creator-file (K9), edited-game-material-instance, edited-game-actor-blueprint or edited-game-asset. Edited
+    // originals have no source file: a Blueprint's generated class and native ancestor retain their original identities.
     FString Kind = TEXT("creator-file"), GeneratedClass, NativeParent;
 };
 
@@ -29,6 +31,7 @@ KADAN_API bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplace
 // Does nothing while its family is locked; preserves all original recovery provenance.
 KADAN_API void P4RecordGameBlueprintEdit(UObject* Object);
 KADAN_API void P4RecordGameMaterialInstanceEdit(UObject* Object);
+KADAN_API void P4RecordGameAssetEdit(UObject* Object);
 // Whether "Replace with my own file" can be used on the asset: one of the game's own textures or plain static
 // meshes, or a replacement made earlier. Why says why not in a sentence for the person.
 KADAN_API bool P4CanReplaceGameAsset(UObject* Asset, FString* Why = nullptr);

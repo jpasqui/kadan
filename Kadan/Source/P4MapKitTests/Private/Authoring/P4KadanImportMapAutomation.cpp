@@ -245,8 +245,9 @@ bool FP4KadanImportMapCave000Test::RunTest(const FString&)
         }
         ++KeptForReference;
         ++KeptCounts.FindOrAdd(Pair.Value + TEXT(" for reference"));
-        TestTrue(TEXT("Reference-only imports retain provenance and editor protection: ") + Pair.Key,
-            P4QueryOriginalAsset(Asset).IsOriginal() && Policy.ReferenceOnly && !Policy.AllowEdit && !Policy.StandIn);
+        // Nothing is locked: a reference-only import can be edited, and export refuses it.
+        TestTrue(TEXT("Reference-only imports retain provenance and can be edited: ") + Pair.Key,
+            P4QueryOriginalAsset(Asset).IsOriginal() && Policy.ReferenceOnly && Policy.AllowEdit && !Policy.StandIn);
         TestTrue(TEXT("and the report names it with the reason: ") + Pair.Key,
             Result.Warnings.ContainsByPredicate(
                 [&](const FString& Warning)
