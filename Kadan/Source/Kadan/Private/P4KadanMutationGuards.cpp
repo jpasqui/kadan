@@ -835,6 +835,7 @@ void Snapshot(UObject* Object)
     {
         P4RecordGameBlueprintEdit(Object);
         P4RecordGameMaterialInstanceEdit(Object);
+        P4RecordGameAssetEdit(Object);
     }
     if (!IsLockedObject(Object) || P4ImportPublication::IsSaving(Object->GetOutermost()))
         return;

@@ -7,7 +7,9 @@
 #include "P4OriginalRecord.h"
 #include "P4AuthoringRows.h"
 #include "P4LevelChanges.h"
+#include "Engine/Blueprint.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstance.h"
 #include "AssetRegistryModule.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -29,6 +31,22 @@ bool Package(const FString& Path)
 FString SelectionFile(const FString& Directory, const FString& Id)
 {
     return FPaths::Combine(Directory, TEXT("Config/KadanSelections"), Id + TEXT(".json"));
+}
+// Why an edited game asset that is not shipped whole cannot ship, in a sentence for the person.
+FString EditRefusal(UObject* Object)
+{
+    const auto Policy = P4Kadan::GetAssetPolicy(Object);
+    if (Policy.ReferenceOnly)
+        return Policy.Reason;
+    // Actor Blueprints and material instances ship whole by routes of their own, with their own checks.
+    if (Object->IsA<UBlueprint>() || Object->IsA<UMaterialInstance>())
+        return TEXT("Kadan cannot export these edits at the game's path.");
+    if (!P4Kadan::HasWholeGameAssetRoute(Object))
+        return Policy.Reason.IsEmpty()
+            ? FString(TEXT("Export has no route for this kind of game asset yet, so it cannot ship your edits."))
+            : Policy.Reason;
+    return TEXT("Kadan cannot compare this game asset with its import, so it cannot tell your edits apart. Reimport "
+                "it from the game, then edit it again.");
 }
 } //namespace
 
@@ -250,7 +268,7 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         }
         bool Original = false, AllUnchanged = true, Level = false, Table = false, Changed = false, Replacement = false,
              NotCompared = false;
-        FString IncompleteLevelOrTable;
+        FString IncompleteLevelOrTable, NotShipped;
         for (const FAssetData& Asset : Assets)
         {
             Row.AssetClass = Asset.AssetClass.ToString();
@@ -278,7 +296,7 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 if (Status.Record.ReferenceOnly && (Row.AssetClass == TEXT("World") || Row.AssetClass == TEXT("DataTable")))
                 {
                     const auto Policy = P4Kadan::GetAssetPolicy(Object);
-                    if (!Policy.AllowEdit)
+                    if (Policy.ReferenceOnly)
                         IncompleteLevelOrTable = Policy.Reason;
                 }
                 if (WholeReplacement)
@@ -290,11 +308,21 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 {
                     const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Object);
                     const bool Equal = Compared.Comparison == EP4OriginalComparison::Equal;
-                    // A skeleton can stay dirty after undoing a socket edit.
-                    const bool Dirty = Object->GetOutermost()->IsDirty() && !(Equal && Row.AssetClass == TEXT("Skeleton"));
+                    // A game asset the editor holds whole that differs from its import, edited before Kadan recorded
+                    // edits or by a script that did not tell the editor: recorded now, it ships whole like any other.
+                    if (Compared.Comparison == EP4OriginalComparison::Different)
+                    {
+                        P4RecordGameAssetEdit(Object);
+                        Replacement |= P4GameReplacementShips(Object);
+                    }
+                    // A held asset can stay dirty after an edit is undone (a skeleton's socket).
+                    const bool Dirty =
+                        Object->GetOutermost()->IsDirty() && !(Equal && P4Kadan::HasWholeGameAssetRoute(Object));
                     AllUnchanged &= !Dirty && Equal;
                     Changed |= Dirty || Compared.Comparison == EP4OriginalComparison::Different;
                     NotCompared |= Compared.Comparison == EP4OriginalComparison::NotCompared;
+                    if (!Replacement && (Dirty || !Equal) && NotShipped.IsEmpty())
+                        NotShipped = EditRefusal(Object);
                 }
             }
             if ((Status.State == EP4OriginalState::NeedsMigration || Status.State == EP4OriginalState::Unreadable ||
@@ -354,8 +382,8 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 {
                     Row.Disposition = EP4ExportDisposition::NeedsReplacementProof;
                     Row.Reason = Changed
-                        ? TEXT(
-                              "Kadan cannot export these edits at the game's path.")
+                        ? (NotShipped.IsEmpty() ? FString(TEXT("Kadan cannot export these edits at the game's path."))
+                                                : NotShipped)
                         : (Row.AssetClass == TEXT("Texture2D") || Row.AssetClass == TEXT("StaticMesh"))
                         ? TEXT(
                               "Game data cannot be cooked. To ship your own in its place, right-click it and choose Replace with my own file.")

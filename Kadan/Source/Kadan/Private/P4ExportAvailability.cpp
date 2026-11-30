@@ -13,8 +13,9 @@
 
 namespace P4Export
 {
-FP4ExportAvailability AssetAvailability(
-    UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame)
+namespace
+{
+FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame)
 {
     FP4ExportAvailability Result;
     if (!IsInGameThread() || !IsValid(Asset))
@@ -33,13 +34,17 @@ FP4ExportAvailability AssetAvailability(
     }
     if (Original.Record.ReferenceOnly || Asset->IsA<UBlueprint>() || P4IsVerifiedStandIn(Asset))
     {
+        // Every asset can be edited, but one the editor holds only part of would reach the game without the rest.
         const auto Policy = P4Kadan::GetAssetPolicy(Asset);
-        if (Policy.ReferenceOnly && !Policy.AllowEdit)
+        if (Policy.ReferenceOnly)
         {
             Result.Reason = Policy.Reason;
             return Result;
         }
     }
+    // An edited game asset the editor holds whole is cooked by its class's own route, at its game path.
+    const bool EditedGameAsset = Original.IsOriginal() && P4IsGameReplacement(Asset, &GameReplacement) &&
+        GameReplacement.Kind == TEXT("edited-game-asset");
     if (Original.IsOriginal() && P4IsGameReplacement(Asset, &GameReplacement) &&
         GameReplacement.Kind == TEXT("edited-game-actor-blueprint"))
     {
@@ -54,14 +59,9 @@ FP4ExportAvailability AssetAvailability(
             "This edited game Blueprint is cooked whole at its original path, including defaults, components and graphs.");
         return Result;
     }
-    if (Original.IsOriginal())
+    if (Original.IsOriginal() && !EditedGameAsset)
     {
-        if (Asset->IsA<USkeleton>() && !GameReplacement.Package.IsEmpty())
-        {
-            Result.Route = EP4ExportAssetRoute::CreatorSkinned;
-            Result.Reason = TEXT("The edited skeleton is cooked whole at its original game path.");
-        }
-        else if (Asset->IsA<UWorld>())
+        if (Asset->IsA<UWorld>())
         {
             Result.Route = EP4ExportAssetRoute::OriginalLevelChanges;
             Result.Reason = TEXT(
@@ -74,12 +74,14 @@ FP4ExportAvailability AssetAvailability(
         }
         else if (Asset->GetClass() == UTexture2D::StaticClass() || Asset->GetClass() == UStaticMesh::StaticClass())
             Result.Reason = TEXT(
-                "To ship your own in its place, right-click it in the Content Browser and choose Replace with my own file.");
+                "This game asset is unchanged. Edit it to ship your version, or right-click it in the Content Browser and choose Replace with my own file.");
+        else if (P4Kadan::HasWholeGameAssetRoute(Asset))
+            Result.Reason = TEXT("This game asset is unchanged, so the game's own is used.");
         else
-            Result.Reason = TEXT("Replace this game asset with content you created before exporting.");
+            Result.Reason = TEXT("Export has no route for this kind of game asset yet.");
         return Result;
     }
-    if (Original.State != EP4OriginalState::NotImported)
+    if (!EditedGameAsset && Original.State != EP4OriginalState::NotImported)
     {
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
@@ -193,8 +195,9 @@ FP4ExportAvailability AssetAvailability(
         Result.Reason = TEXT("Your sound is exported into this mod's sound bank for Tsuchi playback.");
         return Result;
     }
-    if (!P4IsCreatorAsset(Asset, &Result.Reason) && !P4IsTrustedGamePreviewEngineCopy(Asset))
+    if (!EditedGameAsset && !P4IsCreatorAsset(Asset, &Result.Reason) && !P4IsTrustedGamePreviewEngineCopy(Asset))
         return Result;
+    Result.Reason.Reset();
     FString SameAsGame;
     // A copied MIC has a separate closed meaningful-content contract. Unreadable
     // is a refusal, never an absent game-content match that permits export.
@@ -220,7 +223,9 @@ FP4ExportAvailability AssetAvailability(
             return Result;
         }
     }
-    if (CompareWithGame && !CopiedMIC && !P4IsTrustedGamePreviewEngineCopy(Asset) &&
+    // An edited game asset is at the game's own path: whether it differs from the game's is its comparison with its
+    // import (P4GameReplacementShips), not a content match.
+    if (CompareWithGame && !CopiedMIC && !EditedGameAsset && !P4IsTrustedGamePreviewEngineCopy(Asset) &&
         P4FindGameContentMatch(Asset, SameAsGame))
     {
         Result.Reason = TEXT("This holds exactly the content of the game's ") + SameAsGame +
@@ -298,6 +303,20 @@ FP4ExportAvailability AssetAvailability(
     }
     else
         Result.Reason = TEXT("Export is not available for this asset type yet.");
+    return Result;
+}
+} // namespace
+
+FP4ExportAvailability AssetAvailability(
+    UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame)
+{
+    FP4ExportAvailability Result = RouteOf(Asset, Mod, CustomMaterials, CompareWithGame);
+    // Whichever class route cooks an edited game asset the editor holds whole, it ships at its game path.
+    FP4GameReplacement Replacement;
+    if (Result.IsAvailable() && IsValid(Asset) && P4IsGameReplacement(Asset, &Replacement) &&
+        Replacement.Kind == TEXT("edited-game-asset"))
+        Result.Reason = TEXT("Your edited game asset is cooked whole at its game path, so everything in the game "
+                             "that uses it gets your version.");
     return Result;
 }
 } // namespace P4Export

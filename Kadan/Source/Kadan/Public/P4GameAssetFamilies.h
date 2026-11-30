@@ -1,8 +1,9 @@
 #pragma once
 
-// The sole release gate for editing imported game assets. Change a family's row only after
-// a whole edited asset has been observed in the game. Levels/tables retain their delta routes.
-// No engine dependency: the release gate is also checked by a small host program.
+// What export writes at a game asset's own path when the creator edits it. Every imported asset can be
+// edited; a family without a row is refused at export. Levels and tables ship as changes with Tsuchi and
+// whole without it. A WholePackage row ships the edited asset whole only when the editor holds all of it
+// (P4Kadan::HoldsWholeGameAsset). Each row says whether a whole edited asset has been seen in the game.
 namespace P4Kadan
 {
 enum class EGameAssetFamily
@@ -55,7 +56,16 @@ constexpr FGameAssetFamilyPolicy GameAssetFamilies[] = {
     {EGameAssetFamily::ActorBlueprint, EGameAssetShipping::WholePackage},
     // Whole original parameter, texture, base, static-switch and C4 edits observed in game, 2026-10-25.
     {EGameAssetFamily::MaterialInstance, EGameAssetShipping::WholePackage},
+    // Cooked whole from the editor's asset, as the creator's own of these classes are. Not yet seen in the game
+    // as edited game assets (decided 2026-11-30: ship them, test in the game).
+    {EGameAssetFamily::Texture, EGameAssetShipping::WholePackage},
+    {EGameAssetFamily::StaticMesh, EGameAssetShipping::WholePackage},
+    {EGameAssetFamily::SkeletalMesh, EGameAssetShipping::WholePackage},
     {EGameAssetFamily::Skeleton, EGameAssetShipping::WholePackage},
+    {EGameAssetFamily::Animation, EGameAssetShipping::WholePackage},
+    // Not Material: export compiles a material through a runtime copy in the mod's folder that it changes for the
+    // game (usage, decal rewrites). A recovered master at its game path needs those changes made and undone on the
+    // creator's own asset around the cook.
 };
 constexpr EGameAssetShipping GameAssetShipping(EGameAssetFamily Family)
 {

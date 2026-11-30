@@ -201,7 +201,8 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
         TestEqual(Label + TEXT(" keeps the current proxy role"), P4HasIntrinsicGameProxy(Asset), Proxy);
         TestFalse(Label + TEXT(" does not become a creator source"), P4HasCreatorSource(Asset));
         const P4Kadan::FAssetPolicy Policy = P4Kadan::GetAssetPolicy(Asset);
-        TestEqual(Label + TEXT(" only incomplete imports are protected"), Policy.AllowEdit, !Policy.ReferenceOnly);
+        TestTrue(Label + TEXT(" can be edited, incomplete or not"), Policy.AllowEdit);
+        TestTrue(Label + TEXT(" a stand-in is held only in part, so export refuses it"), !Proxy || Policy.ReferenceOnly);
         TestEqual(Label + TEXT(" policy preserves proxy role"), Policy.StandIn, Proxy);
         IInterface_AssetUserData* Owner = Cast<IInterface_AssetUserData>(Asset);
         const UP4CreatorSourceData* Data = Owner

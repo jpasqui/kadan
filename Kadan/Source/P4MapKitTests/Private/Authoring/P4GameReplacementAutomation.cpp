@@ -303,7 +303,7 @@ bool FP4GameReplacementTest::RunTest(const FString&)
                 FFileHelper::SaveStringToFile(Cube, *Shape, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)))
         return false;
 
-    // Before: the game's own assets, locked and refused by export.
+    // Before: the game's own assets, editable, and left to the game by export while unchanged.
     FString Why;
     TestTrue(TEXT("The game's texture can be replaced with a file"), P4CanReplaceGameAsset(GameTexture, &Why));
     TestTrue(TEXT("The game's mesh can be replaced with a file"), P4CanReplaceGameAsset(GameMesh, &Why));

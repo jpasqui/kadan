@@ -65,14 +65,22 @@ A game map's day, night and Olimar versions are its sublevels, named with `_Day`
 
 ## Asset status
 
-A game asset that Kadan recovered in full opens in Unreal's own editors, and you can edit and
-save it. Kadan keeps a stand-in or an incomplete import as a read-only reference and gives the
-reason. On a game actor placed in an imported map, a property whose change can't reach the game
-is read-only too.
+Every imported game asset opens in Unreal's own editors, and you can edit and save it. On a game
+actor placed in an imported map, a property whose change can't reach the game is read-only.
 
-Saving an edit doesn't mean that it ships. Kadan exports edits to game maps, data tables, actor
-Blueprints, material instances and skeletons at the game's own paths. For any other edited game
-asset, **What ships** says that the edit can't be exported.
+Saving an edit doesn't mean that it ships:
+
+- Edits to game maps and data tables ship as changes with Tsuchi, and whole without it.
+- Edited actor Blueprints, material instances, textures, static and skeletal meshes, skeletons
+  and animations ship whole at the game's own paths, with or without Tsuchi.
+- Kadan holds only part of some imports: stand-ins, Blueprints it didn't recover in full, and
+  assets whose import kept some of the game's data for reference, such as particle effects
+  that need a game-only module and the game's sounds. You can edit them, but export refuses
+  them, because the game would get them without the rest of their data.
+- Export doesn't ship edited game master materials yet, or kinds of assets it has no route
+  for, such as curves and data assets.
+
+The Asset page and **What ships** say which applies to an asset.
 
 Kadan gives every asset that it imports a game tag, and it keeps the game's asset identities when
 it exports supported changes. A copy of a game asset is yours, so you can edit it. Check

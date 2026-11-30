@@ -139,7 +139,7 @@ bool FP4MaterialOriginalSelectionTest::RunTest(const FString&)
             P4PreviewExportSelection(Mod, Roots, Inventory, {}, Clean, Error)))
         return false;
     const auto* CleanParent = ParentRow(Clean);
-    TestTrue(TEXT("Only the creator child is a cook candidate while the unchanged locked parent is omitted"),
+    TestTrue(TEXT("Only the creator child is a cook candidate while the unchanged game parent is omitted"),
         Clean.Rows.Num() == 2 && Clean.Refused.Num() == 0 && Clean.CookCandidates == TArray<FString>{ChildPackage} &&
             CleanParent && CleanParent->Disposition == EP4ExportDisposition::UnchangedGame);
     TestTrue(TEXT("The child still has the actual recovered parent"), Child->Parent == Parent.Get());

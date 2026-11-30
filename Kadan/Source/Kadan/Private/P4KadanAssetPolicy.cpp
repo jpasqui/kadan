@@ -6,8 +6,17 @@
 #include "P4CreatorSource.h"
 #include "P4GameReplacement.h"
 #include "P4KadanMaterialExpressions.h"
+#include "Animation/AnimComposite.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/BlendSpaceBase.h"
+#include "Animation/Skeleton.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Engine/Texture2DArray.h"
+#include "Engine/TextureCube.h"
+#include "Engine/VolumeTexture.h"
 #include "Materials/MaterialInstance.h"
 #include "P4MapKitCore/custom_material_support.h"
 #include "Containers/Ticker.h"
@@ -405,6 +414,39 @@ bool IsRecoveredGameMaterialInstance(const UObject* Asset)
         FString(Asset->GetOutermost()->GetMetaData()->GetValue(Asset, TEXT("P4BlueprintStandIn"))) != TEXT("1");
 }
 
+bool IsRecoveredGameMaster(const FP4OriginalRecord& Record)
+{
+    return Record.Kind == TEXT("material") && Record.Class == TEXT("/Script/Engine.Material") &&
+        Record.SourceDigestKind == TEXT("material-graph-v2-md5") && Record.Fidelity == TEXT("recovered-pixel-contract");
+}
+
+bool HoldsWholeGameAsset(const FP4OriginalRecord& Record)
+{
+    if (Record.Package.IsEmpty() || Record.ComparisonDigest.IsEmpty())
+        return false;
+    // Older recovered masters have no native comparison baseline: a reimport gives them one.
+    if (IsRecoveredGameMaster(Record))
+        return Record.ComparisonSchema == TEXT("material-native-state-v1");
+    if (Record.ReferenceOnly)
+        return false;
+    return (Record.Kind == TEXT("object") &&
+               (Record.ComparisonSchema == TEXT("object-lines-v1") ||
+                   Record.ComparisonSchema == TEXT("animation-object-lines-v2"))) ||
+        (Record.Kind == TEXT("static-mesh") && Record.ComparisonSchema == TEXT("mesh-state-v1")) ||
+        (Record.Kind == TEXT("texture") && Record.ComparisonSchema == TEXT("texture-state-v1"));
+}
+
+bool HasWholeGameAssetRoute(const UObject* Asset)
+{
+    if (!Asset || GameAssetShipping(GameAssetFamily(Asset)) != EGameAssetShipping::WholePackage)
+        return false;
+    // The classes export cooks from the editor's asset as it is (P4ExportAvailability's creator routes).
+    return Asset->IsA<USkeletalMesh>() || Asset->IsA<USkeleton>() || Asset->IsA<UAnimSequence>() ||
+        Asset->IsA<UAnimMontage>() || Asset->IsA<UAnimComposite>() || Asset->IsA<UBlendSpaceBase>() ||
+        Asset->IsA<UTexture2D>() || Asset->IsA<UTextureCube>() || Asset->IsA<UTexture2DArray>() ||
+        Asset->IsA<UVolumeTexture>() || Asset->IsA<UStaticMesh>();
+}
+
 FAssetPolicy GetAssetPolicy(UObject* Asset)
 {
     FAssetPolicy Out;
@@ -435,7 +477,10 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
         NativeClass = Asset->GetClass();
     const bool GameClass = NativeClass && NativeClass->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE);
     Out.Original |= GameClass;
-    Out.ReferenceOnly = Out.StandIn || IncompleteBlueprint || (Out.Original && Record.ReferenceOnly);
+    // Nothing is locked. ReferenceOnly is what export refuses: an asset the editor holds only part of, which
+    // would reach the game without the rest. A recovered master's graph is held whole.
+    Out.ReferenceOnly = Out.StandIn || IncompleteBlueprint ||
+        (Out.Original && Record.ReferenceOnly && !IsRecoveredGameMaster(Record));
     // "Replace with my own file" writes the game asset's package while it imports the creator's file.
     if (P4IsReplacingGameAsset(Source))
     {
@@ -466,9 +511,11 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
     }
     else if (Out.StandIn || IncompleteBlueprint)
     {
-        Out.AllowEdit = false;
-        Out.Reason = Out.StandIn ? TEXT("The game data for this stand-in was not recovered. Kadan keeps it for reference.")
-                                : TEXT("Blueprint reconstruction is incomplete. Kadan keeps it for reference.");
+        Out.Reason = Out.StandIn
+            ? TEXT("Kadan did not recover this asset's game data, so this is a stand-in. You can edit it, but "
+                   "export cannot ship it.")
+            : TEXT("Kadan did not recover all of this Blueprint. You can edit it, but export cannot ship it: the "
+                   "game would lose what Kadan did not recover.");
     }
     else if (CreatorReplacement && !Out.ReferenceOnly && (Out.Original || !Error.IsEmpty()))
     {
@@ -509,10 +556,23 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
         Out.Reason = TEXT("Export ships this material instance whole at the game's path, including parameters, "
                           "switches, base overrides and C4 settings.");
     }
+    else if (Out.Original && IsRecoveredGameMaster(Record))
+    {
+        Out.Reason = TEXT("Kadan rebuilt this material's graph from the game's shaders. You can edit it, but export "
+                          "cannot ship an edited game material yet. To ship changes to its parameters, make a "
+                          "material instance of it.");
+    }
     else if (Out.Original && Record.ReferenceOnly)
     {
-        Out.AllowEdit = false;
-        Out.Reason = TEXT("The editor cannot represent all of this asset's game data. Kadan keeps it for reference.");
+        Out.Reason = TEXT("Kadan kept part of this asset's game data for reference only. You can edit it, but export "
+                          "cannot ship it: the game would load it without that data.");
+    }
+    else if (Out.Original && HoldsWholeGameAsset(Record))
+    {
+        Out.Reason = HasWholeGameAssetRoute(Source)
+            ? TEXT("Export ships your edits to this game asset whole at the game's path, so everything that uses "
+                   "it gets your version.")
+            : TEXT("You can edit this game asset, but export has no route for its kind yet.");
     }
     if (UMaterial* Material = Cast<UMaterial>(Asset))
     {

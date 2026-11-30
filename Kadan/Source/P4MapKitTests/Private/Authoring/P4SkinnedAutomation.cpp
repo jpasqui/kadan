@@ -204,6 +204,8 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
     Package->SetDirtyFlag(false);
 
     TestTrue(TEXT("A recovered game skeleton is editable"), P4Kadan::GetAssetPolicy(Skeleton.Get()).AllowEdit);
+    TestFalse(TEXT("The editor holds all of it"), P4Kadan::GetAssetPolicy(Skeleton.Get()).ReferenceOnly);
+    TestFalse(TEXT("An unedited game skeleton is not a game replacement"), P4IsGameReplacement(Skeleton.Get()));
     TestFalse(TEXT("An unchanged game skeleton does not ship"), P4GameReplacementShips(Skeleton.Get()));
     const FArrayProperty* Sockets = FindFProperty<FArrayProperty>(USkeleton::StaticClass(), TEXT("Sockets"));
     const FObjectPropertyBase* SocketType = Sockets ? CastField<FObjectPropertyBase>(Sockets->Inner) : nullptr;
@@ -211,6 +213,9 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
         return false;
     const bool Dirty = Skeleton->GetOutermost()->IsDirty();
     FScriptArrayHelper SocketList(Sockets, Sockets->ContainerPtrToValuePtr<void>(Skeleton.Get()));
+    // The editor's modify notification records the edit, as the skeleton editor's own Modify does. The engine sends
+    // it once per object a frame, and this test runs within one frame.
+    FCoreUObjectDelegates::ObjectsModifiedThisFrame.Reset();
     Skeleton->Modify();
     auto* Socket = NewObject<USkeletalMeshSocket>(Skeleton.Get(), TEXT("KadanSocketFixture"), RF_Transactional);
     Socket->SocketName = FName(TEXT("KadanSocketFixture"));
@@ -222,7 +227,8 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
         FGuid::NewGuid().ToString(EGuidFormats::Digits);
     ON_SCOPE_EXIT
     {
-        SocketList.RemoveValues(Index);
+        if (SocketList.Num() > Index)
+            SocketList.RemoveValues(Index);
         Skeleton->GetOutermost()->SetDirtyFlag(Dirty);
         IFileManager::Get().DeleteDirectory(*Stage, false, true);
     };
@@ -232,12 +238,17 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
             P4GameReplacementShips(Skeleton.Get(), &Replacement)))
         return false;
     TestEqual(TEXT("Replacement keeps the original package"), Replacement.Package, GamePath);
+    TestEqual(TEXT("The edited skeleton ships whole as an edited game asset"), Replacement.Kind,
+        FString(TEXT("edited-game-asset")));
     FP4ModDescriptor Mod;
     Mod.Id = TEXT("test.skeleton");
     Mod.Name = TEXT("Skeleton socket");
     Mod.Version = TEXT("1.0.0");
-    TestTrue(TEXT("Normal export selects the skinned package cook"),
-        P4ExportAssetAvailability(Skeleton.Get(), Mod).Route == EP4ExportAssetRoute::CreatorSkinned);
+    const FP4ExportAvailability Availability = P4ExportAssetAvailability(Skeleton.Get(), Mod);
+    TestTrue(TEXT("Normal export selects the skinned package cook: ") + Availability.Reason,
+        Availability.Route == EP4ExportAssetRoute::CreatorSkinned);
+    TestTrue(TEXT("Export says the edited game asset is cooked whole at its game path"),
+        Availability.Reason.Contains(TEXT("edited game asset is cooked whole at its game path")));
 
     FString Base;
     if (!TestTrue(TEXT("The edited skeleton cooks"), P4CookGameAssetWhole(Skeleton.Get(), Stage, Base, Problem)))
@@ -266,6 +277,12 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
             FoundSocket = true;
     }
     TestTrue(TEXT("The socket is cooked as an export owned by the skeleton"), FoundSocket);
+
+    // Taking the socket off again leaves the package dirty, but the skeleton equals its import and does not ship.
+    SocketList.RemoveValues(Index);
+    TestTrue(TEXT("The skeleton without the socket equals its import"),
+        P4DiagnoseOriginalAsset(Skeleton.Get()).Comparison == EP4OriginalComparison::Equal);
+    TestFalse(TEXT("An undone edit does not ship"), P4GameReplacementShips(Skeleton.Get()));
     return !HasAnyErrors();
 }
 

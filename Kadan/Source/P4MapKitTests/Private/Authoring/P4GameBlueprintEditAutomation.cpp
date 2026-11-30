@@ -56,22 +56,22 @@ bool FP4GameBlueprintFamilyPolicy::RunTest(const FString&)
     const FString Before = Package->GetMetaData()->GetValue(BP, TEXT("P4OriginalRecord"));
     const bool Enabled = GameAssetShipping(EGameAssetFamily::ActorBlueprint) == EGameAssetShipping::WholePackage;
     TestTrue(TEXT("Correct actor family"), GameAssetFamily(BP) == EGameAssetFamily::ActorBlueprint);
-    TestEqual(TEXT("Editor permission follows family row"), GetAssetPolicy(BP).AllowEdit, Enabled);
-    TestEqual(TEXT("Generated-class editor follows family row"), GetAssetPolicy(BP->GeneratedClass).AllowEdit, Enabled);
-    TestEqual(TEXT("Class-default editor follows family row"),
-        GetAssetPolicy(BP->GeneratedClass->GetDefaultObject()).AllowEdit, Enabled);
+    // Every game asset can be edited; the family row decides only what export ships.
+    TestTrue(TEXT("The Blueprint can be edited"), GetAssetPolicy(BP).AllowEdit);
+    TestTrue(TEXT("Its generated class can be edited"), GetAssetPolicy(BP->GeneratedClass).AllowEdit);
+    TestTrue(TEXT("Its class defaults can be edited"), GetAssetPolicy(BP->GeneratedClass->GetDefaultObject()).AllowEdit);
     TestFalse(TEXT("Untouched dependency is not a replacement"), P4IsGameReplacement(BP));
     P4RecordGameBlueprintEdit(BP);
     FP4GameReplacement Replacement;
     TestEqual(TEXT("Edit-intent admission follows family row"), P4IsGameReplacement(BP, &Replacement), Enabled);
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("bp.family");
+    Mod.Name = TEXT("Family");
+    Mod.Version = TEXT("1.0.0");
     if (Enabled)
     {
         TestEqual(TEXT("Generated class identity"), Replacement.GeneratedClass, BP->GeneratedClass->GetPathName());
         TestTrue(TEXT("No fictitious source file"), Replacement.File.IsEmpty());
-        FP4ModDescriptor Mod;
-        Mod.Id = TEXT("bp.family");
-        Mod.Name = TEXT("Family");
-        Mod.Version = TEXT("1.0.0");
         TestTrue(TEXT("Dedicated whole Blueprint route"),
             P4ExportAssetAvailability(BP, Mod).Route == EP4ExportAssetRoute::GameActorBlueprint);
     }
@@ -79,12 +79,16 @@ bool FP4GameBlueprintFamilyPolicy::RunTest(const FString&)
         FString(Package->GetMetaData()->GetValue(BP, TEXT("P4OriginalRecord"))), Before);
     Package->GetMetaData()->SetValue(BP, TEXT("P4BlueprintStandIn"), TEXT("1"));
     Package->SetDirtyFlag(true);
-    TestFalse(TEXT("Dirty stand-in remains protected"), GetAssetPolicy(BP).AllowEdit);
+    TestTrue(TEXT("Dirty stand-in can be edited"), GetAssetPolicy(BP).AllowEdit);
+    TestTrue(TEXT("Dirty stand-in is held only in part"), GetAssetPolicy(BP).ReferenceOnly);
     TestFalse(TEXT("Dirty stand-in cannot become a replacement"), P4IsGameReplacement(BP));
+    TestFalse(TEXT("Export refuses the dirty stand-in"), P4ExportAssetAvailability(BP, Mod).IsAvailable());
     Package->GetMetaData()->RemoveValue(BP, TEXT("P4BlueprintStandIn"));
     Package->GetMetaData()->SetValue(BP, TEXT("P4BlueprintReconstructionIncomplete"), TEXT("1"));
-    TestFalse(TEXT("Incomplete reconstruction remains protected"), GetAssetPolicy(BP).AllowEdit);
+    TestTrue(TEXT("Incomplete reconstruction can be edited"), GetAssetPolicy(BP).AllowEdit);
+    TestTrue(TEXT("Incomplete reconstruction is held only in part"), GetAssetPolicy(BP).ReferenceOnly);
     TestFalse(TEXT("Incomplete reconstruction cannot ship"), P4IsGameReplacement(BP));
+    TestFalse(TEXT("Export refuses the incomplete reconstruction"), P4ExportAssetAvailability(BP, Mod).IsAvailable());
     Package->SetDirtyFlag(false);
     TArray<UObject*> Objects;
     GetObjectsWithOuter(Package, Objects, true);

@@ -47,7 +47,8 @@ bool FKadanMaterialDetails::RunTest(const FString&)
     Record.ComparisonSchema = TEXT("fixture");
     FString Error;
     if (!TestTrue(TEXT("The owned fixture is marked as an original"), P4MarkOriginalAsset(Material.Get(), Record, Error)) ||
-        !TestFalse(TEXT("The reference-only material is protected"), P4Kadan::GetAssetPolicy(Material.Get()).AllowEdit))
+        !TestTrue(TEXT("The reference-only material can be edited"), P4Kadan::GetAssetPolicy(Material.Get()).AllowEdit) ||
+        !TestTrue(TEXT("and it is still held only in part"), P4Kadan::GetAssetPolicy(Material.Get()).ReferenceOnly))
     {
         return false;
     }
@@ -57,8 +58,8 @@ bool FKadanMaterialDetails::RunTest(const FString&)
     Args.bUpdatesFromSelection = false;
     TSharedPtr<IDetailsView> Details = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor")).CreateDetailView(Args);
     Details->SetObject(Material.Get());
-    TestNull(TEXT("Displaying protected Details does not create settings"), UP4MaterialGameSettings::Find(Material.Get()));
-    TestFalse(TEXT("Displaying protected Details preserves package dirtiness"), Material->GetOutermost()->IsDirty());
+    TestNull(TEXT("Displaying a game material's Details does not create settings"), UP4MaterialGameSettings::Find(Material.Get()));
+    TestFalse(TEXT("Displaying a game material's Details preserves package dirtiness"), Material->GetOutermost()->IsDirty());
     Details->SetObject(nullptr);
     Details.Reset();
     return !HasAnyErrors();
