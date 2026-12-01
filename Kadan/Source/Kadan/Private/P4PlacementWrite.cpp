@@ -48,6 +48,11 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
             {
                 Error = FString::Printf(TEXT("%s says %llu, but the actor has fewer components tagged %s"),
                     *Wide(Field.Of->CountFrom), Counter->Bits, *Wide(Field.ComponentTag));
+                // The game writes the run only for an actor with components of the tag; the counter stays as the
+                // class has it. A fence of GFenceBase's (GFence) says 2 escape points, has no EscapePoint components,
+                // and its rows hold the 2 and no points (AP_Cave033_F00_P_Objects, read 2026-11-30): a layout without
+                // the run follows this one. An actor with some of the components but fewer than its counter is refused.
+                Lacks = !HasTagged(Actor, Field.ComponentTag);
                 return false;
             }
             continue;

@@ -294,6 +294,11 @@ USceneComponent* SceneComponentTagged(AActor* Actor, const FName Tag)
 
 // The world locations of the actor's first Count scene components with the tag, in its component order, as the
 // game serializes them. False when the actor has fewer: the game would write fewer than its counter says.
+bool HasTagged(AActor* Actor, const std::string& Tag)
+{
+    return !TaggedLocations(Actor, Tag).empty();
+}
+
 bool TaggedRun(AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out)
 {
     Out = TaggedLocations(Actor, Tag);

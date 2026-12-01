@@ -58,6 +58,8 @@ int32 CountOf(UObject* Owner, const TCHAR* Path);
 USceneComponent* SceneComponentTagged(AActor* Actor, const FName Tag);
 bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString& Error);
 bool TaggedRun(AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out);
+// Whether the actor has a scene component with the tag, as TaggedRun counts them.
+bool HasTagged(AActor* Actor, const std::string& Tag);
 bool FromValue(const FProperty* Field, void* Data, const P::Type& Type, const P::Value& In, FString& Error);
 std::vector<std::string> Canonical(const P::Value& Value, const std::string& Path);
 P::Context ContextOf(AActor* Actor);
