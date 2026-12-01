@@ -20,8 +20,10 @@
 #include "Builders/CubeBuilder.h"
 #include "Editor.h"
 #include "EditorLevelUtils.h"
+#include "Engine/DirectionalLight.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -436,12 +438,29 @@ FText P4LevelKindName(EP4LevelKind Kind)
     switch (Kind)
     {
     case EP4LevelKind::Area: return FText::FromString(TEXT("New area"));
-    case EP4LevelKind::Challenge: return FText::FromString(TEXT("Jin's Dandori Challenge"));
-    case EP4LevelKind::HubBattle: return FText::FromString(TEXT("Corgwin's Dandori Battle"));
+    case EP4LevelKind::Challenge: return FText::FromString(TEXT("Dandori Challenge"));
+    case EP4LevelKind::HubBattle: return FText::FromString(TEXT("Dandori Battle"));
     case EP4LevelKind::NightArea: return FText::FromString(TEXT("New area with a Night Expedition"));
     case EP4LevelKind::Cave: return FText::FromString(TEXT("New cave"));
     case EP4LevelKind::CaveLastFloor: return FText::FromString(TEXT("Cave: last floor"));
     default: return FText::FromString(TEXT("Title screen Dandori Battle"));
+    }
+}
+
+FText P4LevelKindTip(EP4LevelKind Kind)
+{
+    switch (Kind)
+    {
+    case EP4LevelKind::Area: return FText::FromString(TEXT("A story area the player lands in by day."));
+    case EP4LevelKind::NightArea:
+        return FText::FromString(TEXT("A story area that also has a Night Expedition, with a Lumiknoll and glow sources."));
+    case EP4LevelKind::Cave: return FText::FromString(TEXT("A cave of one or more floors. A floor with a hole leads to the next."));
+    case EP4LevelKind::CaveLastFloor: return FText::FromString(TEXT("A cave's last floor, which has the way out."));
+    case EP4LevelKind::Challenge:
+        return FText::FromString(TEXT("A timed stage for one player, in the list of Dandori Challenges that Jin gives in the hub."));
+    case EP4LevelKind::HubBattle:
+        return FText::FromString(TEXT("A battle against the game, in the list of Dandori Battles that Corgwin gives in the hub."));
+    default: return FText::FromString(TEXT("A battle in the title screen's Dandori Battle list."));
     }
 }
 
@@ -516,10 +535,14 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
 }
 } // namespace
 
-bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
-    FP4NewLevelResult& Out, FString& Error)
+namespace
 {
-    Out = FP4NewLevelResult();
+// What New level would make for the ID: each level's recipe and names, and the worlds in order. False, with what to
+// change in Error, when the ID or the number of floors cannot be used or one of the packages is there already.
+// Nothing is made or imported.
+bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    std::vector<FPlannedLevel>& Planned, TArray<FString>& Worlds, FString& Error)
+{
     Error.Reset();
     FP4ModNames Names;
     if (!IsInGameThread() || !GEditor || !P4ModDerivedNames(Mod, Names, Error))
@@ -543,8 +566,9 @@ bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FStrin
     const bool Stage = !Cave && !NL::IsArea(CoreKind(Kind));
     const FString Folder = Names.PackageRoot / (Stage ? TEXT("Stages") : TEXT("Maps"));
     const std::vector<unsigned> Taken = TakenNumbers(Names.PackageRoot);
-    std::vector<FPlannedLevel> Planned;
-    TArray<FString> Worlds, Packages;
+    Planned.clear();
+    Worlds.Reset();
+    TArray<FString> Packages;
     for (int32 Floor = 0; Floor < Floors; ++Floor)
     {
         const NL::Kind K = Cave && Floor + 1 == Floors ? NL::Kind::CaveLastFloor : CoreKind(Kind);
@@ -570,6 +594,28 @@ bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FStrin
             Error = Package + TEXT(" already exists. Choose another ID.");
             return false;
         }
+    return true;
+}
+} // namespace
+
+bool P4CheckNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    FString& Error)
+{
+    std::vector<FPlannedLevel> Planned;
+    TArray<FString> Worlds;
+    return PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error);
+}
+
+bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    FP4NewLevelResult& Out, FString& Error)
+{
+    Out = FP4NewLevelResult();
+    std::vector<FPlannedLevel> Planned;
+    TArray<FString> Worlds;
+    if (!PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error))
+        return false;
+    const bool Cave = Kind == EP4LevelKind::Cave;
+    const int32 Floors = Cave ? Options.Floors : 1;
     for (const FPlannedLevel& One : Planned)
     {
         TArray<FString> Missing, Told;
@@ -698,6 +744,20 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
     }
     if (!Settings.empty())
         SetWorldSettings(World, Settings, Out.Added, Out.Problems);
+    // The controller Set up added lights the level as the game does, with its own sun, sky light and fog. Lights the
+    // level already had shine too, so the level is lit twice and looks washed out.
+    if (Lacked.ContainsByPredicate([](const NL::Actor* Entry) { return Entry->Class == NL::kEnv; }))
+    {
+        TArray<FString> Own;
+        for (AActor* Actor : Actors)
+            if (IsValid(Actor) && (Actor->IsA(ADirectionalLight::StaticClass()) || Actor->IsA(ASkyLight::StaticClass())))
+                Own.Add(Actor->GetActorLabel());
+        if (Own.Num())
+            Out.Problems.Add(TEXT("The level has its own sun or sky light (") + FString::Join(Own, TEXT(", ")) +
+                TEXT("). The environment controller now lights the level too, as it does in the game, so the level is ")
+                TEXT("lit twice and looks brighter than before. Remove your sun and sky light to see the level as the ")
+                TEXT("game draws it, or choose another environment in the controller's Env Param Scene Day."));
+    }
     if (Kind == EP4LevelKind::NightArea)
         Out.Problems.Add(TEXT("Add the night under Nights in the area's New area form, if it is not there."));
     // Sublevels the game would hide.
@@ -736,7 +796,14 @@ AActor* P4PlaceInLevel(UWorld* World, const FString& ClassPath, const FString& P
 
 namespace
 {
-// The New level dialog: the mod and the level's ID.
+// What the New level dialog calls the ID of a level of the kind.
+FString IdLabel(EP4LevelKind Kind)
+{
+    return NL::IsArea(CoreKind(Kind)) ? TEXT("Area ID") : Kind == EP4LevelKind::Cave ? TEXT("Cave ID") : TEXT("Stage ID");
+}
+
+// The New level dialog: the mod the level goes into and the level's ID. What cannot be made is told in the dialog,
+// which stays open with what was typed.
 class SNewLevelDialog : public SCompoundWidget
 {
 public:
@@ -770,18 +837,49 @@ public:
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
                 [
-                    SNew(SComboBox<TSharedPtr<FString>>)
-                    .OptionsSource(&ModIds)
-                    .InitiallySelectedItem(Chosen)
-                    .OnSelectionChanged_Lambda([this](TSharedPtr<FString> Item, ESelectInfo::Type) { Chosen = Item; })
-                    .OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
                     [
-                        SNew(STextBlock).Text_Lambda([this] { return FText::FromString(Chosen.IsValid() ? *Chosen : FString(TEXT("No mod"))); })
+                        SNew(SBox).MinDesiredWidth(64)
+                        [
+                            SNew(STextBlock).Text(FText::FromString(TEXT("Mod")))
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().FillWidth(1.f)
+                    [
+                        SNew(SComboBox<TSharedPtr<FString>>)
+                        .OptionsSource(&ModIds)
+                        .InitiallySelectedItem(Chosen)
+                        .ToolTipText(FText::FromString(TEXT("The mod the level is made in. Make a mod from Kadan > Mods and export.")))
+                        .OnSelectionChanged_Lambda([this](TSharedPtr<FString> Item, ESelectInfo::Type) { Chosen = Item; })
+                        .OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
+                        [
+                            SNew(STextBlock).Text_Lambda([this] { return FText::FromString(Chosen.IsValid() ? *Chosen : FString(TEXT("No mod"))); })
+                        ]
                     ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
                 [
-                    SAssignNew(IdBox, SEditableTextBox).HintText(FText::FromString(TEXT("Short ID, such as ") + Hint))
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)
+                    [
+                        SNew(SBox).MinDesiredWidth(64)
+                        [
+                            SNew(STextBlock).Text(FText::FromString(IdLabel(Kind)))
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().FillWidth(1.f)
+                    [
+                        SAssignNew(IdBox, SEditableTextBox)
+                        .HintText(FText::FromString(TEXT("Lowercase letters and digits, such as ") + Hint))
+                        .ToolTipText(FText::FromString(IdLabel(Kind) +
+                            TEXT(": a short name of lowercase letters and digits for this level, not for the mod. It names the level's files and its form.")))
+                        .OnTextChanged_Lambda([this](const FText&) { Problem.Reset(); })
+                        .OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type How) {
+                            if (How == ETextCommit::OnEnter && Chosen.IsValid())
+                                Make();
+                        })
+                    ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
                 [
@@ -797,6 +895,13 @@ public:
                         .Value_Lambda([this] { return Floors; })
                         .OnValueChanged_Lambda([this](int32 Value) { Floors = Value; })
                     ]
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+                [
+                    SNew(STextBlock).AutoWrapText(true)
+                    .ColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.35f, 0.3f)))
+                    .Visibility_Lambda([this] { return Problem.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+                    .Text_Lambda([this] { return FText::FromString(Problem); })
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0).HAlign(HAlign_Right)
                 [
@@ -826,23 +931,31 @@ private:
     {
         const FP4ModDescriptor* Mod = Mods.FindByPredicate([this](const FP4ModDescriptor& M) { return Chosen.IsValid() && M.Id == *Chosen; });
         const FString Id = IdBox.IsValid() ? IdBox->GetText().ToString().TrimStartAndEnd() : FString();
-        Close();
         if (!Mod)
             return FReply::Handled();
         FP4NewLevelResult Result;
         FP4NewLevelOptions Options;
         Options.Floors = Floors;
-        FString Error;
-        if (!P4MakeNewLevel(Kind, *Mod, Id, Options, Result, Error))
+        // An ID that cannot be used is told here, and the dialog stays for another.
+        if (!P4CheckNewLevel(Kind, *Mod, Id, Options, Problem))
+            return FReply::Handled();
+        // The dialog is out of the way while the level is made, and comes back with what stopped it.
+        const TSharedPtr<SWindow> Shown = Window.Pin();
+        if (Shown)
+            Shown->HideWindow();
+        if (!P4MakeNewLevel(Kind, *Mod, Id, Options, Result, Problem))
         {
-            FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Error));
+            if (Shown)
+                Shown->ShowWindow();
             return FReply::Handled();
         }
+        Close();
         FString Text = TEXT("Created ") + FPackageName::GetShortName(Result.World) +
             (Result.Floors.Num() > 1 ? TEXT(" to ") + FPackageName::GetShortName(Result.Floors.Last()) : FString()) +
             TEXT(".");
         if (!Result.Form.IsEmpty())
-            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details.");
+            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details. To ship the level, add ") +
+                FPackageName::GetShortName(Result.Form) + TEXT(" to the mod in Kadan > Mods and export.");
         if (Result.Problems.Num())
             Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
         FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
@@ -856,17 +969,13 @@ private:
     TArray<TSharedPtr<FString>> ModIds;
     TSharedPtr<FString> Chosen;
     TSharedPtr<SEditableTextBox> IdBox;
+    // What stopped the last try, shown under the ID.
+    FString Problem;
 };
 
 void OpenNewLevel(EP4LevelKind Kind)
 {
-    TSharedRef<SWindow> Window = SNew(SWindow)
-        .Title(FText::FromString(TEXT("New level: ") + P4LevelKindName(Kind).ToString()))
-        .SizingRule(ESizingRule::Autosized)
-        .SupportsMinimize(false)
-        .SupportsMaximize(false);
-    Window->SetContent(SNew(SNewLevelDialog).Kind(Kind).Window(Window));
-    FSlateApplication::Get().AddModalWindow(Window, nullptr);
+    FSlateApplication::Get().AddModalWindow(P4NewLevelWindow(Kind), nullptr);
 }
 
 void SetUpCurrent(EP4LevelKind Kind)
@@ -887,6 +996,17 @@ void SetUpCurrent(EP4LevelKind Kind)
 }
 } // namespace
 
+TSharedRef<SWindow> P4NewLevelWindow(EP4LevelKind Kind)
+{
+    TSharedRef<SWindow> Window = SNew(SWindow)
+        .Title(FText::FromString(TEXT("New level: ") + P4LevelKindName(Kind).ToString()))
+        .SizingRule(ESizingRule::Autosized)
+        .SupportsMinimize(false)
+        .SupportsMaximize(false);
+    Window->SetContent(SNew(SNewLevelDialog).Kind(Kind).Window(Window));
+    return Window;
+}
+
 void P4NewLevelMenu(FMenuBuilder& Menu)
 {
     const TArray<EP4LevelKind> Kinds{EP4LevelKind::Area, EP4LevelKind::NightArea, EP4LevelKind::Cave,
@@ -897,7 +1017,7 @@ void P4NewLevelMenu(FMenuBuilder& Menu)
         FText::FromString(TEXT("Make a level that is ready to play: the game's rule, base, captain and lighting, a starter floor, navigation and its form.")),
         FNewMenuDelegate::CreateLambda([Kinds](FMenuBuilder& Sub) {
             for (EP4LevelKind Kind : Kinds)
-                Sub.AddMenuEntry(P4LevelKindName(Kind), FText::GetEmpty(), FSlateIcon(),
+                Sub.AddMenuEntry(P4LevelKindName(Kind), P4LevelKindTip(Kind), FSlateIcon(),
                     FUIAction(FExecuteAction::CreateLambda([Kind] { OpenNewLevel(Kind); })));
         }));
     Menu.AddSubMenu(FText::FromString(TEXT("Set up level")),
@@ -906,7 +1026,7 @@ void P4NewLevelMenu(FMenuBuilder& Menu)
             for (EP4LevelKind Kind : SetUp)
                 Sub.AddMenuEntry(Kind == EP4LevelKind::Cave ? FText::FromString(TEXT("Cave: floor with a hole to the next"))
                                                             : P4LevelKindName(Kind),
-                    FText::GetEmpty(), FSlateIcon(),
+                    P4LevelKindTip(Kind), FSlateIcon(),
                     FUIAction(FExecuteAction::CreateLambda([Kind] { SetUpCurrent(Kind); })));
         }));
 }

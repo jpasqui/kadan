@@ -313,6 +313,27 @@ public:
             }
             Test.AddInfo(FString::Printf(TEXT("Actor %s at %s, bounds %s"), *Name, *Origin.ToString(), *Extent.ToString()));
         }
+        // P4_NATIVE_SCREEN_VIEWS: views of the caller's own, "name|x,y,z|pitch,yaw,roll" separated by semicolons.
+        TArray<FString> Own;
+        FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SCREEN_VIEWS")).ParseIntoArray(Own, TEXT(";"), true);
+        for (const FString& One : Own)
+        {
+            TArray<FString> Parts, At, Turn;
+            One.ParseIntoArray(Parts, TEXT("|"), false);
+            if (Parts.Num() == 3)
+            {
+                Parts[1].ParseIntoArray(At, TEXT(","), false);
+                Parts[2].ParseIntoArray(Turn, TEXT(","), false);
+            }
+            if (At.Num() != 3 || Turn.Num() != 3)
+            {
+                Test.AddWarning(TEXT("Not a view (name|x,y,z|pitch,yaw,roll): ") + One);
+                continue;
+            }
+            Views.Add({Parts[0].TrimStartAndEnd(),
+                FVector(FCString::Atof(*At[0]), FCString::Atof(*At[1]), FCString::Atof(*At[2])),
+                FRotator(FCString::Atof(*Turn[0]), FCString::Atof(*Turn[1]), FCString::Atof(*Turn[2]))});
+        }
         if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SCREEN_CONTROLS")) == TEXT("1"))
         {
             const FView Matched = Views[Views.Num() > 1 ? 1 : 0];

@@ -10,10 +10,13 @@
 #include "P4MaterialInstance.h"
 #include "AssetToolsModule.h"
 #include "P4NativeCustomCompilerBridge.h"
+#include "P4OriginalRecord.h"
+#include "MaterialShared.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
+#include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/AutomationTest.h"
@@ -183,5 +186,89 @@ bool FP4SceneReadRefusalTest::RunTest(const FString&)
             Compile(SceneReadMaterial(Root, *Leaf(TEXT("M_Volume")), BLEND_Additive, false, Read, Keep, MD_Volume)));
     }
     return true;
+}
+
+// The game's own "Soft" materials are opaque and masked materials that read the scene (drawn after the ground, where
+// the game's engine binds it). The editor draws an imported one with the nodes' stand-in values. With the rules for a
+// creator's material applied to them too they failed to compile for the editor, and Unreal drew its default grid in
+// their place: the ground of an area near the camera. A material that is not the game's keeps the rule in the editor,
+// so its maker sees at once that it cannot read the scene.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4GameSceneReadPreviewTest, "P4MapKit.Materials.GameSceneReadPreview",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4GameSceneReadPreviewTest::RunTest(const FString&)
+{
+    if (GUsingNullRHI)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The editor has no renderer to compile a material for."));
+        return true;
+    }
+    struct FMade
+    {
+        UPackage* Package = nullptr;
+        UMaterial* Graph = nullptr;
+        ~FMade()
+        {
+            if (Graph)
+            {
+                Graph->ClearFlags(RF_Public | RF_Standalone);
+                Graph->MarkPendingKill();
+            }
+            if (Package)
+            {
+                Package->SetDirtyFlag(false);
+                Package->MarkPendingKill();
+            }
+        }
+    };
+    const FString Run = FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower().Left(8);
+    const auto Make = [&](FMade& Out, const TCHAR* Leaf, EBlendMode Blend, bool bGames) -> TArray<FString>
+    {
+        const FString Name = FString(Leaf) + TEXT("_") + Run;
+        Out.Package = CreatePackage(*(TEXT("/Game/KadanTests/SceneReadPreview/") + Name));
+        Out.Graph = NewObject<UMaterial>(Out.Package, *Name, RF_Public | RF_Standalone);
+        Out.Graph->BlendMode = Blend;
+        Out.Graph->SetShadingModel(MSM_Unlit);
+        // Both reads reach the pixel shader: the depth scales the colour.
+        auto* Depth = Node<UMaterialExpressionKadanSceneDepth>(Out.Graph);
+        auto* Color = Node<UMaterialExpressionKadanSceneColor>(Out.Graph);
+        auto* Both = Node<UMaterialExpressionMultiply>(Out.Graph);
+        Both->A.Expression = Color;
+        Both->B.Expression = Depth;
+        Out.Graph->EmissiveColor.Expression = Both;
+        if (bGames)
+        {
+            FP4OriginalRecord Record;
+            Record.Package = Out.Package->GetName();
+            Record.Class = Out.Graph->GetClass()->GetPathName();
+            Record.Kind = TEXT("material");
+            FString Error;
+            TestTrue(TEXT("The material is recorded as the game's: ") + Error, P4MarkOriginalAsset(Out.Graph, Record, Error));
+        }
+        Out.Graph->PostEditChange();
+        const FMaterialResource* Resource = Out.Graph->GetMaterialResource(GMaxRHIFeatureLevel);
+        return Resource ? Resource->GetCompileErrors() : TArray<FString>{TEXT("the material has no resource")};
+    };
+    {
+        FMade Soft;
+        const TArray<FString> Errors = Make(Soft, TEXT("M_GameSoftOpaque"), BLEND_Opaque, true);
+        TestEqual(TEXT("An opaque material of the game's that reads the scene compiles for the editor (") +
+                      FString::Join(Errors, TEXT(" | ")) + TEXT(")"),
+            Errors.Num(), 0);
+    }
+    {
+        FMade Soft;
+        const TArray<FString> Errors = Make(Soft, TEXT("M_GameSoftMasked"), BLEND_Masked, true);
+        TestEqual(TEXT("A masked material of the game's that reads the scene compiles for the editor (") +
+                      FString::Join(Errors, TEXT(" | ")) + TEXT(")"),
+            Errors.Num(), 0);
+    }
+    {
+        FMade Own;
+        const TArray<FString> Errors = Make(Own, TEXT("M_OwnOpaque"), BLEND_Opaque, false);
+        TestTrue(TEXT("An opaque material that is not the game's is still refused in the editor (") +
+                     FString::Join(Errors, TEXT(" | ")) + TEXT(")"),
+            Errors.Num() > 0);
+    }
+    return !HasAnyErrors();
 }
 #endif

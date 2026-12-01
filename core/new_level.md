@@ -42,6 +42,12 @@ Effects, Foliage, GameArea, NPC, Objects, Player, Sound, SoundOption and Teki; t
   collision, navigation bounds of 40 by 40 m, the world settings, and the navigation: the game's three meshes, built
   under the game's navigation system (`P4BuildGameNavigation`, `navigation_cook.md`). **Set up level** builds them in
   a level that has the engine's mesh, which the game discards.
+- The base stands on the starter floor. The floor's top is at 0 (`kGround`), the ship and its camp, or each team's
+  Onion and camp, are at 0, and the captain is 10 cm above, as the game's levels have the captain above the camp. A
+  camp's own ground is at its origin: placed in the editor on 2026-12-01, `GPodCampSimple`'s ground collision spans
+  0.5 cm to either side of it and its mesh starts 0.5 cm above. Up to 0.4.1 the recipe had the heights of the game's
+  own levels (Day Care: 50 and 60; `DDB_AI001`: 25 and 35) over a floor at 0, so the base hung 50 cm above the floor,
+  or 25 cm in a battle.
 - The form: `NA_<Id>`, `DS_<Id>` or `NC_<Id>`, its levels set.
 - **New area with a Night Expedition** is an area whose form has one night. It also has the sublevel
   `AreaNNN_Objects_Night`, with one Lumiknoll and four glow sources (`new_area.md`, Night Expeditions). **Set up
