@@ -1,6 +1,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "P4EditorExposure.h"
 #include "P4OriginalRecord.h"
+#include "P4GameNames.h"
+#include "GameFramework/Actor.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/AutomationTest.h"
 #include "Engine/World.h"
 #include "Engine/Scene.h"
@@ -104,6 +107,55 @@ bool FP4EditorExposureScope::RunTest(const FString&)
         After.SourceDigest == Record.SourceDigest && After.ComparisonDigest == Record.ComparisonDigest);
     TestEqual(TEXT("No package is dirtied by the preview"), World->GetOutermost()->IsDirty(), Dirty);
     TestTrue(TEXT("Source camera settings stay unchanged"), Source.AutoExposureApplyPhysicalCameraExposure);
+    return !HasAnyErrors();
+}
+
+// New level and Set up level put the game's environment controller into a creator's own level. Its post process sets
+// the game's manual exposure, which the editor's camera turned almost black, as it did an imported level's: the level
+// was drawn black in the Lit view with Game Settings exposure. A level with the controller is corrected as an
+// imported one is; a creator's level without it keeps the exposure its creator set.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4EnvironmentControllerExposure, "P4MapKit.Editor.EnvironmentControllerExposure",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4EnvironmentControllerExposure::RunTest(const FString&)
+{
+    UClass* Controller = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvController"));
+    if (!Controller || Controller->HasAnyClassFlags(CLASS_Abstract))
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    UPackage* Package = CreatePackage(TEXT("/Game/P4EnvironmentExposure"));
+    UWorld* World = UWorld::CreateWorld(EWorldType::Editor, false, TEXT("P4EnvironmentExposure"), Package, false);
+    if (!TestNotNull(TEXT("A level of the test's own is made"), World))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+        Package->SetDirtyFlag(false);
+        Package->MarkPendingKill();
+    };
+    TStrongObjectPtr<UPostProcessComponent> SourceComponent(NewObject<UPostProcessComponent>());
+    TStrongObjectPtr<UPostProcessComponent> ViewComponent(NewObject<UPostProcessComponent>());
+    FPostProcessSettings& Source = SourceComponent->Settings;
+    FPostProcessSettings& View = ViewComponent->Settings;
+    Source.AutoExposureMethod = AEM_Manual;
+    Source.AutoExposureApplyPhysicalCameraExposure = true;
+    Source.AutoExposureBias = 1.f;
+    const FEngineShowFlags EditorFlags(ESFIM_Editor);
+    View = Source;
+    TestFalse(TEXT("A creator's level without the game's environment controller keeps its exposure"),
+        P4ApplyImportedEditorExposure(World, EditorFlags, false, View));
+    TestTrue(TEXT("Its physical camera exposure stays on"), View.AutoExposureApplyPhysicalCameraExposure);
+    FActorSpawnParameters Spawn;
+    Spawn.ObjectFlags = RF_Transient;
+    AActor* Placed = World->SpawnActor<AActor>(Controller, FTransform::Identity, Spawn);
+    if (!TestNotNull(TEXT("The game's environment controller is placed"), Placed))
+        return false;
+    View = Source;
+    TestTrue(TEXT("A creator's level with the game's environment controller is corrected"),
+        P4ApplyImportedEditorExposure(World, EditorFlags, false, View));
+    TestFalse(TEXT("The resolved view no longer uses the physical camera"), View.AutoExposureApplyPhysicalCameraExposure);
+    TestEqual(TEXT("The game's exposure value stays"), View.AutoExposureBias, 1.f);
     return !HasAnyErrors();
 }
 #endif

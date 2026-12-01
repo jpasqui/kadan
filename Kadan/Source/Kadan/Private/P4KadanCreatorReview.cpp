@@ -103,7 +103,10 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
                 if (Inventory && (!OpenMap || !Inventory->Contains(FName(*OpenMap->GetOutermost()->GetName()))))
                 {
                     Row.Issue = EP4ExportIssueKind::PersistentMapRequired;
-                    Why = TEXT("Open an imported persistent game map to load your level and its script.");
+                    Why = TEXT("Nothing in the mod tells the game how to open this level. For a new area, cave or ")
+                          TEXT("Dandori stage, make its form (right-click in the mod's folder: Miscellaneous > New ")
+                          TEXT("area, New cave or Dandori stage) and add the form to the mod. To have one of the ")
+                          TEXT("game's maps load it as a sublevel, open that game map.");
                 }
                 else
                 {

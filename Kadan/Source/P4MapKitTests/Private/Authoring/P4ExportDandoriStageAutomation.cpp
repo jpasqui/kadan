@@ -273,4 +273,77 @@ bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
     Rule->Destroy();
     return !HasAnyErrors();
 }
+
+// A creator adds the stage's level to the mod and not its form (the level is what they see and work in). The form in
+// the mod's folder declares the level, so the selection takes the form with it: What ships lists the form, and the
+// export is the same as from the form. Before, the Mods page showed the level as ready and the export stopped with
+// "Choose a game map to load your level and its level script."
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportStageLevelBringsFormTest, "P4MapKit.Export.StageLevelBringsItsForm",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportStageLevelBringsFormTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    FP4ExportModRequest RequestData;
+    FP4ModNames Names;
+    if (!Request(*this, TEXT("test.stagelevel"), TEXT("Stage level"), RequestData, Names))
+        return false;
+    const FString WorldName = Names.PackageRoot / TEXT("Stages/Cove_P");
+    const FString PlayerName = Names.PackageRoot / TEXT("Stages/Cove_Player");
+    FStageWorld Level(WorldName);
+    FStageWorld Player(PlayerName);
+    if (!TestTrue(TEXT("The stage's levels are created"), Level.World && Player.World))
+        return false;
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
+        return false;
+    ULevelStreamingAlwaysLoaded* Streaming = NewObject<ULevelStreamingAlwaysLoaded>(Level.World, NAME_None, RF_Transactional);
+    Streaming->SetWorldAssetByPackageName(FName(*PlayerName));
+    Level.World->AddStreamingLevel(Streaming);
+
+    const FString FormName = Names.PackageRoot / TEXT("Stages/DS_Cove");
+    UPackage* FormPackage = CreatePackage(*FormName);
+    UP4DandoriStage* Form = NewObject<UP4DandoriStage>(FormPackage, TEXT("DS_Cove"), RF_Public | RF_Standalone);
+    Form->Menu = EP4DandoriMenu::TitleBattle;
+    Form->ShortName = TEXT("cove");
+    Form->DisplayName = TEXT("Cove");
+    Form->Level = Level.World;
+    FAssetRegistryModule::AssetCreated(Form);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(Form);
+        Form->ClearFlags(RF_Public | RF_Standalone);
+        FormPackage->SetDirtyFlag(false);
+        FormPackage->MarkPendingKill();
+    };
+    FP4DandoriStagePlan Plan;
+    FString Error;
+    if (!TestTrue(TEXT("The stage plans: ") + Error, P4PlanDandoriStage(Form, RequestData.Mod, Plan, Error)))
+        return false;
+
+    // Only the level is selected.
+    FP4ExportRoot Root;
+    Root.Path = WorldName;
+    RequestData.Roots.Add(Root);
+    FP4ExportModResult Exported;
+    const bool Ok = P4ExportMod(RequestData, Exported, Error);
+    AddInfo(TEXT("Export of the level alone: ") + (Ok ? FString(TEXT("exported")) : TEXT("stopped: ") + Error));
+    if (!TestTrue(TEXT("The stage exports from its level alone: ") + Error, Ok))
+    {
+        for (const FString& Refused : Exported.Refused)
+            AddError(Refused);
+        return false;
+    }
+    TArray<FString> Expected{WorldName, PlayerName, Plan.ScenePackage, Plan.FloorPackage, Plan.CountsPackage,
+        Plan.PresetPackage};
+    Expected.Sort();
+    TArray<FString> Shipped = Exported.Packages;
+    Shipped.Sort();
+    TestTrue(TEXT("The levels and the generated assets ship, as from the form: ") + FString::Join(Shipped, TEXT(", ")),
+        Shipped == Expected);
+    const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
+    const TSharedPtr<FJsonObject>* Stages = nullptr;
+    TestTrue(TEXT("The manifest declares the stage"),
+        Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("new_stages"), Stages) && (*Stages)->HasField(TEXT("cove")));
+    return !HasAnyErrors();
+}
 #endif

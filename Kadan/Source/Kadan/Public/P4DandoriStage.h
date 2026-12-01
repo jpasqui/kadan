@@ -13,9 +13,9 @@ struct FP4ModDescriptor;
 UENUM()
 enum class EP4DandoriMenu : uint8
 {
-    Challenge UMETA(DisplayName = "Jin's Dandori Challenge"),
-    HubBattle UMETA(DisplayName = "Corgwin's Dandori Battle"),
-    TitleBattle UMETA(DisplayName = "Title screen Dandori Battle"),
+    Challenge UMETA(DisplayName = "Dandori Challenge", ToolTip = "The list of Dandori Challenges that Jin gives in the hub."),
+    HubBattle UMETA(DisplayName = "Dandori Battle", ToolTip = "The list of Dandori Battles that Corgwin gives in the hub."),
+    TitleBattle UMETA(DisplayName = "Title screen Dandori Battle", ToolTip = "The title screen's Dandori Battle list."),
 };
 
 // A creator's Dandori stage. The creator fills in this form and builds the stage's level. Export makes the

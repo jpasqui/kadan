@@ -1,4 +1,5 @@
 #include "P4KadanMaterialExpressions.h"
+#include "P4OriginalRecord.h"
 #include "MaterialCompiler.h"
 #include "Materials/Material.h"
 #include "Misc/ScopeExit.h"
@@ -269,16 +270,33 @@ bool SceneReadDomain(const UMaterial* Owner)
 {
     return !Owner || Owner->MaterialDomain == MD_Surface || Owner->MaterialDomain == MD_PostProcess;
 }
+
+// The editor's own drawing of one of the game's materials, imported. The rules above are for a material Kadan
+// compiles for the game. The game's "Soft" masters (M_stg_Ground_Layer_Soft_Opaque_00_Master, the camps' and some
+// creatures') are opaque and masked materials that read the scene: the game draws them after the ground
+// (C4MaterialDrawOrder GroundSoft), where its engine binds the scene for them. Stock's read refuses an opaque
+// material, so with the rules every one of them failed to compile for the editor and was drawn as Unreal's default
+// grid: an area's ground near the camera, where the Soft materials' LODs are. The editor draws them with the nodes'
+// stand-in values instead, as it did before the rules (0.3.0).
+bool GamesOwnInTheEditor(FMaterialCompiler* Compiler, const UMaterial* Owner)
+{
+    return Owner && Compiler->GetShaderPlatform() != SP_SWITCH && IsInGameThread() &&
+        P4QueryOriginalAsset(const_cast<UMaterial*>(Owner)).IsOriginal();
+}
 } //namespace
 
 int32 UMaterialExpressionKadanSceneDepth::Compile(FMaterialCompiler* Compiler, int32 OutputIndex)
 {
-    if (!SceneReadDomain(OwningMaterial(this)))
-        return Compiler->Errorf(TEXT("Only Surface materials drawn translucent and post process materials can read ")
-                                    TEXT("the game's scene with Game Scene Depth."));
-    if (Compiler->GetCurrentShaderFrequency() == SF_Pixel &&
-        Compiler->SceneDepth(Compiler->Constant2(0.f, 0.f), INDEX_NONE, true) == INDEX_NONE)
-        return INDEX_NONE;
+    const UMaterial* Owner = OwningMaterial(this);
+    if (!GamesOwnInTheEditor(Compiler, Owner))
+    {
+        if (!SceneReadDomain(Owner))
+            return Compiler->Errorf(TEXT("Only Surface materials drawn translucent and post process materials can read ")
+                                        TEXT("the game's scene with Game Scene Depth."));
+        if (Compiler->GetCurrentShaderFrequency() == SF_Pixel &&
+            Compiler->SceneDepth(Compiler->Constant2(0.f, 0.f), INDEX_NONE, true) == INDEX_NONE)
+            return INDEX_NONE;
+    }
     if (ForTheGame(Compiler))
         return CompileGameSceneRead(Compiler, this, CompileExpression, MaterialExpressionGuid, InputMode, Input,
             ConstInput, TEXT("CalcSceneDepth"), CMOT_Float1);
@@ -304,10 +322,11 @@ int32 UMaterialExpressionKadanSceneColor::Compile(FMaterialCompiler* Compiler, i
     // isn't known here: the game compile checks and marks such a material (P4CompileCreatorMaterialSwitch). A post
     // process material reads it too; any other domain is refused.
     const UMaterial* Owner = OwningMaterial(this);
-    if (!SceneReadDomain(Owner))
+    const bool bGamesOwn = GamesOwnInTheEditor(Compiler, Owner);
+    if (!bGamesOwn && !SceneReadDomain(Owner))
         return Compiler->Errorf(TEXT("Only Surface materials drawn translucent and post process materials can read ")
                                     TEXT("the game's scene with Game Scene Color."));
-    if (Owner && Owner->MaterialDomain == MD_Surface)
+    if (!bGamesOwn && Owner && Owner->MaterialDomain == MD_Surface)
     {
         if (Compiler->GetCurrentShaderFrequency() == SF_Pixel &&
             Compiler->SceneColor(Compiler->Constant2(0.f, 0.f), INDEX_NONE, true) == INDEX_NONE)

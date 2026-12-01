@@ -32,10 +32,13 @@ ID, with underscores for the dots that Unreal doesn't allow in a folder name: `/
 <Steps>
 
 1. Choose **Kadan > New level**, then the kind of level: **New area**, **New area with a Night
-   Expedition**, **New cave**, **Jin's Dandori Challenge**, **Corgwin's Dandori Battle** or **Title
-   screen Dandori Battle**.
-2. Choose your mod and give the level a short ID, such as `course`. For a cave, set its number of
-   floors too. Click **Make level**.
+   Expedition**, **New cave**, **Dandori Challenge**, **Dandori Battle** or **Title screen Dandori
+   Battle**. A Dandori Challenge joins the list Jin gives in the hub, and a Dandori Battle the list
+   Corgwin gives there.
+2. Choose your mod and type the level's ID: lowercase letters and digits, such as `course`. The
+   dialog calls it the **Area ID**, **Cave ID** or **Stage ID**. It names the level and its form,
+   not your mod. For a cave, set its number of floors too. Click **Make level**. If the ID can't be
+   used, the dialog says why and stays open so you can change it.
 
 </Steps>
 
@@ -79,6 +82,11 @@ bounds, and the World Settings it hasn't set. Then it builds the navigation. It 
 sublevels to rename, and which setting it couldn't make because the project lacks the game's asset
 it names. Save the level to keep what it added. A cave's floors have two kinds: one for a
 floor with a hole to the next, and one for the last floor.
+
+The environment controller lights the level as the game does, with its own sun, sky light and fog.
+If your level already has a sun or a sky light, Set up level tells you so: the level is then lit
+by both and looks brighter than before. Remove your own lights to see the level as the game draws
+it, or choose another environment in the controller's **Env Param Scene Day**.
 
 ## Ground
 
@@ -133,7 +141,8 @@ build data.
 1. Fill in the level's form. For an area, see [New maps](/guides/export/#new-maps). For a
    stage, see [Dandori stages](/guides/export/#dandori-stages).
 2. Open **Kadan > Mods and export**, choose your mod and add the form to its selection. Kadan
-   includes the level and the sublevels it streams.
+   includes the level and the sublevels it streams. If you add the level instead, Kadan includes
+   the form that declares it.
 3. Read What ships, then click **Export mod**.
 
 </Steps>

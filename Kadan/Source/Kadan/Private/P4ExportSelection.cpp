@@ -1,4 +1,5 @@
 #include "P4ExportSelection.h"
+#include "P4LevelForms.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportContainer.h"
@@ -398,6 +399,21 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                     ? TEXT("This is your source sound, and it becomes part of the mod's sound bank.")
                     : TEXT("This is your own content, and it is cooked into the mod.");
                 Result.CookCandidates.Add(Name);
+                // A level of the creator's own brings the form that declares it (New area, New cave or Dandori
+                // stage): the form tells the game how to open the level, and export reads the forms from the
+                // selection. Without this a level selected by itself looked ready and then could not be exported.
+                if (Level)
+                    for (const FString& Form : P4FormsOfLevel(Name, Names.PackageRoot))
+                    {
+                        const FName FormName(*Form);
+                        if (Seen.Contains(FormName))
+                            continue;
+                        Pending.AddUnique(FormName);
+                        if (!UsedBy.Contains(FormName))
+                            UsedBy.Add(FormName, Identity);
+                        if (!SelectingRoots.Contains(FormName))
+                            SelectingRoots.Add(FormName, SelectingRoots.FindRef(Identity));
+                    }
             }
         }
         Result.Rows.Add(MoveTemp(Row));

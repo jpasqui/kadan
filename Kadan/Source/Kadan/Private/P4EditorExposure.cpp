@@ -1,6 +1,9 @@
 #include "P4EditorExposure.h"
+#include "P4GameNames.h"
 #include "P4OriginalRecord.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Engine/Scene.h"
 #include "SceneInterface.h"
 #include "SceneView.h"
@@ -17,11 +20,24 @@ bool P4ExposureEligible(
     return (ViewFlags.Editor || ViewFlags.Game) && !SceneCapture && World && World->WorldType == EWorldType::Editor &&
         Settings.AutoExposureMethod == AEM_Manual && Settings.AutoExposureApplyPhysicalCameraExposure;
 }
+// Whether the world's exposure is the game's: the level is an imported one of the game's, or it has the game's
+// environment controller, whose post process sets the manual exposure. New level and Set up level put that controller
+// into a creator's own level, which was then drawn almost black with the viewport's Game Settings exposure. A level
+// with neither keeps the exposure its creator set.
 bool P4ExposureImportedLevel(UWorld* World)
 {
     FP4OriginalRecord Record;
     FString Error;
-    return P4ReadOriginalRecord(World, Record, Error) && Record.Kind == TEXT("level");
+    if (P4ReadOriginalRecord(World, Record, Error) && Record.Kind == TEXT("level"))
+        return true;
+    const UClass* Controller = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvController"));
+    if (World && Controller)
+        for (const ULevel* Level : World->GetLevels())
+            if (Level)
+                for (const AActor* Actor : Level->Actors)
+                    if (IsValid(Actor) && Actor->IsA(Controller))
+                        return true;
+    return false;
 }
 void P4CorrectExposure(FPostProcessSettings& Settings)
 {

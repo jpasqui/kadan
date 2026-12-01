@@ -19,7 +19,9 @@ enum class EP4LevelKind : uint8
     CaveLastFloor,
 };
 
+// The kind's name in Kadan's menus, and one line on what it is: a stage's says whose list in the game it joins.
 KADAN_API FText P4LevelKindName(EP4LevelKind Kind);
+KADAN_API FText P4LevelKindTip(EP4LevelKind Kind);
 
 struct FP4NewLevelResult
 {
@@ -52,6 +54,10 @@ struct FP4NewLevelOptions
 // the game's classes or one of the objects the level's values name (its environment, its sky's material).
 KADAN_API bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id,
     const FP4NewLevelOptions& Options, FP4NewLevelResult& Out, FString& Error);
+// Whether New level could start on the ID: the checks P4MakeNewLevel makes before it imports or makes anything (the
+// ID's form, the number of floors, and that none of the level's packages is there already). Error says what to change.
+KADAN_API bool P4CheckNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id,
+    const FP4NewLevelOptions& Options, FString& Error);
 
 // Puts into a level what its kind needs and it lacks: the game's actors (counted by class), the navigation bounds
 // and the world settings it has not set, then builds its navigation. Sublevels named so the game hides them are
@@ -70,3 +76,7 @@ KADAN_API AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size);
 // The Kadan menu's New level and Set up level entries.
 class FMenuBuilder;
 void P4NewLevelMenu(FMenuBuilder& Menu);
+
+// The New level dialog for a kind, in a window that is not shown yet. The menu shows it modal.
+class SWindow;
+KADAN_API TSharedRef<SWindow> P4NewLevelWindow(EP4LevelKind Kind);

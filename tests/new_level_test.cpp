@@ -40,6 +40,14 @@ int main() {
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
     CHECK(Battle.WorldSettings[0].second == "YYB2");
+    // The base stands on the starter floor, whose top is kGround: a camp's own ground is at its origin, and the
+    // captain starts 10 cm above the camp. With the heights of the game's own level the base hung 50 cm above it.
+    for (Kind K : {Kind::Area, Kind::Challenge, Kind::HubBattle, Kind::TitleBattle, Kind::NightArea, Kind::CaveFloor,
+             Kind::CaveLastFloor})
+        for (const Actor& A : RecipeFor(K).Actors) {
+            if (A.Class == kShip || A.Class == kShipCamp || A.Class == kOnion || A.Class == kOnionCamp) CHECK(A.Z == kGround);
+            if (A.Class == kCaptain || A.Class == kOlimar) CHECK(A.Z == kGround + 10);
+        }
 
     // An area with a night is an area with a Lumiknoll and glow there at night only. Its base is there at both.
     const Recipe Night = RecipeFor(Kind::NightArea);

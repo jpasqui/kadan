@@ -54,6 +54,10 @@ inline constexpr const char* kLumiknoll = "/Game/Carrot4/Placeables/Objects/Wasu
 inline constexpr const char* kGlow = "/Game/Carrot4/Placeables/Objects/Wasurena/GHikariStation.GHikariStation_C";
 inline constexpr const char* kNightPart = "Objects_Night";
 inline constexpr const char* kNavBounds = "/Script/NavigationSystem.NavMeshBoundsVolume";
+// The height of a new level's ground: the top of the starter floor, where the base, the holes and a night's objects
+// stand. A captain starts this far above the camp.
+inline constexpr double kGround = 0;
+inline constexpr double kCaptainAboveCamp = 10;
 
 inline std::string Rule(const char* Name) { return std::string(kGameRule) + Name + "." + Name + "_C"; }
 inline std::string Object(const std::string& Package) { return Package + "." + DandoriStage::Leaf(Package); }
@@ -110,20 +114,23 @@ inline Recipe RecipeFor(Kind K) {
                               "GenseiVSDifficulty=Easy)"}},
             "game rule"));
     // Where the player starts: a captain on the ship and its camp, or in a battle each team's captain on its
-    // Onion and camp, as the game's levels place them (Day Care: captain 10 cm above the camp; DDB_AI001: each
-    // team's captain, Onion and camp at one spot, 10 cm apart in height).
+    // Onion and camp. A camp's own ground is at its origin, and the game's levels put the camp on their ground and
+    // the captain 10 cm above it (Day Care: ground, ship and camp at 50, captain at 60; DDB_AI001: each team's Onion
+    // and camp at 25, its captain at 35). The starter floor's top is kGround, so the base stands on it. With the Day
+    // Care's own heights the base hung 50 cm above the floor.
     if (!Battle) {
-        R.Actors.push_back(Make(kCaptain, "Player", 0, 0, 60, -90, {}, "captain"));
-        R.Actors.push_back(Make(kShip, "Objects", 0, 0, 50, -90, {}, "ship"));
-        R.Actors.push_back(Make(kShipCamp, "Objects", 0, 0, 50, -90, {}, "ship's camp"));
+        R.Actors.push_back(Make(kCaptain, "Player", 0, 0, kGround + kCaptainAboveCamp, -90, {}, "captain"));
+        R.Actors.push_back(Make(kShip, "Objects", 0, 0, kGround, -90, {}, "ship"));
+        R.Actors.push_back(Make(kShipCamp, "Objects", 0, 0, kGround, -90, {}, "ship's camp"));
     } else {
-        R.Actors.push_back(Make(kCaptain, "Player", -700, 0, 35, -90, {{"TeamIdEditor", "A"}}, "first team's captain"));
-        R.Actors.push_back(Make(kOlimar, "Player", 700, 0, 35, 90, {{"TeamIdEditor", "B"}}, "second team's captain"));
-        R.Actors.push_back(Make(kOnion, "Objects", -700, 0, 25, -90, {{"TeamIdEditor", "A"}}, "first team's Onion"));
-        R.Actors.push_back(Make(kOnion, "Objects", 700, 0, 25, 90, {{"TeamIdEditor", "B"}, {"DemoBindName", "GOnyon2"}},
+        const double Captain = kGround + kCaptainAboveCamp;
+        R.Actors.push_back(Make(kCaptain, "Player", -700, 0, Captain, -90, {{"TeamIdEditor", "A"}}, "first team's captain"));
+        R.Actors.push_back(Make(kOlimar, "Player", 700, 0, Captain, 90, {{"TeamIdEditor", "B"}}, "second team's captain"));
+        R.Actors.push_back(Make(kOnion, "Objects", -700, 0, kGround, -90, {{"TeamIdEditor", "A"}}, "first team's Onion"));
+        R.Actors.push_back(Make(kOnion, "Objects", 700, 0, kGround, 90, {{"TeamIdEditor", "B"}, {"DemoBindName", "GOnyon2"}},
             "second team's Onion"));
-        R.Actors.push_back(Make(kOnionCamp, "Objects", -700, 0, 25, -90, {}, "first team's camp"));
-        R.Actors.push_back(Make(kOnionCamp, "Objects", 700, 0, 25, 90, {}, "second team's camp"));
+        R.Actors.push_back(Make(kOnionCamp, "Objects", -700, 0, kGround, -90, {}, "first team's camp"));
+        R.Actors.push_back(Make(kOnionCamp, "Objects", 700, 0, kGround, 90, {}, "second team's camp"));
     }
     // A cave's floor leads on: a hole on each floor but the last, and the way out on the last.
     if (K == Kind::CaveFloor)

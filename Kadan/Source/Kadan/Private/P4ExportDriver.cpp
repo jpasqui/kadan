@@ -583,7 +583,10 @@ bool FP4ExportRun::PreflightCreatorReferences()
         if (P4ExportAssetAvailability(LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)), Request.Mod).Route ==
                 EP4ExportAssetRoute::CreatorLevel &&
             !DestinationLevels.Contains(Package) && !Request.PreviewOnly && !Inventory.Contains(FName(*Request.MapPackage)))
-            return Fail(TEXT("Choose a game map to load your level and its level script."));
+            return Fail(FPackageName::GetShortName(Package) +
+                TEXT(" is a level of your own, and nothing in the mod tells the game how to open it. For a new area, ")
+                TEXT("cave or Dandori stage, add its form (New area, New cave or Dandori stage) to the mod. To have ")
+                TEXT("one of the game's maps load it as a sublevel, open that game map and export again."));
     return true;
 }
 

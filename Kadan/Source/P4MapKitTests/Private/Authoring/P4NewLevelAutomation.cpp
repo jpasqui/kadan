@@ -1,6 +1,7 @@
 #if P4_MAPKIT_TESTS
 #include "P4NewLevel.h"
 #include "P4DandoriStage.h"
+#include "Engine/DirectionalLight.h"
 #include "P4ExportNavigation.h"
 #include "P4GameNames.h"
 #include "P4GameNavigationTestSupport.h"
@@ -344,6 +345,35 @@ bool FP4NewLevelTest::RunTest(const FString&)
         TestTrue(TEXT("Set up puts the game rule back: ") + FString::Join(Restored.Added, TEXT(", ")),
             Restored.Added.Contains(TEXT("the game rule")));
     TestEqual(TEXT("The level holds one game rule again"), CountIn(FString(), RulePath), 1);
+
+    // A level with a sun of its own that lacks the environment controller: Set up adds the controller, which lights
+    // the level as the game does, and says that the level is now lit by both.
+    UClass* EnvClass = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kEnv), nullptr, LOAD_NoWarn | LOAD_Quiet);
+    AActor* Env = nullptr;
+    for (AActor* Actor : World->PersistentLevel->Actors)
+        if (IsValid(Actor) && EnvClass && Actor->IsA(EnvClass))
+            Env = Actor;
+    if (TestNotNull(TEXT("The new level has its environment controller"), Env))
+    {
+        World->DestroyActor(Env);
+        ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>();
+        FP4NewLevelResult Lit;
+        if (TestTrue(TEXT("Set up runs with a sun in the level: ") + Error,
+                P4SetUpLevel(World, EP4LevelKind::Challenge, false, Lit, Error)))
+        {
+            TestTrue(TEXT("Set up puts the environment controller back: ") + FString::Join(Lit.Added, TEXT(", ")),
+                Lit.Added.Contains(TEXT("the environment controller")));
+            TestTrue(TEXT("Set up says the level is now lit twice: ") + FString::Join(Lit.Problems, TEXT(" | ")),
+                FString::Join(Lit.Problems, TEXT(" ")).Contains(TEXT("lit twice")));
+        }
+        FP4NewLevelResult Quiet;
+        if (TestTrue(TEXT("Set up runs once more: ") + Error, P4SetUpLevel(World, EP4LevelKind::Challenge, false, Quiet, Error)))
+            TestFalse(TEXT("With the controller already there, Set up says nothing of the lights: ") +
+                          FString::Join(Quiet.Problems, TEXT(" | ")),
+                FString::Join(Quiet.Problems, TEXT(" ")).Contains(TEXT("lit twice")));
+        if (Sun)
+            World->DestroyActor(Sun);
+    }
     return !HasAnyErrors();
 }
 
