@@ -456,3 +456,29 @@ int32 P4ApplyNativeConstructionPreviews(UWorld* World)
     return Applied + P4ApplyOriginalBuiltLightingPreviews(World) + P4ApplyNativeEnvironmentPreviews(World) +
         P4ApplyGateWallPreviews(World) + P4ApplyBuildObjectPreviews(World);
 }
+
+FP4CookMovableRoots::FP4CookMovableRoots(UWorld* World)
+{
+    if (!World || !World->PersistentLevel)
+        return;
+    for (AActor* Actor : World->PersistentLevel->Actors)
+    {
+        if (!IsValid(Actor) || Actor->HasAnyFlags(RF_Transient))
+            continue;
+        const FBoolProperty* Field = FindFProperty<FBoolProperty>(Actor->GetClass(), TEXT("bMobilityMovable"));
+        USceneComponent* Root = Actor->GetRootComponent();
+        if (!Field || !Root || !Field->GetPropertyValue_InContainer(Actor) ||
+            Root->Mobility == EComponentMobility::Movable)
+            continue;
+        // The value alone, so nothing of the level is made again and no edit is told.
+        Roots.Emplace(Root, Root->Mobility.GetValue());
+        Root->Mobility = EComponentMobility::Movable;
+    }
+}
+
+FP4CookMovableRoots::~FP4CookMovableRoots()
+{
+    for (const auto& Own : Roots)
+        if (USceneComponent* Root = Own.Key.Get())
+            Root->Mobility = TEnumAsByte<EComponentMobility::Type>(Own.Value);
+}

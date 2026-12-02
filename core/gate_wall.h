@@ -4,7 +4,13 @@
 // The game builds the wall when the gate's AI component begins play (UVarGateAIComponent's BeginPlay, 0x0185eb30,
 // in the 1.1.1 analysis program): the wall build (0x00d10640) adds the wall's pieces and places the far side, the
 // pillars and the boxes, and the AI's own pass (0x0185f0a0) stretches the inside collision and moves the far side's
-// collision. Both run only for a gate class with bAddWall. Their numbers, in the actor's space:
+// collision. Both run only for a gate class with bAddWall. In a game world the wall build also returns at once when the
+// gate has no generator number (the actor's int at 0x2880 is -1), so it builds only the gates a placement list makes.
+// A gate saved in a level has no number: the game's levels hold its built pieces with the far side, the pillars and
+// the boxes in place, as the game's editor made them, and a level Kadan cooks holds them too (FP4CookGateWalls). The
+// AI's pass has no such test and adds to the physics component's place, so a level never holds what it does. In the
+// game on 2.0.0 (2026-12-01), gates saved in a Dandori stage without their pieces had the collision of their length
+// and the mesh of one unit. Their numbers, in the actor's space:
 //
 //  - The wall is one unit (the template mesh, Mesh_Inside_00_BR00) and AddWallNum more, at most 26. The added units
 //    are pieces of 5, 2 and 1 units: as many of 5 as fit, then of 2, then of 1. A piece of bucket b (0 for 5, 1 for 2,
