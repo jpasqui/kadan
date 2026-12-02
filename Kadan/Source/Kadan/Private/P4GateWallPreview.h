@@ -1,6 +1,10 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "P4NativeConstructionPreview.h"
+#include "UObject/StrongObjectPtr.h"
 class AActor;
+class UActorComponent;
+class USceneComponent;
 class UStaticMeshComponent;
 class UWorld;
 // A gate's wall as the game builds it when the gate begins play (core/gate_wall.h): the pieces its length option
@@ -21,3 +25,39 @@ KADAN_API TArray<UStaticMeshComponent*> P4GateWallPreviewPieces(AActor* Gate);
 KADAN_API bool P4IsGateWall(const AActor* Actor);
 KADAN_API void P4StartGateWallPreviews();
 KADAN_API void P4StopGateWallPreviews();
+
+// While one is alive, the gates saved in the world's own level are as the game's wall build leaves them (gate_wall.h),
+// for a cook of the level. The game builds no wall for a gate that no placement list made, so its own levels hold the
+// built pieces with the far side, the pillars and the boxes in place, and a cooked level has to as well. What the
+// gate's AI does is left to the game, which does it for every gate and adds to where it finds the physics component.
+// A gate's saved pieces stay when they are the ones its length builds. The level is as it was afterwards, without
+// unsaved changes of this. Make one after FP4LeaveOutOfSave, whose actors it leaves alone.
+class KADAN_API FP4CookGateWalls
+{
+public:
+    explicit FP4CookGateWalls(UWorld* World);
+    ~FP4CookGateWalls();
+    FP4CookGateWalls(const FP4CookGateWalls&) = delete;
+    FP4CookGateWalls& operator=(const FP4CookGateWalls&) = delete;
+
+private:
+    struct FPart
+    {
+        TWeakObjectPtr<USceneComponent> Part;
+        FVector Location, Extent;
+    };
+    struct FBuilt
+    {
+        TWeakObjectPtr<AActor> Gate;
+        TArray<FPart> Parts;
+        TArray<TWeakObjectPtr<UStaticMeshComponent>> Pieces;
+        // The saved pieces left out, what was marked transient for it, and the gate's own list of components.
+        TArray<TStrongObjectPtr<USceneComponent>> LeftOut;
+        TArray<TWeakObjectPtr<UObject>> Marked;
+        TArray<TWeakObjectPtr<UActorComponent>> Created;
+        bool bPieces = false;
+    };
+    // The values written are the level's own, not a preview's.
+    FP4SuspendNativePreviews Previews;
+    TArray<FBuilt> Gates;
+};

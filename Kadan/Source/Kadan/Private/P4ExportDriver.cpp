@@ -8,6 +8,7 @@
 #include "P4GameMaterialUsage.h"
 #include "P4CreatorSurfaceAdvice.h"
 #include "P4BuildObjectPreview.h"
+#include "P4GateWallPreview.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/new_area.h"
 #include "Components/StaticMeshComponent.h"
@@ -1184,6 +1185,8 @@ bool FP4ExportRun::CookWholeLevels()
         if (!World || !Materials->Remap(World, Error))
             return Fail(Error.IsEmpty() ? TEXT("Selected original World could not be loaded") : Error);
         const FString Base = CookedBase(Stage, Package);
+        FP4CookMovableRoots Movable(World);
+        FP4CookGateWalls Walls(World);
         if (!P4CookWholeOriginalLevel(World, Base, Error) || !Follow(Package, Base + TEXT(".umap")))
             return Fail(Error);
         Result.Replacements.Add(Package);
@@ -1317,6 +1320,9 @@ bool FP4ExportRun::CookOwnPackages()
                 FP4NameOwnPlacementLists Named(Cast<UWorld>(Asset), Lists ? Lists->Get() : nullptr);
                 if (Lists && !Named.Named())
                     return Fail(Package + TEXT(" has World Settings that are not the game's, so the game would place none of its objects. Set up the project from Kadan's Import page, then open the level and save it."));
+                // The objects that stay in the level, as in a Dandori stage, are as the game's own levels hold them.
+                FP4CookMovableRoots Movable(Cast<UWorld>(Asset));
+                FP4CookGateWalls Walls(Cast<UWorld>(Asset));
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {

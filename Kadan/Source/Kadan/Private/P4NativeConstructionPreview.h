@@ -5,6 +5,7 @@ class UWorld;
 class UMaterial;
 class FProperty;
 class UObject;
+class USceneComponent;
 // What the game's native classes do when they are constructed, which their editor stand-ins (declarations only)
 // cannot: Kadan's record of those steps (DefaultKadan.ini, [NativeConstruction], read from the game's code), applied
 // to a map's actors on transient instances, which a save leaves out as the game's own editor leaves its instances out.
@@ -51,3 +52,20 @@ KADAN_API void P4SetNativePreviewsSuspended(bool Suspended);
 // both hold, the object has the map's own value and gets the preview back by an exchange when the previews return.
 KADAN_API bool P4NativePreviewsSuspended();
 KADAN_API bool P4IsNativePreviewValue(const UObject* Object, const FProperty* Property);
+
+// While one is alive, the root of each actor in the world's own level whose class says so (bMobilityMovable, on gate
+// pillars) is Movable, for a cook of the level. All 32 such pillars in the game's object levels are saved that way;
+// the editor's stand-in leaves the root Static. A Static pillar cannot hang on its gate, whose components
+// are Movable: the engine lets go of it when the level loads, and it is drawn at the world's origin. Each root has
+// its own value again afterwards. Make one after FP4LeaveOutOfSave, whose actors it leaves alone.
+class KADAN_API FP4CookMovableRoots
+{
+public:
+    explicit FP4CookMovableRoots(UWorld* World);
+    ~FP4CookMovableRoots();
+    FP4CookMovableRoots(const FP4CookMovableRoots&) = delete;
+    FP4CookMovableRoots& operator=(const FP4CookMovableRoots&) = delete;
+
+private:
+    TArray<TPair<TWeakObjectPtr<USceneComponent>, uint8>> Roots;
+};

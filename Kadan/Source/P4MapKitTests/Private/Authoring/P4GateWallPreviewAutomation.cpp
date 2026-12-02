@@ -2,6 +2,7 @@
 #include "P4ExportDriverTestShared.h"
 #include "P4GateWallPreview.h"
 #include "P4NativeConstructionPreview.h"
+#include "P4StockEngineFields.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
@@ -233,6 +234,74 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
                 Component(TEXT("Col_Inside"))->GetRelativeScale3D().Equals(InsideScale, 0.001f));
         }
         TestEqual(TEXT("the pieces come back with the previews"), P4GateWallPreviewPieces(Gate).Num(), 2);
+
+        // A cook of the gate's level sees the wall the game builds, and the level is as it was after.
+        UPackage* Package = Gate->GetOutermost();
+        const bool WasDirty = Package->IsDirty();
+        const auto Values = [&]()
+        {
+            FString Out;
+            TInlineComponentArray<USceneComponent*> Parts(Gate);
+            Parts.Sort([](const USceneComponent& A, const USceneComponent& B) { return A.GetName() < B.GetName(); });
+            for (const USceneComponent* Part : Parts)
+            {
+                const UBoxComponent* Box = Cast<UBoxComponent>(Part);
+                Out += FString::Printf(TEXT("%s %s %s %s %d\n"), *Part->GetName(), *Part->GetRelativeLocation().ToString(),
+                    *Part->GetRelativeScale3D().ToString(),
+                    Box ? *Box->GetUnscaledBoxExtent().ToString() : TEXT("-"), int32(Part->HasAnyFlags(RF_Transient)));
+            }
+            for (const UActorComponent* Made : Gate->BlueprintCreatedComponents)
+                Out += GetNameSafe(Made) + TEXT(";");
+            return Out;
+        };
+        FP4SuspendNativePreviews Out;
+        const FString Before = Values();
+        const FVector PhysicsAt = Component(TEXT("Physics"))->GetRelativeLocation();
+        for (int32 Cook = 0; Cook < 2; ++Cook)
+        {
+            {
+                FP4CookGateWalls Walls(Gate->GetLevel()->GetTypedOuter<UWorld>());
+                TArray<FPiece> Built;
+                TArray<FString> PieceNames;
+                for (UActorComponent* Made : Gate->BlueprintCreatedComponents)
+                    if (UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Made))
+                        if (Mesh->ComponentHasTag(TEXT("AddWall")))
+                        {
+                            Built.Add(Describe(Mesh));
+                            PieceNames.Add(Mesh->GetName());
+                            TestTrue(TEXT("a cooked piece is saved, and for the game"),
+                                !Mesh->HasAnyFlags(RF_Transient) && !Mesh->IsEditorOnly());
+                            TestTrue(TEXT("a cooked piece has its mesh"), Mesh->GetStaticMesh() != nullptr);
+                            TestTrue(TEXT("a cooked piece is made by construction"),
+                                Mesh->CreationMethod == EComponentCreationMethod::UserConstructionScript);
+                            TSet<FName> Has, Needs;
+                            for (const FP4StockEngineField& Field : P4GetStockEngineFields(Mesh))
+                                Has.Add(Field.Name);
+                            for (const FP4StockEngineField& Field : P4GetStockEngineFields(Mesh->GetAttachParent()))
+                                Needs.Add(Field.Name);
+                            TestTrue(TEXT("a cooked piece has the game's own fields of the first unit"), Has.Includes(Needs));
+                        }
+                Built = Sorted(MoveTemp(Built));
+                PieceNames.Sort();
+                TestEqual(TEXT("a cook holds one set of pieces, with the same names each time"),
+                    FString::Join(PieceNames, TEXT(",")), FString(TEXT("KadanBuiltWall_0_0,KadanBuiltWall_1_0")));
+                TestTrue(TEXT("the cooked pieces are the game's, where it puts them"), Built.Num() == 2 &&
+                    Built[0].Tags == TEXT("Wall_0_0,Width_5,AddWall") && Built[1].Tags == TEXT("Wall_1_0,Width_2,AddWall") &&
+                    Built[0].Location.Equals(FVector(Width * 3.f, 0.f, 0.f), 0.01f) &&
+                    Built[1].Location.Equals(FVector(Width * 6.5f, 0.f, 0.f), 0.01f));
+                TestTrue(TEXT("a cook has the far side in its place"), FMath::IsNearlyEqual(
+                    Component(TEXT("OutSideR"))->GetRelativeLocation().X, Right * 0.5f + Left * 0.5f + Width * 8.f));
+                TestTrue(TEXT("a cook has the navigation box stretched"), FMath::IsNearlyEqual(
+                    Cast<UBoxComponent>(Component(TEXT("Nav_Box")))->GetUnscaledBoxExtent().X, Width * 3.5f + 50.f));
+                // The game's AI moves and stretches these itself, from where it finds the physics component.
+                TestTrue(TEXT("a cook leaves the physics component where the level has it"),
+                    Component(TEXT("Physics"))->GetRelativeLocation().Equals(PhysicsAt, 0.001f));
+                TestTrue(TEXT("a cook leaves the inside collision as the level has it"),
+                    Component(TEXT("Col_Inside"))->GetRelativeScale3D().Equals(InsideScale, 0.001f));
+            }
+            TestEqual(TEXT("the gate is as it was after a cook"), Values(), Before);
+            TestEqual(TEXT("a cook is not an edit"), Package->IsDirty(), WasDirty);
+        }
     }
     // The gate's length as it was: the saved pieces again.
     SetLength(Saved);

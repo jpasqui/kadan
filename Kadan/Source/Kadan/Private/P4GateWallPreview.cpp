@@ -1,6 +1,7 @@
 // The gate wall preview: what the game's wall build does when a gate begins play, drawn in the editor.
 #include "P4GateWallPreview.h"
 #include "P4NativeConstructionPreview.h"
+#include "P4StockEngineFields.h"
 #include "P4MapKitCore/gate_wall.h"
 #include "AI/NavigationSystemBase.h"
 #include "Components/BoxComponent.h"
@@ -13,6 +14,8 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -208,16 +211,84 @@ UStaticMeshComponent* Template(AActor* Gate)
     return nullptr;
 }
 
-// A piece as the game adds one: a mesh component of the template's kind with the template's game options and
-// materials, the bucket's last mesh and the piece's tags, held by no save (transient) and made again by
-// construction (UserConstructionScript). The engine's own fields of the template (its attachments among them) are
-// not copied.
-UStaticMeshComponent* AddPiece(AActor* Gate, UStaticMeshComponent* Template, USceneComponent* Parent,
-    UStaticMesh* Mesh, const G::Piece& Spec, const FVector& Location)
+// What a gate's class and options make of its wall.
+struct FWall
 {
-    UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(Gate, Template->GetClass(),
-        MakeUniqueObjectName(Gate, Template->GetClass(), TEXT("KadanGateWallPiece")),
-        RF_Transient | RF_TextExportTransient | RF_DuplicateTransient | RF_NonPIEDuplicateTransient);
+    UStaticMeshComponent* Inside = nullptr;
+    G::Layout Layout;
+    TArray<UStaticMesh*> Lists[3], Ground;
+
+    UStaticMesh* MeshOf(const G::Piece& Spec) const
+    {
+        if (Spec.Ground)
+            return Ground.IsValidIndex(Spec.Bucket) ? Ground[Spec.Bucket] : nullptr;
+        return Lists[Spec.Bucket].Num() ? Lists[Spec.Bucket].Last() : nullptr;
+    }
+};
+
+// False when the gate's class adds no walls (bAddWall).
+bool ReadWall(AActor* Gate, FWall& Out)
+{
+    Out.Inside = Bool(Gate, TEXT("bAddWall")) ? Template(Gate) : nullptr;
+    if (!Out.Inside)
+        return false;
+    G::Options In;
+    In.AddWallNum = Int(Gate, TEXT("AddWallNum"));
+    In.WallWidth = Float(Gate, TEXT("WallWidth"));
+    In.OutSideLWidth = Float(Gate, TEXT("OutSideLWidth"));
+    In.OutSideRWidth = Float(Gate, TEXT("OutSideRWidth"));
+    In.PillarWidth = Float(Gate, TEXT("PillarWidth"));
+    In.UseHigherNavBox = Bool(Gate, TEXT("bUseHigherNavBox"));
+    Out.Ground = Meshes(Gate, TEXT("GroundMeshList"));
+    In.GroundMeshes = Out.Ground.Num();
+    Out.Layout = G::Lay(In);
+    Out.Lists[0] = Meshes(Gate, TEXT("AddWallMesh05"));
+    Out.Lists[1] = Meshes(Gate, TEXT("AddWallMesh02"));
+    Out.Lists[2] = Meshes(Gate, TEXT("AddWallMesh01"));
+    return true;
+}
+
+// What the game's wall build moves (gate_wall.h): the preview and a cook place these parts. False for another part.
+bool BuiltPlace(const USceneComponent* Part, const G::Layout& Wall, FVector& Location)
+{
+    if (Tagged(Part, TEXT("OutSideR")) || Tagged(Part, TEXT("GroundOutSideR")))
+        Location.X = Wall.OutSideRX;
+    else if (Tagged(Part, TEXT("PillarL")))
+        Location.X = Wall.PillarLX;
+    else if (Tagged(Part, TEXT("PillarR")))
+        Location.X = Wall.PillarRX;
+    else
+        return false;
+    return true;
+}
+
+// The boxes the wall build stretches.
+bool BuiltBox(const UBoxComponent* Box, const G::Layout& Wall, FVector& Location, FVector& Extent)
+{
+    const auto Vector = [](const G::Vec& In) { return FVector(In.X, In.Y, In.Z); };
+    if (Tagged(Box, TEXT("Nav_Box")))
+    {
+        Location = Vector(Wall.NavBoxLocation);
+        Extent = Vector(Wall.NavBoxExtent);
+    }
+    else if (Tagged(Box, TEXT("LaterTaskTrigger")))
+    {
+        Location = Vector(Wall.LaterTaskLocation);
+        Extent = Vector(Wall.LaterTaskExtent);
+    }
+    else
+        return false;
+    return true;
+}
+
+// A piece as the game adds one: a mesh component of the template's kind with the template's game options and
+// materials, the bucket's last mesh and the piece's tags, made by construction (UserConstructionScript). The engine's
+// own fields of the template (its attachments among them) are not copied. It is not registered.
+UStaticMeshComponent* MakePiece(
+    AActor* Gate, const FWall& Wall, const G::Piece& Spec, const FVector& InsideAt, FName Name, EObjectFlags Flags)
+{
+    UStaticMeshComponent* Template = Wall.Inside;
+    UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(Gate, Template->GetClass(), Name, Flags);
     for (TFieldIterator<FProperty> It(Template->GetClass()); It; ++It)
     {
         const UClass* Owner = It->GetOwnerClass();
@@ -231,41 +302,72 @@ UStaticMeshComponent* AddPiece(AActor* Gate, UStaticMeshComponent* Template, USc
     Piece->CastShadow = Template->CastShadow;
     Piece->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
     Piece->CreationMethod = EComponentCreationMethod::UserConstructionScript;
-    Piece->bIsEditorOnly = true;
     Piece->ComponentTags.Reset();
     for (const std::string& Tag : Spec.Tags)
         Piece->ComponentTags.Add(FName(UTF8_TO_TCHAR(Tag.c_str())));
     Piece->SetMobility(EComponentMobility::Movable);
     Piece->SetCanEverAffectNavigation(false);
-    Piece->SetStaticMesh(Mesh);
+    Piece->SetStaticMesh(Wall.MeshOf(Spec));
+    const FVector Location =
+        Spec.Ground ? FVector(InsideAt.X + Spec.X, InsideAt.Y, InsideAt.Z) : FVector(Spec.X, 0.f, 0.f);
     Piece->SetRelativeTransform(FTransform(FQuat::Identity, Location, FVector::OneVector));
     Piece->SetVisibility(true);
-    Piece->SetupAttachment(Parent);
+    Piece->SetupAttachment(Spec.Ground ? Gate->GetRootComponent() : Template);
+    return Piece;
+}
+
+// A piece of the preview's, which no save holds (transient).
+UStaticMeshComponent* AddPiece(AActor* Gate, const FWall& Wall, const G::Piece& Spec, const FVector& InsideAt)
+{
+    UStaticMeshComponent* Piece = MakePiece(Gate, Wall, Spec, InsideAt,
+        MakeUniqueObjectName(Gate, Wall.Inside->GetClass(), TEXT("KadanGateWallPiece")),
+        RF_Transient | RF_TextExportTransient | RF_DuplicateTransient | RF_NonPIEDuplicateTransient);
+    Piece->bIsEditorOnly = true;
     Piece->RegisterComponent();
     return Piece;
 }
 
+// Whether the gate's saved pieces are the ones its length builds: each with its tags and a mesh.
+bool HasBuiltPieces(const TArray<USceneComponent*>& Saved, const G::Layout& Wall)
+{
+    const auto Line = [](TArray<FString> Tags)
+    {
+        Tags.Sort();
+        return FString::Join(Tags, TEXT(","));
+    };
+    TArray<FString> Has, Needs;
+    for (const USceneComponent* Part : Saved)
+    {
+        const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part);
+        if (!Mesh || !Mesh->GetStaticMesh())
+            return false;
+        TArray<FString> Tags;
+        for (const FName& Tag : Part->ComponentTags)
+            Tags.Add(Tag.ToString());
+        Has.Add(Line(MoveTemp(Tags)));
+    }
+    for (const G::Piece& Spec : Wall.Pieces)
+    {
+        TArray<FString> Tags;
+        for (const std::string& Tag : Spec.Tags)
+            Tags.Add(UTF8_TO_TCHAR(Tag.c_str()));
+        Needs.Add(Line(MoveTemp(Tags)));
+    }
+    Has.Sort();
+    Needs.Sort();
+    return Has == Needs;
+}
+
 bool Show(AActor* Gate, FGate& State)
 {
-    const bool bAddWall = Bool(Gate, TEXT("bAddWall"));
-    UStaticMeshComponent* Inside = Template(Gate);
-    if (!bAddWall || !Inside)
+    FWall Built;
+    if (!ReadWall(Gate, Built))
     {
         Restore(Gate, State);
         return false;
     }
-    G::Options In;
-    In.AddWallNum = Int(Gate, TEXT("AddWallNum"));
-    In.WallWidth = Float(Gate, TEXT("WallWidth"));
-    In.OutSideLWidth = Float(Gate, TEXT("OutSideLWidth"));
-    In.OutSideRWidth = Float(Gate, TEXT("OutSideRWidth"));
-    In.PillarWidth = Float(Gate, TEXT("PillarWidth"));
-    In.UseHigherNavBox = Bool(Gate, TEXT("bUseHigherNavBox"));
-    const TArray<UStaticMesh*> Ground = Meshes(Gate, TEXT("GroundMeshList"));
-    In.GroundMeshes = Ground.Num();
-    const G::Layout Wall = G::Lay(In);
-    const TArray<UStaticMesh*> Lists[3] = {
-        Meshes(Gate, TEXT("AddWallMesh05")), Meshes(Gate, TEXT("AddWallMesh02")), Meshes(Gate, TEXT("AddWallMesh01"))};
+    UStaticMeshComponent* Inside = Built.Inside;
+    const G::Layout& Wall = Built.Layout;
 
     DropPieces(State);
     TInlineComponentArray<USceneComponent*> Parts(Gate);
@@ -286,18 +388,14 @@ bool Show(AActor* Gate, FGate& State)
     {
         if (!Part || OwnPiece(State, Part))
             continue;
-        const FVector At = State.Own.Contains(Part->GetFName()) ? State.Own[Part->GetFName()].Location
-                                                                : Part->GetRelativeLocation();
-        if (Tagged(Part, TEXT("OutSideR")) || Tagged(Part, TEXT("GroundOutSideR")))
+        FVector At = State.Own.Contains(Part->GetFName()) ? State.Own[Part->GetFName()].Location
+                                                          : Part->GetRelativeLocation();
+        if (BuiltPlace(Part, Wall, At))
         {
-            Place(State, Part, FVector(Wall.OutSideRX, At.Y, At.Z));
+            Place(State, Part, At);
             if (Tagged(Part, TEXT("OutSideR")))
                 FarSide = Part;
         }
-        else if (Tagged(Part, TEXT("PillarL")))
-            Place(State, Part, FVector(Wall.PillarLX, At.Y, At.Z));
-        else if (Tagged(Part, TEXT("PillarR")))
-            Place(State, Part, FVector(Wall.PillarRX, At.Y, At.Z));
         else if (Part == Physics)
             Place(State, Part, FVector(InsideX, At.Y, At.Z));
         // The gate's ground mesh ends at the wall's middle too (gate_wall.h: seen in the game, not read from its code).
@@ -311,13 +409,9 @@ bool Show(AActor* Gate, FGate& State)
         }
         if (UBoxComponent* Box = Cast<UBoxComponent>(Part))
         {
-            if (Tagged(Box, TEXT("Nav_Box")))
-                Stretch(State, Box, FVector(Wall.NavBoxLocation.X, Wall.NavBoxLocation.Y, Wall.NavBoxLocation.Z),
-                    FVector(Wall.NavBoxExtent.X, Wall.NavBoxExtent.Y, Wall.NavBoxExtent.Z));
-            else if (Tagged(Box, TEXT("LaterTaskTrigger")))
-                Stretch(State, Box,
-                    FVector(Wall.LaterTaskLocation.X, Wall.LaterTaskLocation.Y, Wall.LaterTaskLocation.Z),
-                    FVector(Wall.LaterTaskExtent.X, Wall.LaterTaskExtent.Y, Wall.LaterTaskExtent.Z));
+            FVector Location, Extent;
+            if (BuiltBox(Box, Wall, Location, Extent))
+                Stretch(State, Box, Location, Extent);
         }
         if (Tagged(Part, TEXT("Col_Inside")))
         {
@@ -345,20 +439,8 @@ bool Show(AActor* Gate, FGate& State)
 
     const FOwn* InsideOwn = State.Own.Find(Inside->GetFName());
     const FVector InsideAt = InsideOwn ? InsideOwn->Location : Inside->GetRelativeLocation();
-    USceneComponent* Root = Gate->GetRootComponent();
     for (const G::Piece& Spec : Wall.Pieces)
-    {
-        UStaticMesh* Mesh = nullptr;
-        if (Spec.Ground)
-            Mesh = Ground.IsValidIndex(Spec.Bucket) ? Ground[Spec.Bucket] : nullptr;
-        else if (Lists[Spec.Bucket].Num())
-            Mesh = Lists[Spec.Bucket].Last();
-        if (Spec.Ground)
-            State.Pieces.Add(AddPiece(
-                Gate, Inside, Root, Mesh, Spec, FVector(InsideAt.X + Spec.X, InsideAt.Y, InsideAt.Z)));
-        else
-            State.Pieces.Add(AddPiece(Gate, Inside, Inside, Mesh, Spec, FVector(Spec.X, 0.f, 0.f)));
-    }
+        State.Pieces.Add(AddPiece(Gate, Built, Spec, InsideAt));
     State.bShown = true;
     return true;
 }
@@ -446,6 +528,129 @@ TArray<UStaticMeshComponent*> P4GateWallPreviewPieces(AActor* Gate)
             if (UStaticMeshComponent* Held = Piece.Get())
                 Out.Add(Held);
     return Out;
+}
+
+FP4CookGateWalls::FP4CookGateWalls(UWorld* World)
+{
+    if (!World || !World->PersistentLevel)
+        return;
+    for (AActor* Gate : World->PersistentLevel->Actors)
+    {
+        // A gate left out of the cooked level is in a placement list, and the game builds its wall.
+        FWall Wall;
+        if (!IsValid(Gate) || Gate->HasAnyFlags(RF_Transient) || Gate->IsEditorOnly() || !P4IsGateWall(Gate) ||
+            !ReadWall(Gate, Wall))
+            continue;
+        UPackage* Package = Gate->GetOutermost();
+        const bool WasDirty = Package->IsDirty();
+        const FVector InsideAt = Wall.Inside->GetRelativeLocation();
+        FBuilt& Built = Gates.AddDefaulted_GetRef();
+        Built.Gate = Gate;
+        TInlineComponentArray<USceneComponent*> Parts(Gate);
+        TArray<USceneComponent*> Saved;
+        // The values alone are written: nothing of the level's lighting, drawing or navigation is made again.
+        for (USceneComponent* Part : Parts)
+        {
+            if (!Part || Part->HasAnyFlags(RF_Transient))
+                continue;
+            if (Tagged(Part, TEXT("AddWall")) || Tagged(Part, TEXT("AddGround")))
+            {
+                Saved.Add(Part);
+                continue;
+            }
+            UBoxComponent* Box = Cast<UBoxComponent>(Part);
+            FPart Own{Part, Part->GetRelativeLocation(), Box ? Box->GetUnscaledBoxExtent() : FVector::ZeroVector};
+            FVector Location = Own.Location, Extent = Own.Extent;
+            const bool bMoved = BuiltPlace(Part, Wall.Layout, Location);
+            const bool bStretched = Box && BuiltBox(Box, Wall.Layout, Location, Extent);
+            if (!bMoved && !bStretched)
+                continue;
+            Built.Parts.Add(Own);
+            Part->SetRelativeLocation_Direct(Location);
+            if (bStretched)
+                Box->InitBoxExtent(Extent);
+        }
+        if (!HasBuiltPieces(Saved, Wall.Layout))
+        {
+            for (USceneComponent* Part : Saved)
+            {
+                // Nothing else may hold it while it is out of the gate's list.
+                Built.LeftOut.Emplace(Part);
+                TArray<UObject*> Objects;
+                GetObjectsWithOuter(Part, Objects, true);
+                Objects.Add(Part);
+                for (UObject* Object : Objects)
+                    if (!Object->HasAnyFlags(RF_Transient))
+                    {
+                        Object->SetFlags(RF_Transient);
+                        Built.Marked.Add(Object);
+                    }
+            }
+            for (UActorComponent* Component : Gate->BlueprintCreatedComponents)
+                Built.Created.Add(Component);
+            Gate->BlueprintCreatedComponents.RemoveAll([&](UActorComponent* Component)
+                { return Saved.Contains(Cast<USceneComponent>(Component)); });
+            const TArray<FP4StockEngineField> Fields = P4GetStockEngineFields(Wall.Inside);
+            for (const G::Piece& Spec : Wall.Layout.Pieces)
+            {
+                // The same name in every export.
+                FName Name(*FString::Printf(
+                    TEXT("KadanBuilt%s_%d_%d"), Spec.Ground ? TEXT("Ground") : TEXT("Wall"), Spec.Bucket, Spec.Index));
+                if (StaticFindObjectFast(nullptr, Gate, Name))
+                    Name = MakeUniqueObjectName(Gate, Wall.Inside->GetClass(), Name);
+                UStaticMeshComponent* Piece = MakePiece(Gate, Wall, Spec, InsideAt, Name, RF_NoFlags);
+                Built.Pieces.Add(Piece);
+                // A save of the gate reaches its construction's components through this list.
+                Gate->BlueprintCreatedComponents.AddUnique(Piece);
+                // The game's own fields of the engine's classes, which the editor keeps beside a component.
+                for (const FP4StockEngineField& Field : Fields)
+                {
+                    FString Error;
+                    if (!P4SetStockEngineField(Piece, Field, Error))
+                        UE_LOG(LogTemp, Warning, TEXT("Kadan could not give %s its %s: %s"), *Piece->GetPathName(),
+                            *Field.Name.ToString(), *Error);
+                }
+            }
+            Built.bPieces = true;
+        }
+        Package->SetDirtyFlag(WasDirty);
+    }
+}
+
+FP4CookGateWalls::~FP4CookGateWalls()
+{
+    for (FBuilt& Built : Gates)
+    {
+        AActor* Gate = Built.Gate.Get();
+        UPackage* Package = Gate ? Gate->GetOutermost() : nullptr;
+        const bool WasDirty = Package && Package->IsDirty();
+        for (const TWeakObjectPtr<UStaticMeshComponent>& Weak : Built.Pieces)
+            if (UStaticMeshComponent* Piece = Weak.Get())
+            {
+                Piece->DestroyComponent();
+                // Its name is free for the next export.
+                Piece->Rename(nullptr, GetTransientPackage(),
+                    REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty);
+            }
+        for (const TWeakObjectPtr<UObject>& Object : Built.Marked)
+            if (Object.IsValid())
+                Object->ClearFlags(RF_Transient);
+        if (Gate && Built.bPieces)
+        {
+            Gate->BlueprintCreatedComponents.Reset();
+            for (const TWeakObjectPtr<UActorComponent>& Component : Built.Created)
+                Gate->BlueprintCreatedComponents.Add(Component.Get());
+        }
+        for (const FPart& Own : Built.Parts)
+            if (USceneComponent* Part = Own.Part.Get())
+            {
+                Part->SetRelativeLocation_Direct(Own.Location);
+                if (UBoxComponent* Box = Cast<UBoxComponent>(Part))
+                    Box->InitBoxExtent(Own.Extent);
+            }
+        if (Package)
+            Package->SetDirtyFlag(WasDirty);
+    }
 }
 
 void P4StartGateWallPreviews()
