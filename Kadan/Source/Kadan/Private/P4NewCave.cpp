@@ -318,7 +318,7 @@ bool P4IsDownPortal(AActor* Actor)
     UActorComponent* Trigger = P4PortalTrigger(Actor);
     FProperty* Type = Trigger ? Trigger->GetClass()->FindPropertyByName(TEXT("PortalType")) : nullptr;
     const void* Value = Type ? Type->ContainerPtrToValuePtr<void>(Trigger) : nullptr;
-    // The game's EPortalType: DownPortal is 4 (core/new_area.md, Caves).
+    // The game's EPortalType: DownPortal is 4 (docs/internals/game-levels.md, Caves).
     if (const FEnumProperty* Enum = CastField<FEnumProperty>(Type))
         return Enum->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value) == 4;
     if (const FNumericProperty* Number = CastField<FNumericProperty>(Type))

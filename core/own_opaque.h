@@ -1,6 +1,6 @@
 #pragma once
-// Lit opaque base pass pixel programs of Kadan's own, without a donor material (stage 5 of
-// tools/navigation/OWN_SHADER_MAPS.md). The lighting is Kadan's opaque forward emitter (OpaqueMaterialProgram), as
+// Lit opaque base pass pixel programs of Kadan's own, without a donor material (see
+// docs/OWN_SHADER_MAPS.md). The lighting is Kadan's opaque forward emitter (OpaqueMaterialProgram), as
 // in 0.2.0. What 0.2.0 read from a game material is written here from named facts: for each lighting policy, which
 // uniform buffer struct sits in which slot, and which resource of which buffer the program reads in which texture,
 // sampler and buffer-view slot. Written for one material texture, each description's header equals the game's own

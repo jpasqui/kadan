@@ -52,7 +52,7 @@ KADAN_API bool P4BakeWorldNavigation(UWorld* World, bool Hero, std::vector<P4Map
 // World Settings name the game's navigation system, and the level has one navigation mesh of the game's classes for
 // each of the game's three sizes (Pikmin, and those carrying small and large loads), built by the editor. The game's
 // system discards a navigation mesh of any other class, the engine's own included, and such a level has no
-// navigation in the game (core/navigation_cook.md).
+// navigation in the game (docs/internals/navigation.md).
 //
 // Names the game's system in the level's World Settings, runs it for the open level in place of the engine's, takes
 // out the navigation meshes it has no agent for, and builds. Built has a few words for each mesh there is now.

@@ -1,4 +1,4 @@
-// Maxwell backend: instruction selection from the IR (MAXWELL_BACKEND.md).
+// Maxwell backend: instruction selection from the IR.
 //
 // Every IR value becomes scalar vregs, one per component, memoized per statement
 // like the SPIR-V writer's values. Program registers, locals and outputs are not

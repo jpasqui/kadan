@@ -1,4 +1,4 @@
-// Kadan's Switch 1 programs as Switch 2 programs (docs/SWITCH2_SHADERS.md, section 8): the export converts the shader
+// Kadan's Switch 1 programs as Switch 2 programs (docs/SWITCH2_SHADERS.md, section 7): the export converts the shader
 // library Kadan writes for Switch 1 (GLSL_SWITCH) to SF_GLSL_SAGE for a game build of the switch2 family.
 //
 // Kadan's Switch 1 payloads keep the NV assembly they were compiled from in their control section (from 0x878). The
@@ -11,7 +11,7 @@
 // - the payload's hash field is the SHA-1 of the input varyings (core/sage_varyings.h); vertex programs, which have
 //   none, carry SHA-1 of nothing, as the game's do;
 // - word 3 is the handle table size (OwnSage::HandleTableBytes), the control section the game's common one for the
-//   stage with the fitted fields set and the two hashes 0 (run sage-compiled-09: they are not checked).
+//   stage with the fitted fields set and the two hashes 0 (the game does not check them).
 // Refused for now: compute programs, loose parameters of more than one type, storage images.
 #pragma once
 #include "own_sage_payload.h"

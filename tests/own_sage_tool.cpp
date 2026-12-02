@@ -161,7 +161,7 @@ static int Samples(const std::string& path, const std::string& out) {
     return 0;
 }
 
-// ---- The in-game proof (docs/SWITCH2_SHADERS.md, step 4) ---------------------------------------------------------
+// ---- The in-game proof (docs/SWITCH2_SHADERS.md, section 6) ---------------------------------------------------------
 
 // A cooked material instance with a shader map of its own holds, in its .uexp: bCooked 1, bValid 1, quality, feature
 // level, the map's id hash (what Tsuchi compares), the frozen content's layout (alignment 0xffffffff on 4.27, flags 1)

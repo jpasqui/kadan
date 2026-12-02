@@ -5,7 +5,7 @@
 
 // The game assets each build of a new area needs and the creator never makes: its scene, inheriting the game's
 // SD_Area and opening the build's level by a fixed selection, and the scene's placement counts. They exist only in
-// memory until export cooks them. core/new_area.md says what the game's own area scenes hold.
+// memory until export cooks them. docs/internals/game-levels.md says what the game's own area scenes hold.
 class KADAN_API FP4NewAreaAssets
 {
 public:

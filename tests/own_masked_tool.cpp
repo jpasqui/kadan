@@ -1,4 +1,4 @@
-// Stage 7 of tools/navigation/OWN_SHADER_MAPS.md: Kadan's own masked lit pixel programs, outside Unreal.
+// docs/OWN_SHADER_MAPS.md: Kadan's own masked lit pixel programs, outside Unreal.
 //   own_masked_tool check <folder of the game's mask pass payloads> <material layout hash>
 //   own_masked_tool build <graph.json> <out folder>
 // check: each mask pass's binding description, written for one material texture, against the game program's header

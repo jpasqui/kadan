@@ -1,4 +1,4 @@
-// Kadan's GLSL_SWITCH format, the portable half (stage 8.5 of tools/navigation/OWN_SHADER_MAPS.md): UE's SPIR-V of
+// Kadan's GLSL_SWITCH format, the portable half (docs/OWN_SHADER_MAPS.md): UE's SPIR-V of
 // one shader to the game's program (our SPIR-V front end, with the game's uniform buffer layouts), and the program
 // with its bindings to the game's payload (our Maxwell compiler, own_payload.h). The plugin's format module runs
 // UE's preprocessor, DXC and resource table mapping around it.

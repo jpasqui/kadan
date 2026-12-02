@@ -1,4 +1,4 @@
-// Maxwell backend: the NVN code allocation and control section (MAXWELL_BACKEND.md).
+// Maxwell backend: the NVN code allocation and control section.
 //
 // Graphics code: the magic word 0x12345678, zeros to 0x30, the shader program
 // header (SPH, 0x50 bytes), then 32-byte bundles from 0x80: a scheduling word

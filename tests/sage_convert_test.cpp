@@ -1,4 +1,4 @@
-// core/sage_convert.h: Kadan's Switch 1 programs convert to Switch 2 programs (docs/SWITCH2_SHADERS.md, section 8).
+// core/sage_convert.h: Kadan's Switch 1 programs convert to Switch 2 programs (docs/SWITCH2_SHADERS.md, section 7).
 // Built by tools/check.py against the staged compiler (its staged tests): every program of own_shaders/ and a pixel
 // program with a texture, a storage buffer, a derivative, half floats and a View member that moved in 2.0.0.
 #include "own_payload.h"

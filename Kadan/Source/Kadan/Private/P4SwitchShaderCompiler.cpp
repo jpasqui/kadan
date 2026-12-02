@@ -1,5 +1,5 @@
-// The compiler half of Kadan's GLSL_SWITCH shader format (KadanShaderFormat; stage 8.5 of
-// tools/navigation/OWN_SHADER_MAPS.md): UE's SPIR-V to the game's program and payload, by our SPIR-V front end and
+// The compiler half of Kadan's GLSL_SWITCH shader format (KadanShaderFormat; see
+// docs/OWN_SHADER_MAPS.md): UE's SPIR-V to the game's program and payload, by our SPIR-V front end and
 // Maxwell compiler (P4MapKitCore/own_switch_program.h). Registered as a modular feature for the format module.
 #include "P4SwitchShaderCompiler.h"
 #include "P4SwitchGpuFactoryParameters.h"

@@ -1,4 +1,4 @@
-// Stage 7 of tools/navigation/OWN_SHADER_MAPS.md: a creator material's whole shader map of Kadan's own, as the export
+// docs/OWN_SHADER_MAPS.md: a creator material's whole shader map of Kadan's own, as the export
 // writes it (own_export.h), outside Unreal.
 //   own_export_tool build <graph.json> <folder of vertex payloads, or - for the carried ones> <out folder> [instanced]
 // Writes block.bin (the inline block for the cooked material), library.ushaderbytecode and build.json (map and id

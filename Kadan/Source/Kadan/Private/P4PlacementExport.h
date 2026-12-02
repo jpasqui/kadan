@@ -14,7 +14,7 @@ KADAN_API bool P4IsGameplayActor(const AActor* Actor);
 KADAN_API bool P4IsCaptain(const AActor* Actor);
 // One of a base's objects: the ship, a camp or an Onion (an actor with the game's PodAIComponent,
 // AreaBaseCampComponent or OnyonAIComponent). The game places the player at the base when a world starts, so these
-// have to be among the generators it makes then: in the level's own list (core/new_area.md).
+// have to be among the generators it makes then: in the level's own list (docs/internals/game-levels.md).
 KADAN_API bool P4IsBaseObject(const AActor* Actor);
 // Why a placed gameplay object cannot be a row of a placement list. Empty when it can.
 KADAN_API FString P4PlacementIssue(const AActor* Actor);

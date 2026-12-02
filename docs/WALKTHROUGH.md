@@ -7,7 +7,7 @@ Nothing in it runs the exported mod in the game.
 ```
 py -3.11 tools/remote_unreal.py run --background build -- py tools/dev_build.py --tests
 py -3.11 tools/remote_unreal.py wait build
-py -3.11 tools/kadan_walkthrough.py --mirror 2 --game private/game-paks --retoc private/retoc/retoc.exe --repak private/repak/repak.exe --earlier-project private/pr6-savetest --earlier-map /Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P
+py -3.11 tools/kadan_walkthrough.py --mirror 2 --game private/game-paks --retoc private/retoc/retoc.exe --repak private/repak/repak.exe --earlier-project private/<earlier project> --earlier-map /Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P
 ```
 
 The page is `private/desktop-results/private/kadan-walkthrough/<name>/results/walkthrough.html`, with the

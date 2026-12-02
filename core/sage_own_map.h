@@ -1,5 +1,5 @@
 // A creator material's own shader map, compiled for Switch 1 (GLSL_SWITCH), as a map for the Switch 2 builds
-// (SF_GLSL_SAGE; docs/SWITCH2_SHADERS.md, section 8).
+// (SF_GLSL_SAGE; docs/SWITCH2_SHADERS.md, section 7).
 //
 // Kadan compiles a creator material through UE's shaders for the Switch (P4SwitchShaderMapFreeze.cpp): a map block
 // for the cooked material (its frozen FMaterialShaderMapContent) and the map's programs, in the order the map's

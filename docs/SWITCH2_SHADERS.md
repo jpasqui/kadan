@@ -1,9 +1,8 @@
 # Switch 2 shaders
 
-Research for shipping Kadan's own material shaders on Pikmin 4's Switch 2 builds: the 2.0.0 Switch 2 Edition
-(build `D3A417650133546A11EDFB4EF0FE70B9`) and the Switch 2 demo (`FB43FD7D0A63D26A805B54D3EA308225`). Started
-2026-11-06. Phase 1 covers the format, the instruction encoding, the compiler plan and one proof in the emulator. The
-full compiler comes after.
+Research behind Kadan's own material shaders on Pikmin 4's Switch 2 builds: the 2.0.0 Switch 2 Edition
+(build `D3A417650133546A11EDFB4EF0FE70B9`) and the Switch 2 demo (`FB43FD7D0A63D26A805B54D3EA308225`). It covers
+the format, the instruction encoding and why the compiler is built as it is.
 
 Code: `core/own_sage_payload.h` (reader and writer), `tests/own_sage_payload_test.cpp` (host test, in
 `tools/check.py`), `tests/own_sage_tool.cpp` (checks against the game's libraries, and the proof's mod),
@@ -16,7 +15,7 @@ them are game data and aren't in this repository.
 - **nvdisasm**: NVIDIA's own disassembler (CUDA 13.1, `nvdisasm -b SM86`) agrees with the reader.
 - **Observed**: a value's meaning is read from how it varies across the libraries, not from the game's loader.
   Treat these as leads.
-- **In game**: seen in Eglantine with Tsuchi.
+- **In game**: seen on 2.0.0 in the Eglantine emulator, with Tsuchi. Not a console result.
 
 ## 1. The library
 
@@ -68,7 +67,7 @@ A payload is Switch 1's `GLSL_SWITCH` payload with the bindings reordered and tr
 | word 3 | u32 | the bytes of the program's handle table in `c[0x10]`: 16 per resource slot up to the highest slot the tables name or the code reads, at least 32 (`HandleTableBytes`; 1,001/1,001 pixel, 390/390 vertex, 7/7 geometry programs; compute programs differ) |
 | counts | 4 × u8 | observed: texture, sampler, uniform buffer and storage slot counts, as Switch 1's first counts |
 | word 4, byte 5 | u32, u8 | observed: 0 (3 in the compute programs), 0 |
-| hash | 20 bytes | observed: SHA-1; SHA-1 of nothing in programs without varyings |
+| hash | 20 bytes | SHA-1 of the input varyings (section 7); SHA-1 of nothing in programs without varyings |
 | name | FString | ANSI, the program name above |
 | copy info | u32 | 0 everywhere |
 | code | u32 size + bytes | section 3 |
@@ -105,8 +104,7 @@ one of them. Word numbers count 32-bit words from the start.
 
 A program rewritten in place keeps its code size, register budget (when it uses no more registers) and constant
 table, so the game's control section stays valid; the proof below relies on that. Writing a program from scratch
-needs words 14, 16, 17, 19 and 20 computed, the two hashes (unknown function; whether the driver checks them is
-untested) and the open words copied from a game program of the same stage and shape.
+needs words 14, 16, 17, 19 and 20 computed, the two hashes set to 0 (the game doesn't check them: section 7) and the open words copied from a game program of the same stage and shape.
 
 ## 3. Native code
 
@@ -162,9 +160,9 @@ Read from the game's base-pass programs and their binding tables (observed in ma
 
 ## 4. Compiler approach
 
-**Recommendation: add an Ampere backend to Kadan's compiler, and port NAK's encoder tables into it.** Keep the
-SPIR-V front end (`spirv_front.h`), the nvasm IR and its lowering, and the register allocator's design. Replace
-instruction selection, scheduling and encoding.
+Kadan's compiler has an Ampere backend that uses NAK's encoder tables. It keeps the
+SPIR-V front end (`spirv_front.h`), the nvasm IR and its lowering, and the register allocator's design, with its own
+translation, scheduling and encoding.
 
 Why:
 
@@ -183,7 +181,7 @@ Why:
   convergence in place of `SSY`/`SYNC`, the uniform datapath for bindless handles (`ULDC`, `ULOP3`), and `TEX.SCR`
   with a combined handle in place of bound texture slots.
 
-### The encoder, started (2026-11-06)
+### The encoder
 
 `compiler/ampere_encode.h` ports NAK's field layout and covers every instruction family that occurs in Carrot4 and
 Global except `SHFL`, `FSWZADD`, `ATOMG`, `REDUX`, `IMAD.WIDE`/`IMAD.HI`, `BRX`/`BRXU`, `PIXLD` and a few uniform ops
@@ -222,20 +220,18 @@ Global except `SHFL`, `FSWZADD`, `ATOMG`, `REDUX`, `IMAD.WIDE`/`IMAD.HI`, `BRX`/
   without the uniform address (bit 91 clear). `FMUL` also takes the scale field (bits 84–86) the game uses for `.D2`
   and the like.
 
-Next: instruction selection from the nvasm IR, and scheduling.
-
 Rejected:
 
 - **Wrapping NAK whole.** NAK compiles NIR, so Kadan would also carry Mesa's C code, NIR, `spirv_to_nir`, Rust and
   meson inside a UE 4.26 Windows plugin. NAK targets nouveau's conventions (its program headers, constant banks
   and texture handles), and NVN 2's differ (section 3), so its graphics output would need patching anyway.
 - **Eglantine's lowering.** GPL-3.0, and it goes the other way (Ampere to Maxwell).
-- **The NVIDIA driver.** The desktop's RTX 3080 is SM86, and its GL driver would hand back SM86 code. Creators can't
-  be required to have one, and the driver's binary format is undocumented.
+- **The NVIDIA driver.** A desktop SM86 GPU's driver could produce the code, but creators can't be required to have
+  one, and the driver's binary format is undocumented.
 
-## 5. What has to be recovered again from 2.0.0
+## 5. What was recovered from 2.0.0
 
-### Uniform buffer layouts, layout hashes, resource indices (done 2026-11-06)
+### Uniform buffer layouts, layout hashes, resource indices
 
 The layout reader (a separate research tool) now reads 2.0.0's program too. 2.0.0
 was built with SDK 21 and pointer authentication, which broke the first run (0 of 4,146 calls decoded):
@@ -277,23 +273,16 @@ are unchanged. The anisotropy shader hashes don't occur in those packages and ar
 
 ### Still open
 
-| Item | Switch 1 source | 2.0.0 status |
-| --- | --- | --- |
-| Uniform buffer to constant bank, texture handles | Switch 1: binding through NVN texture IDs | observed `c[n + 3]` and `c[0x10][0x10 * slot]`; confirm on more programs and in the driver |
-| Varying slots | named varyings in the payload | names are gone; derive UE's attribute order from the program headers' input and output maps |
-| Control section | Switch 1's own layout | sizes, constant-table offset, register count and local memory fitted (section 2); the two hashes and the small words by stage are open |
-| Payload words 3, 4 and the hash | — | meaning open |
-| Material shader map id in 4.27 packages | 4.26 envelope in `material_shader_map.h` | the same envelope (cooked 1, valid 1, quality 4, feature level 3, map id hash, alignment `0xffffffff`, flags 1, frozen size) in the Area001 instances read; the frozen content's 4.27 layout is not checked |
+- What payload word 4 means, and the control section's small words that change by stage.
+- The uniform buffer banks and handle slots were observed in the game's programs, not confirmed in the driver.
+- The anisotropy shader hashes above.
 
-## 6. In-game proof (2026-11-06, Eglantine)
+## 6. Replacing a game program in place
 
 **Result: a game material's pixel programs, rewritten by Kadan's code and shipped in a mod's `SF_GLSL_SAGE`
 library through Tsuchi, draw flat magenta in Pikmin 4 2.0.0 Switch 2 Edition.** The player character E (front right)
 is magenta; Shepherd and Oatchi keep their own shaders, and E's shadow is unchanged because only base-pass pixel
 programs were replaced.
-
-The pictures (before: run `sage-magenta-01`, frame 6001; after: run `sage-magenta-03`, frame 6601) show game
-content and aren't in this repository.
 
 How it was made (`own_sage_tool magenta`):
 
@@ -308,25 +297,10 @@ How it was made (`own_sage_tool magenta`):
    `shaders[].place/hash`). This is the route Kadan's creator materials take on Switch 1 (Tsuchi
    `shader_materials.cpp`), with the library named by Tsuchi's Switch 2 `shader_format`.
 
-The run boots 2.0.0 (`D3A41765`) in a Switch 2 emulator with Tsuchi and only this mod, from a save. The save
-opens on Shepherd's dialog at a pipe, and nothing advances it. Tsuchi's log says `mod kadan.sage-magenta 1.0.0
-running`; its admission check had compared every row's map id hash and program count with the live game's shader
-maps and refused none.
+A material needs a shader map of its own for this to work: an instance without one uses its parent's. The demo
+has the same library format, but the test wasn't run there.
 
-What the three runs show:
-
-| Run | Mod | Seen |
-| --- | --- | --- |
-| `sage-magenta-01` | 25 Area001 instances | admitted; nothing magenta: none of them is on screen in the dialog scene |
-| `sage-magenta-02` | all 560 Area001 instances with maps of their own | admitted; nothing magenta: the visible ground and plants use instances without maps of their own (Tsuchi needs one) or aren't Area001's |
-| `sage-magenta-03` | 727: Area001 without LODs, plus every `MI_chr_Avatar`, `MI_chr_Buddy`, `MI_chr_Npc` instance with a map of its own | the player character is magenta |
-
-Not shown: which of the 727 materials drew E (the avatar instances are the candidates); Shepherd's and Oatchi's
-meshes use instances whose own map isn't among them, or a child instance without one. The demo build (`FB43FD7D`)
-was not run; its library has the same format. Kadan's export doesn't write this yet: the proof's mod comes from the
-host tool, and `BuildOwnedShaderArchiveBundle` still names `GLSL_SWITCH`.
-
-## 7. Compiling for SF_GLSL_SAGE (phase 2, started 2026-11-06)
+## 7. Compiling for SF_GLSL_SAGE
 
 `compiler/ampere_write.cpp` (`nvasm::ir::write_ampere`, header `compiler/ampere_write.h`) compiles NV_gpu_program5
 pixel programs, the form Kadan's material emitter writes, into Switch 2 code:
@@ -348,36 +322,22 @@ pixel programs, the form Kadan's material emitter writes, into Switch 2 code:
    aligned. `OwnSage::SageControl` (core/own_sage_payload.h) writes the control section from a game program's of the
    same stage: words 14, 16, 17, 19 and 20 as fitted in section 2.
 
-Checks: Kadan's `grid`, `rainbow` and `hologram` effect programs compile (`cel`, `blackhole`: `FSET` missing;
-`lava`: loop breaks missing). The compiled `grid` (80 instructions) and a texture program disassemble cleanly with
-`nvdisasm -b SM86`, including hand-checked `BSSY`, `BSYNC`, `SEL` and `FRND.FLOOR` words. Tools:
-`tests/ampere_write_tool.cpp` (`compile` prints the listing; `mod` builds a Tsuchi mod from compiled programs for
-game material instances, keeping each game program's bindings).
+Creator materials take another step. `core/sage_convert.h` compiles each of their Switch 1 programs again from the
+NV assembly kept in its payload, and moves its bindings. `core/sage_own_map.h` then updates the shader platform and
+library name in the frozen map. The type layouts it depends on matched in all 22 entries checked on Area001's
+materials. Both headers list the details. The converter refuses compute programs, loose parameters of more than
+one type and storage images.
 
-Kadan's export: `BuildOwnedShaderArchiveBundle` takes the family's shader format. Exporting own shaders for the
-switch2 family stays refused (`FGameFamily::KadanShaders`): a material's own map also needs its vertex programs
-(Kadan writes those for Switch 1 in `own_payload.h`), Sage payload descriptions from Kadan's binding records, and the
-4.27 layout of the material's frozen shader map content. Those are the next steps after the in-game check below.
+The material code can make this format, but Kadan refuses Switch 2 game files for now (`P4GameBuild.cpp`).
 
-### In game: compiled programs draw, textures sample (2026-11-06)
+### In game
 
-All in Eglantine on 2.0.0 from a save, E's materials replaced through Tsuchi's mod.json "shaders":
-
-| Run | Program | Seen |
-| --- | --- | --- |
-| `sage-compiled-03` | unlit green, compiled from scratch (own header, control section, size) | E green |
-| `sage-compiled-02` | the same, three ways (game header and size; own header; all own) | E green in all three |
-| `sage-compiled-05` | `Diffuse_01` sampled in screen space | E white with detail: the untinted diffuse |
-| `sage-compiled-06` | `Normal_01` sampled in screen space | E yellow-green: a two-channel normal map |
+On 2.0.0, programs compiled from scratch drew a flat color, and two others sampled a material's diffuse and normal
+textures.
 
 Texture parameters are resolved as on Switch 1 (`ResolveMaterialBindings` and `Resolve` on the donor program's
-tables; Sage tables have Switch 1's row format), and the handle words move to `c[0x10][0x10 * slot]`. Two findings
-on the way: a lookup in the non-split form (bit 60 clear) sampled black, and the game never uses it for 2D, so
-`TEX.B` is written in the split form with dst1 = dst0 + 2; and a run with only some of E's materials (`sage-compiled-01`)
-showed nothing for reasons not found (no Tsuchi refusal, no rejected program), while the same materials drew in the
-later runs.
-
-The pictures show game content and aren't in this repository.
+tables; Sage tables have Switch 1's row format), and the handle words move to `c[0x10][0x10 * slot]`. A lookup in the non-split form (bit 60 clear) sampled black, and the game never uses it for 2D, so
+`TEX.B` is written in the split form with dst1 = dst0 + 2.
 
 ### Vertex programs
 
@@ -386,18 +346,13 @@ a negation), `IMNMX`, `F2I`, `I2F` (`I2FP`, fixed latency as in the game) and `X
 `IMAD` and `IADD3` through two registers above the allocation) translate. The vertex program header is word 0
 `0x000c0481` with the input and output maps at the bytes the Maxwell header uses (docs/SWITCH2_VERTEX_NOTES.md). All 17
 of Kadan's own vertex programs (`own_shaders/*.payload`) compile, and the three largest disassemble cleanly. A store
-(`AST`) takes a read scoreboard but no write scoreboard; giving it one made nvdisasm refuse the program. Not done:
-geometry programs (the one-pass point shadow program needs `VMAD`, `ISBERD`, `OUT`), and their payloads in game.
+(`AST`) takes a read scoreboard but no write scoreboard; giving it one made nvdisasm refuse the program.
+Geometry programs compile too (`VMAD`, `ISBERD`, `OUT`). Converted vertex and geometry payloads haven't been confirmed in the game.
 
-### Which hashes the game checks (2026-11-06)
+### Which hashes the game checks
 
-Green unlit programs compiled from scratch on all 727 materials, one hash zeroed per run:
-
-| Run | Zeroed | Seen |
-| --- | --- | --- |
-| `sage-compiled-07` | the payload's SHA-1 field and the control section's words 4-5 and 10-11 | E keeps the game's look |
-| `sage-compiled-08` | the payload's SHA-1 field only | E keeps the game's look |
-| `sage-compiled-09` | the control section's words 4-5 and 10-11 only | E green |
+Each hash was set to zero in turn, in programs compiled from scratch. With the payload's SHA-1 field at zero, the game
+kept its own shaders. With only the control section's two hashes at zero, the new program drew.
 
 The control-section hashes are not checked: Kadan writes them as 0. The payload's SHA-1 field is the hash of the
 program's input varyings (`core/sage_varyings.h`: per varying its 32-bit location, then its name and a NUL, in the cooker's container

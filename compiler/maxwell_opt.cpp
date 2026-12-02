@@ -1,4 +1,4 @@
-// Maxwell backend: machine IR clean-up before register allocation (MAXWELL_BACKEND.md).
+// Maxwell backend: machine IR clean-up before register allocation.
 //
 // Instruction selection is simple on purpose: every constant and uniform word is
 // moved into a register, negation is a sign-bit flip, and every comparison makes a

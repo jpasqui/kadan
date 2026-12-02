@@ -1,6 +1,6 @@
 #pragma once
-// SPIR-V to NV_gpu_program5 assembly: the front end of our own compiler for the shaders UE 4.26 writes (stage 8.4
-// of tools/navigation/OWN_SHADER_MAPS.md). UE's Vulkan shader format compiles each shader's HLSL with DXC to SPIR-V;
+// SPIR-V to NV_gpu_program5 assembly: the front end of our own compiler for the shaders UE 4.26 writes (see
+// docs/OWN_SHADER_MAPS.md). UE's Vulkan shader format compiles each shader's HLSL with DXC to SPIR-V;
 // this turns that SPIR-V into the NV assembly our Maxwell compiler (nvasm_parse, nvasm_lower, maxwell_*) takes, in the
 // form the game's own programs have: constant buffers bufN, textures as bindless handles read from buffer 14 (the
 // texture handle at 328 + 8 * slot ORed with the sampler handle at 1352 + 8 * slot).

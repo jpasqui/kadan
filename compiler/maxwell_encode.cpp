@@ -1,9 +1,8 @@
-// Maxwell backend: instruction encoding (MAXWELL_BACKEND.md).
+// Maxwell backend: instruction encoding.
 //
 // Field positions follow the Maxwell SM 5.3 encoding as the NVN-compiled corpus
-// uses it (each form below was checked against real words; see the reference
-// notes in MAXWELL_BACKEND.md). An operand B picks the register, constant-buffer
-// or 20-bit immediate form of the instruction.
+// uses it (each form below was checked against real words). An operand B picks
+// the register, constant-buffer or 20-bit immediate form of the instruction.
 #include "maxwell_mir.h"
 #include "nvasm.h"
 

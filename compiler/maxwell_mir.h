@@ -1,5 +1,5 @@
 #pragma once
-// Internal to the Maxwell backend (MAXWELL_BACKEND.md): the machine IR that
+// Internal to the Maxwell backend: the machine IR that
 // instruction selection (nvasm_maxwell.cpp) produces and register allocation,
 // scheduling and encoding (maxwell_ra.cpp, maxwell_encode.cpp) consume.
 //

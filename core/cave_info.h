@@ -1,7 +1,7 @@
 #pragma once
 // The row a cave screen or a Dandori stage's menu reads, in the game's DT_UICaveInfo (row type UICaveInfoTable),
 // written whole from a creator's settings: every field is set here, and none is copied from one of the game's rows.
-// What each field holds was read from the game's 96 rows on 1.1.1 (core/cave_info.md).
+// What each field holds was read from the game's 96 rows on 1.1.1 (docs/internals/game-data.md).
 #include "export_contract.h"
 #include <string>
 #include <vector>

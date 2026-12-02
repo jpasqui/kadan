@@ -18,7 +18,7 @@ inline TranslucentSurfacePolicy TranslucentSurfacePass(std::uint64_t type){
  case 0x18a82ebde5d3d122ull:case 0x3c79a2188506dc5bull:return {true,false,true};
  case 0xe38d98e8b45169dbull:return {false,true,false};
  case 0x9f63684dbca4b663ull:return {true,true,false};
- // The lightmap policies (a static mesh with a baked lightmap; OWN_SHADER_MAPS.md stage 6).
+ // The lightmap policies (a static mesh with a baked lightmap).
  case 0x6d90922c199fe04full:return {false,false,false,true,false};
  case 0xdbbfd1d594df3611ull:return {true,false,false,true,false};
  case 0x28b73d7ae30b556cull:return {false,false,false,true,true};

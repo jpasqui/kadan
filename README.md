@@ -8,6 +8,7 @@ The guides are on [kadan.jpasqui.dev](https://kadan.jpasqui.dev). Releases are o
 [GitHub](https://github.com/jpasqui/kadan/releases), and help is on [Discord](https://discord.gg/Rg5BnvuwmQ).
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup and pull requests.
+- [AGENTS.md](AGENTS.md): rules for changing the code, and which internal page to read for each area.
 - [CI](docs/CI.md): hosted checks and documentation builds.
 - [Releases](docs/RELEASING.md): building a release on the desktop and uploading it by hand.
 - [Walkthrough](docs/WALKTHROUGH.md): a new creator's first hour, run on the desktop and recorded step by step.

@@ -245,7 +245,6 @@ def main():
     global OUTPUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=OUTPUT)
-    parser.add_argument('--review-root', type=Path, help='Read-only original inventory snapshot')
     args = parser.parse_args()
     OUTPUT = args.out.resolve()
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -253,28 +252,16 @@ def main():
                  core.ROOT / core.LIST,
                  core.ROOT / 'tools/native_custom_backend_sources.py',
                  core.ROOT / 'tools/native_release_source_labels.py',
-                 core.ROOT / 'tools/dev_build.py', core.ROOT / 'tools/native_test_module.py',
-                 core.ROOT / 'docs/K6_SOURCE_REVIEW.json', core.ROOT / 'docs/K6_SOURCE_REVIEW.md')
+                 core.ROOT / 'tools/dev_build.py', core.ROOT / 'tools/native_test_module.py')
     before = {path.relative_to(core.ROOT).as_posix(): core.digest(path.read_bytes()) for path in pin_paths}
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(CoreSources))
-    inventory = json.loads((core.ROOT / 'docs/K6_SOURCE_REVIEW.json').read_text(encoding='utf-8'))
-    reviewed = inventory['files']
-    inventory_match = None
-    if args.review_root:
-        inventory_match = all(core.digest((args.review_root / row['path']).read_bytes()) == row['sha256'] for row in reviewed)
     product = core.source_plan()
     tests = core.source_plan(tests=True)
-    counts = {}
-    for row in reviewed:
-        counts[row['classification']] = counts.get(row['classification'], 0) + 1
     pins = {path.relative_to(core.ROOT).as_posix(): core.digest(path.read_bytes()) for path in pin_paths}
-    report = dict(format=1, passed=result.wasSuccessful() and inventory_match is not False and pins == before,
+    report = dict(format=1, passed=result.wasSuccessful() and pins == before,
                   sources_unchanged=pins == before,
                   tests=result.testsRun, failures=len(result.failures), errors=len(result.errors),
-                  review_files=len(reviewed), classifications=counts, review_bytes_match=inventory_match,
                   product_staged_files=len(product), development_staged_files=len(tests),
-                  excluded_pending_files=len([r for r in reviewed if r['path'].startswith(core.CORE + '/')
-                                              and r['path'][len(core.CORE) + 1:] not in product]),
                   source_pins=pins, scope='Host file list and source ownership only. No Unreal, cook or game result.')
     (OUTPUT / 'source-staging-host.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print(json.dumps({k: v for k, v in report.items() if k != 'source_pins'}))

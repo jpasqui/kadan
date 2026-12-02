@@ -13,7 +13,7 @@
 #include "UObject/UnrealType.h"
 
 // What a test's level needs before it exports as an area, a cave floor or a stage: the game's navigation, which
-// export refuses such a level without (core/navigation_cook.md).
+// export refuses such a level without (docs/internals/navigation.md).
 namespace P4GameNavigationTest
 {
 // While it lives, the game's navigation system has the game's three agents. A project set up by Kadan has them from

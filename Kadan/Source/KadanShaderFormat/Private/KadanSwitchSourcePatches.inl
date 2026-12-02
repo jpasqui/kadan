@@ -1,7 +1,7 @@
 // The game's changes to UE 4.26's shader source, as patches of a job's preprocessed source (KadanShaderFormat.cpp,
 // ApplySourcePatches; the format is described there). Each one is read from the game's own programs and checked by
-// recomp/graphics/nvasm/glsl_probe/switch_source_loop.py and switch_terms.py against them (stage 8.5 of
-// tools/navigation/OWN_SHADER_MAPS.md). The game's own View members are declared here by their registered names; the
+// recomp/graphics/nvasm/glsl_probe/switch_source_loop.py and switch_terms.py against them (see
+// docs/OWN_SHADER_MAPS.md). The game's own View members are declared here by their registered names; the
 // format's front end reads them at the game's offsets (own_game_layouts.h). The text is in pieces, each under MSVC's
 // string literal limit, split before a patch's "@@" line, and given as an array (the format joins them): one
 // concatenated literal would pass MSVC's limit for a whole string.
