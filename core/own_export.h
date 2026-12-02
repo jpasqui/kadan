@@ -1,6 +1,6 @@
 #pragma once
-// A creator material's whole shader map of Kadan's own, from its graph and how it is used (stage 7 of
-// tools/navigation/OWN_SHADER_MAPS.md): what Kadan's export writes in place of standing a material on a game material.
+// A creator material's whole shader map of Kadan's own, from its graph and how it is used (see
+// docs/OWN_SHADER_MAPS.md): what Kadan's export writes in place of standing a material on a game material.
 // The pixel programs are compiled from the graph (own_opaque.h, own_masked.h, own_translucent.h); the vertex and
 // geometry programs are Kadan's own, compiled once and carried in the plugin (modding/mapkit/own_shaders,
 // own_shader_payloads.h); the map is written by own_map_writer.h. The result is the inline block, which goes in place

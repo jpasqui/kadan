@@ -1,4 +1,4 @@
-// Stage 8 of tools/navigation/OWN_SHADER_MAPS.md: Kadan's own vertex and geometry payloads written in C++
+// docs/OWN_SHADER_MAPS.md: Kadan's own vertex and geometry payloads written in C++
 // (core/own_payload.h), checked against the shipped ones.
 //   own_payload_tool <folder of the shipped payloads> [<folder of NV assembly> ...]
 // For each of Kadan's programs it compiles the NV assembly with our Maxwell compiler, writes the payload from the

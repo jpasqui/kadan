@@ -2,7 +2,7 @@
 #include "navigation_stock.h"
 
 // A level the editor cooked itself (a creator's area, cave floor or stage): the polygons of its navigation meshes
-// get the flags the game's maps give their areas. navigation_cook.md.
+// get the flags the game's maps give their areas. docs/internals/navigation.md.
 namespace P4MapKit { namespace NavigationExport {
 // The flags of a ground polygon of the area in the game's maps. A link's have 0x8000 as well. -1 for an area none
 // of the game's maps uses, whose flags are not known.

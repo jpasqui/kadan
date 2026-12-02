@@ -1,4 +1,4 @@
-// Stage 5 of tools/navigation/OWN_SHADER_MAPS.md: Kadan's own lit opaque pixel programs, outside Unreal.
+// docs/OWN_SHADER_MAPS.md: Kadan's own lit opaque pixel programs, outside Unreal.
 //   own_opaque_tool check <folder of the game's lit opaque pixel payloads, <class>.payload> <material layout hash>
 //   own_opaque_tool build <graph.json> <out folder> [material layout hash]
 //   own_opaque_tool compare <graph.json> <converted game packages, Carrot4/Content> <game shader archive>

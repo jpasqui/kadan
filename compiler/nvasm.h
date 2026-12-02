@@ -51,7 +51,7 @@ struct Options {
     // miscompiles carrot4/265 with it (see README.md).
     bool precise_registers = true;
     // Outputs to produce: readable GLSL and/or SPIR-V written directly (no glslang),
-    // and/or Maxwell machine code for the Switch GPU (MAXWELL_BACKEND.md; implies
+    // and/or Maxwell machine code for the Switch GPU (implies
     // demote off: KIL ends the invocation there).
     bool glsl = true;
     bool spirv = false;

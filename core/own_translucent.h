@@ -1,6 +1,6 @@
 #pragma once
-// Lit translucent (Surface lighting) base pass pixel programs of Kadan's own, without a donor material (stage 6 of
-// tools/navigation/OWN_SHADER_MAPS.md). The lighting is Kadan's translucent Surface emitter from 0.2.0
+// Lit translucent (Surface lighting) base pass pixel programs of Kadan's own, without a donor material (see
+// docs/OWN_SHADER_MAPS.md). The lighting is Kadan's translucent Surface emitter from 0.2.0
 // (TranslucentSurfaceProgram), now with the two lightmap policies a baked static mesh asks for. What 0.2.0 read from
 // its donor is written here from named facts: for each of the fourteen policies a translucent material used with
 // static lighting carries, which uniform buffer struct sits in which slot, and which resource of which buffer the

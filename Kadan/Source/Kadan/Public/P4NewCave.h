@@ -14,7 +14,7 @@ struct FP4ModDescriptor;
 // the last and an entrance (GMadoriRuins) in an area, and fills in this form. Export makes the cave's scenes, each
 // floor's placement counts and the cave's menu row, points each floor's holes at the next floor and the entrance at
 // the first, and declares the cave under "new_caves" in mod.json. This asset itself is never cooked.
-// core/new_cave.md says what the game's own caves hold.
+// docs/internals/game-levels.md says what the game's own caves hold.
 UCLASS(BlueprintType, meta = (DisplayName = "New cave"))
 class KADAN_API UP4NewCave : public UDataAsset
 {

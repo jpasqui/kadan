@@ -80,13 +80,13 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
             else if (Row.AssetClass == TEXT("SoundWave"))
                 Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the sound ships, but it plays only through the sound bank "
                                                                "Tsuchi loads."));
-            // The game's list of areas is fixed in its code, so only Tsuchi adds one (core/new_area.md).
+            // The game's list of areas is fixed in its code, so only Tsuchi adds one (docs/internals/game-levels.md).
             else if (Row.AssetClass == TEXT("P4NewArea"))
                 Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the area's levels and scene ship, but the game lists "
                                                                "no new area without Tsuchi. To replace one of the game's "
                                                                "areas, import its map and edit it."));
             // The game finds scenes only through its asset registry, which a mod's container is not in
-            // (core/dandori_stage.md).
+            // (docs/internals/game-levels.md).
             else if (Row.AssetClass == TEXT("P4NewCave"))
                 Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": the cave's levels and scenes ship, but the game finds "
                                                                "no new scene without Tsuchi, and keeps no record of a new cave."));

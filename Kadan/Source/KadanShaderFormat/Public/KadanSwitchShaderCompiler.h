@@ -1,5 +1,5 @@
 #pragma once
-// The compiler half of Kadan's GLSL_SWITCH shader format (stage 8.5 of tools/navigation/OWN_SHADER_MAPS.md).
+// The compiler half of Kadan's GLSL_SWITCH shader format (docs/OWN_SHADER_MAPS.md).
 //
 // The format module (KadanShaderFormat) preprocesses UE's shader source for the Switch and compiles it with DXC to
 // SPIR-V; the Kadan module, which holds our SPIR-V front end and Maxwell compiler, registers this feature and turns

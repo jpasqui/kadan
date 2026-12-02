@@ -10,7 +10,7 @@ class UDataTable;
 // The game assets a Dandori stage needs and the creator never makes: its parent and floor scenes, the floor's
 // placement counts, the starting Pikmin table and, for a hub stage, its menu table. They exist only in memory,
 // at the paths the plan names, until export cooks them, and are released when this object goes.
-// core/dandori_stage.md says what each holds.
+// docs/internals/game-levels.md says why.
 class KADAN_API FP4DandoriStageAssets
 {
 public:

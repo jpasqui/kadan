@@ -41,7 +41,7 @@ struct FP4SwitchMaterialContext
 KADAN_API bool P4FreezeSwitchShaderMap(const FMaterialResource& Resource, const TArray<uint8>& IdHash, const TArray<uint8>& LibraryHash,
                              TArray<FName>& Names, TArray<uint8>& Out, FString& Error);
 
-// Stage 8 of tools/navigation/OWN_SHADER_MAPS.md: a creator material through UE's own shaders. A transient copy with
+// docs/OWN_SHADER_MAPS.md: a creator material through UE's own shaders. A transient copy with
 // the runtime material's usage (static lighting, and instanced meshes when Request.Instanced) is compiled for
 // SP_SWITCH by Kadan's format, frozen in the game's layout, and returned as the export takes Kadan's own maps: the
 // inline block (name table, one location, the resource), the map's hash and its programs in library order.

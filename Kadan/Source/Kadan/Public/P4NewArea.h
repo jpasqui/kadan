@@ -133,7 +133,7 @@ struct KADAN_API FP4NewAreaBuild
     TArray<FString> Sublevels;
     FString ScenePackage, Scene, CountsPackage, Counts;
     // The level's own list of placement lists (APL_Area005_P), which its cooked World Settings name. It holds none:
-    // the game makes a map's placed objects only when its settings name such a list (core/new_area.md).
+    // the game makes a map's placed objects only when its settings name such a list (docs/internals/game-levels.md).
     FString ListsPackage;
     FString NightsPackage; // the table of the area's nights, or empty
 };

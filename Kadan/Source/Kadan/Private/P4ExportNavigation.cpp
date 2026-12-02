@@ -56,7 +56,7 @@ bool IsHero(const FString& Name)
     return Name.Contains(TEXT("Hero"), ESearchCase::CaseSensitive);
 }
 
-// One navigation mesh the editor built, as the plain data the exporter reads (navigation_export.md).
+// One navigation mesh the editor built, as the plain data the exporter reads (docs/internals/navigation.md).
 bool Baked(const ARecastNavMesh* Navigation, Nav::BakedActor& Out, FString& Error)
 {
     Out = Nav::BakedActor();

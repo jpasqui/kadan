@@ -33,7 +33,7 @@ struct Night {
     int Difficulty = 0;                       // 0 to 5
     int Points = 0;                           // the row's MaxNightPoint, at least 1
 };
-// A limit of Tsuchi's for now, not known to be the game's (core/new_area.md, Night Expeditions): it runs an area with
+// A limit of Tsuchi's for now, not known to be the game's (docs/internals/game-levels.md, Night expeditions): it runs an area with
 // nights only at these numbers. One built for another number is given one of them, a fifth such area is refused, and
 // so is one whose progress a save keeps under another number. Only what export tells uses this: once Tsuchi lifts the
 // limit, take out NightNumber, kNightAreas and the notices that use them.

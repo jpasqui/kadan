@@ -1,5 +1,8 @@
 #pragma once
 // Pure read-only projection of Tsuchi's paired map-allocation record. Never allocates a slot.
+// A damaged pair never falls back to the legacy file, which would let used numbers be given out again: legacy is
+// read only when both copies are absent. An entry with used:false still occupies its number here. Check the status
+// first: an empty Occupied list does not mean that the save is free.
 #include "authoring_definitions.h"
 #include "blueprint_json.h"
 

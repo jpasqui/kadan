@@ -9,7 +9,8 @@ class UDataTable;
 
 // The game assets a new cave needs and the creator never makes: its parent scene (the game's SD_Cave its parent), a
 // scene and placement counts for each floor, and its cave screen entry, a DT_UICaveInfo row of its own under the
-// cave's key, written whole from the form. They exist only in memory until export cooks them. core/new_cave.md says what each holds.
+// cave's key, written whole from the form. They exist only in memory until export cooks them.
+// docs/internals/game-levels.md says why.
 class KADAN_API FP4NewCaveAssets
 {
 public:

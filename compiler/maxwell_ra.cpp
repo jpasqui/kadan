@@ -1,4 +1,4 @@
-// Maxwell backend: register allocation and scheduling words (MAXWELL_BACKEND.md).
+// Maxwell backend: register allocation and scheduling words.
 //
 // Allocation: liveness over basic blocks, an interference graph, then greedy
 // coloring. A predicated definition keeps the old value where the predicate is

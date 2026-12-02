@@ -1,4 +1,4 @@
-// NVN payloads of Kadan's own vertex and geometry programs (stage 8 of tools/navigation/OWN_SHADER_MAPS.md), in the
+// NVN payloads of Kadan's own vertex and geometry programs (docs/OWN_SHADER_MAPS.md), in the
 // layout recomp/graphics/nvasm/own_shaders/own_payload.py writes: the binding header from a description, the code
 // from our Maxwell compiler, a control section written from the program alone, the packed global slots and the
 // trailing words. Nothing of a game program is copied. Pixel programs keep their writer (PixelPayload, CleanControl in

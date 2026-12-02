@@ -338,7 +338,7 @@ void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Add
 void BuildNavigation(UWorld* World, TArray<FString>& Added, TArray<FString>& Problems)
 {
     // The game's three navigation meshes, built in the level under the game's own navigation system. The game
-    // discards a mesh the engine's system builds (core/navigation_cook.md).
+    // discards a mesh the engine's system builds (docs/internals/navigation.md).
     TArray<FString> Built;
     FString Error;
     if (P4BuildGameNavigation(World, Built, Error))

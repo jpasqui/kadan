@@ -39,7 +39,7 @@ private:
 // Names a list of placement lists in a level's World Settings while it lives (ActorPlacementInfoListAssets), so a
 // save made inside the scope writes it and the creator's level keeps its own. The game makes a map's placed objects
 // only when its World Settings name at least one such list, and Tsuchi gives a mod's lists only to a map whose
-// objects the game has made (core/new_area.md). A level that names a list already keeps it.
+// objects the game has made (docs/internals/game-levels.md). A level that names a list already keeps it.
 class KADAN_API FP4NameOwnPlacementLists
 {
 public:
@@ -60,7 +60,7 @@ KADAN_API UClass* P4GameClassNamed(const TCHAR* Name);
 KADAN_API UScriptStruct* P4GameStructNamed(const TCHAR* Name);
 
 // Writes a game scene: its parent, the game's SPDefault procedure, and for a floor or an area its fixed level and
-// counts. WorldPackage and Counts are empty and null for a parent scene. core/dandori_stage.md says what the game's
+// counts. WorldPackage and Counts are empty and null for a parent scene. docs/internals/game-levels.md says what the game's
 // own scenes hold.
 KADAN_API bool P4WriteGameScene(
     UObject* Scene, UObject* Parent, const FString& WorldPackage, UObject* Counts, FString& Error);

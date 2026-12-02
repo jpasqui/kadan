@@ -10,7 +10,7 @@ class UMaterial;
 // types and enums (decomp/ue4-recomp-bridge/engine_patch_edits.json, after RefractionDepthBias in its Material.h,
 // and the cooked masters' properties). Stock Unreal 4.26's UMaterial has no such fields, so Kadan keeps them with
 // the material as asset user data and shows them on the material's Details panel, in the category C4. Kadan's
-// shader format compiles the material with each as a define, KADAN_<name> (tools/navigation/OWN_SHADER_MAPS.md).
+// shader format compiles the material with each as a define, KADAN_<name> (docs/OWN_SHADER_MAPS.md).
 // A value the game's cooked masters never hold is the game's default: every float there differs from 1, so the
 // floats default to 1. The object is editor-only and never cooked. The settings marked C4MaterialField are fields of the
 // game's UMaterial of the same name, which the export writes into the cooked material (P4GameMaterialModeCook.h).

@@ -1,4 +1,4 @@
-// Stage 6 of tools/navigation/OWN_SHADER_MAPS.md: Kadan's own lit translucent pixel programs, outside Unreal.
+// docs/OWN_SHADER_MAPS.md: Kadan's own lit translucent pixel programs, outside Unreal.
 //   own_translucent_tool check <folder of the game's translucent Surface pixel payloads, <class>.payload> <material layout hash>
 //   own_translucent_tool build <graph.json> <out folder>
 //   own_translucent_tool check-unlit <folder> <layout> | build-unlit <graph.json> <out folder>   (unlit translucent)

@@ -1,7 +1,7 @@
 #pragma once
 // What Kadan's New level puts in a creator's level for each kind of level, and what Set up adds to a level that
 // lacks it: the levels and their names, the game's actors with the values the game's own levels give them, and the
-// world settings. Read from the game's 1.1.1 files (core/new_level.md has the evidence): Area001_P for an area,
+// world settings. Read from the game's 1.1.1 files (docs/internals/game-levels.md has the evidence): Area001_P for an area,
 // Cave003_F00_P (Dandori Day Care) for a Dandori Challenge, DDB_AI001_P and DDB_AI002_P for the battles,
 // Cave033_F00_P for a cave's floor, and the game's placement lists for nights and for what each floor of a cave has.
 #include "dandori_stage.h"
@@ -158,7 +158,7 @@ inline Recipe RecipeFor(Kind K) {
 // The game's objects the recipe's values name: the environments, the sky's material and the player camera's class.
 // Unreal sets a value that names an object the project lacks to nothing, without an error, and the game then runs
 // the level without it: an environment controller without its environment draws Unreal's own fog and focus
-// (new_level.md).
+// (docs/internals/game-levels.md).
 inline bool NamesObject(const std::string& Text) { return Text.rfind("/Game/", 0) == 0; }
 inline std::vector<std::string> Assets(const Recipe& R) {
     std::vector<std::string> Out;

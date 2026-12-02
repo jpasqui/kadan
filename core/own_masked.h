@@ -1,5 +1,5 @@
 #pragma once
-// The mask passes of a masked material of Kadan's own (stage 7 of tools/navigation/OWN_SHADER_MAPS.md): the depth
+// The mask passes of a masked material of Kadan's own (docs/OWN_SHADER_MAPS.md): the depth
 // pass and the shadow depth passes cut by the material's opacity mask. A masked lit material carries the lit base pass
 // (own_opaque.h, which now clips on the mask) and four pixel programs besides: the depth-only pixel shader and three
 // shadow depth pixel shaders. Two of those (and the depth-only one) only clip; the perspective correct one also writes

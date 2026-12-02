@@ -1,4 +1,4 @@
-// Kadan's GLSL_SWITCH shader format (stage 8.5 of tools/navigation/OWN_SHADER_MAPS.md).
+// Kadan's GLSL_SWITCH shader format (docs/OWN_SHADER_MAPS.md).
 //
 // Stock UE 4.26 knows the Switch as shader platform SP_SWITCH (format GLSL_SWITCH): its renderer chooses the game's
 // permutations for it and its shader source has the Switch branches. Only the format module, Nintendo's, is missing

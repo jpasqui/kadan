@@ -1,5 +1,5 @@
 // Runs Kadan's 4.26 package and material shader map readers on a 4.27 (Switch 2) material instance converted by
-// retoc to-legacy: where they hold and where they stop (docs/SWITCH2_SHADERS.md, the 4.27 frozen content).
+// retoc to-legacy: where they hold and where they stop (docs/SWITCH2_SHADERS.md, section 7).
 //   sage_frozen_probe <package.uasset> <package.uexp>
 #include "../core/material_resource_boundary.h"
 #include "../core/material_shader_map.h"

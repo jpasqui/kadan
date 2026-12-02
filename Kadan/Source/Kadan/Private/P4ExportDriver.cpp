@@ -472,7 +472,7 @@ bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray
         FP4PlacementList& Placements = *PlacementLists.Last();
         // The objects that are there by day and by night are the level's own list, which the game reads as the
         // world starts. Tsuchi gives a "maps" entry's lists after that, which is too late for the base, where the game
-        // places the player, and for what Pikmin build, which then gets no material (core/new_area.md).
+        // places the player, and for what Pikmin build, which then gets no material (docs/internals/game-levels.md).
         const bool Shared = !FCString::Strlen(Part);
         if (!P4BuildPlacementList(Request.Mod.Id, Folder, World, Placed, Placements, Error, ByDay, Part, !ByDay, Shared))
             return Fail(FPackageName::GetShortName(World) + TEXT(": ") + Error);
@@ -1082,7 +1082,7 @@ bool FP4ExportRun::BuildDestinations()
             if (!Any)
                 continue;
             // A floor counts what its placement list makes, but no creatures: the game's caves count none
-            // (core/explore_counts.md).
+            // (docs/internals/game-data.md).
             Counts.Remove(TEXT("TekiDay"));
             Treasures[Index] = Counts.FindRef(TEXT("Otakara"));
             Castaways[Index] = Counts.FindRef(TEXT("Survivor")) + Counts.FindRef(TEXT("SurvivorLeaf"));

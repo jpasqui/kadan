@@ -3,7 +3,7 @@
 //
 // Each row of the game's placement lists names the kind it counts for (ExploreRateType), and a level's counts asset
 // (ActorPlacedNumAsset, APN_<world>) holds how many of each kind the level has. Read from 440 of the game's 1.1.1
-// placement lists, 2026-11-27 (core/explore_counts.md has the evidence). The kind follows the class:
+// placement lists, 2026-11-27 (docs/internals/game-data.md has the evidence). The kind follows the class:
 //
 //   /Game/Carrot4/Placeables/Objects/Otakara/<G...>     Otakara        every treasure
 //   /Game/Carrot4/Placeables/Objects/Survivor/<G...>    Survivor       GSurvivorA, GSurvivorKoppai
