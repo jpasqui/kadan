@@ -31,14 +31,14 @@ UActorComponent* Having(AActor* Actor, const TCHAR* Native, const TCHAR* Not = n
 }
 
 // The world location of each scene component with the tag, which moves with the actor.
-std::vector<P::Value> TaggedLocations(AActor* Actor, const std::string& Tag)
+std::vector<P::Value> TaggedLocations(const FFillView& From, const std::string& Tag)
 {
     std::vector<P::Value> Out;
-    TInlineComponentArray<USceneComponent*> Scene(Actor);
+    TInlineComponentArray<USceneComponent*> Scene(From.Actor);
     for (USceneComponent* One : Scene)
         if (One && One->ComponentHasTag(FName(*Wide(Tag))))
         {
-            const FVector At = One->GetComponentLocation();
+            const FVector At = From.World(One).GetLocation();
             P::Value Point;
             Point.Is = P::Kind::Vec;
             Point.Words[0] = P::Value::FloatBits(At.X);
@@ -251,8 +251,8 @@ bool Resolve(UObject* Object, const FString& Path, FProperty*& Leaf, void*& Data
 }
 
 // A path under PlacedActor names a component property of the placed actor, then a field of that component.
-bool ResolvePlacementField(
-    UObject* Owner, AActor* Actor, const FString& Path, FProperty*& Leaf, void*& Data, FString& Error)
+bool ResolvePlacementField(UObject* Owner, AActor* Actor, const FString& Path, FProperty*& Leaf, void*& Data,
+    FString& Error, bool ClassDefaults)
 {
     const FString Prefix = TEXT("PlacedActor.");
     if (!Path.StartsWith(Prefix, ESearchCase::CaseSensitive))
@@ -269,7 +269,46 @@ bool ResolvePlacementField(
         Error = FString::Printf(TEXT("The placed actor has no %s for its serialized option."), *Property);
         return false;
     }
-    return Resolve(Component, Rest, Leaf, Data, Error);
+    // A Blueprint's components are not on its class defaults (GHandleBoard's NavLinkForAdjust): the class's value is
+    // in the template the placed one was made from, as for the slot's own component.
+    UActorComponent* Template = ClassDefaults ? Cast<UActorComponent>(Component->GetArchetype()) : Component;
+    if (!Template)
+    {
+        Error = FString::Printf(TEXT("The class of the placed actor has no template of its %s."), *Property);
+        return false;
+    }
+    return Resolve(Template, Rest, Leaf, Data, Error);
+}
+
+UActorComponent* FFillView::Values(UActorComponent* Part) const
+{
+    UActorComponent* Template = Class && Part ? Cast<UActorComponent>(Part->GetArchetype()) : nullptr;
+    return Template ? Template : Part;
+}
+
+FTransform FFillView::World(const USceneComponent* Part) const
+{
+    const USceneComponent* Root = Actor ? Actor->GetRootComponent() : nullptr;
+    // Where it is, when it and its parents up to the root sit as their templates do: the same numbers, not the same
+    // place worked out again.
+    bool Moved = false;
+    for (const USceneComponent* At = Part; Class && !Moved && At && At != Root && At->GetAttachParent();
+         At = At->GetAttachParent())
+    {
+        const USceneComponent* Template = Cast<USceneComponent>(At->GetArchetype());
+        Moved = !Template || At->GetRelativeLocation() != Template->GetRelativeLocation() ||
+            At->GetRelativeRotation() != Template->GetRelativeRotation() ||
+            At->GetRelativeScale3D() != Template->GetRelativeScale3D();
+    }
+    const USceneComponent* Parent = Part->GetAttachParent();
+    if (!Moved || !Parent)
+        return Part->GetComponentTransform();
+    const USceneComponent* Template = Cast<USceneComponent>(Part->GetArchetype());
+    const FTransform Relative = Template ? Template->GetRelativeTransform() : Part->GetRelativeTransform();
+    // In its parent's frame (the socket's, when it is on one), with the parent where the class puts it.
+    const FTransform Frame =
+        Parent->GetSocketTransform(Part->GetAttachSocketName()).GetRelativeTransform(Parent->GetComponentTransform());
+    return Relative * Frame * World(Parent);
 }
 
 int32 CountOf(UObject* Owner, const TCHAR* Path)
@@ -296,12 +335,12 @@ USceneComponent* SceneComponentTagged(AActor* Actor, const FName Tag)
 // game serializes them. False when the actor has fewer: the game would write fewer than its counter says.
 bool HasTagged(AActor* Actor, const std::string& Tag)
 {
-    return !TaggedLocations(Actor, Tag).empty();
+    return !TaggedLocations({Actor}, Tag).empty();
 }
 
-bool TaggedRun(AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out)
+bool TaggedRun(AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out, bool ClassValues)
 {
-    Out = TaggedLocations(Actor, Tag);
+    Out = TaggedLocations({Actor, ClassValues}, Tag);
     if (Out.size() < Count)
         return false;
     Out.resize(size_t(Count));

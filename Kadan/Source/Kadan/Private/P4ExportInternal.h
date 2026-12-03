@@ -221,19 +221,20 @@ private:
     bool ExportAddedLevels();
     bool BuildLighting();
     bool CookPlacementLists();
-    // The scenes, counts and tables of the mod's Dandori stages and new areas, made in memory, then cooked
-    // (P4DandoriStageAssets.h, P4NewAreaAssets.h).
+    // The scenes, counts, lists of placement lists and tables of the mod's Dandori stages, new areas and caves, made
+    // in memory, then cooked (P4DandoriStageAssets.h, P4NewAreaAssets.h, P4NewCaveAssets.h), and their levels'
+    // placement lists.
     bool BuildDestinations();
     // The mod's caves: their section and plans, their floors' levels, and their entrances and holes pointed at the
     // floors (Portals). Run in ReadDeclarations, before any placement list is built.
     bool ReadCaves(const TArray<const UP4NewCave*>& Caves);
-    // The gameplay objects of an area build's level and the sublevels it streams, put into a placement list in
-    // Folder that a "maps" entry gives the level, as export does for a game map, so that the game keeps what
-    // becomes of them in the save. The cooked level leaves them out; the saved level keeps them. A Dandori stage's
-    // stay in its level. With AtNight, an area with nights, there are up to three lists, by the levels' names
-    // (core/new_area.h, TimeOf): what is there by day and night, by day, and at night; AtNight gets how many objects
-    // only the night has. Counts gets what the first two make for exploration: the night's objects count for nothing,
-    // as the game's do. Any gets whether there is a list.
+    // The gameplay objects of an area build's, a cave floor's or a Dandori stage's level and the sublevels it
+    // streams, put into placement lists in Folder: the level's own list (OwnPlacementLists), and for an area's day or
+    // night sublevels one that a "maps" entry gives the level, as export does for a game map. The cooked level leaves
+    // them out; the saved level keeps them. With AtNight, an area with nights, there are up to three lists, by the
+    // levels' names (core/new_area.h, TimeOf): what is there by day and night, by day, and at night; AtNight gets how
+    // many objects only the night has. Counts gets what the first two make for exploration: the night's objects count
+    // for nothing, as the game's do. Any gets whether there is a list.
     bool BuildDestinationPlacements(const FString& World, const TArray<FString>& Sublevels, const FString& Folder,
         TMap<FString, int32>& Counts, bool& Any, int32* AtNight = nullptr);
     bool CookDestinations();

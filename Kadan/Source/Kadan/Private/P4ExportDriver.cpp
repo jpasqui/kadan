@@ -1037,15 +1037,37 @@ bool FP4ExportRun::BuildDestinations()
     };
     for (int32 Index = 0; Index < StagePlans.Num(); ++Index)
     {
-        TellLighting(StagePlans[Index].World, StagePlans[Index].Sublevels);
+        const FP4DandoriStagePlan& Plan = StagePlans[Index];
+        TellLighting(Plan.World, Plan.Sublevels);
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
-        if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Error))
-            return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
+        if (!StageAssets.Last()->Create(StageForms[Index], Plan, Template.CountsVersion, Error))
+            return Fail(Plan.Id + TEXT(": ") + Error);
         if (AActor* Rule = StageAssets.Last()->GameRule())
             MedalTables.Add(Rule->GetOutermost()->GetName(),
                 TPair<TWeakObjectPtr<AActor>, UObject*>(Rule, StageAssets.Last()->MedalTable()));
-        // A stage's gameplay objects stay placed in its level: Tsuchi gives a "maps" entry's placement lists only
-        // under the story's game rules, and a stage runs under a cave or battle rule.
+        // A stage's gameplay objects go into a list its cooked World Settings name, as the game's stages hold
+        // theirs. A title battle reads ActorPlacementInfoListAssetForLVS instead when the level names one, which a
+        // new level doesn't (docs/internals/game-levels.md).
+        OwnPlacementLists.Add(Plan.World, FindObject<UObject>(nullptr, *P4ObjectPathOf(Plan.ListsPackage)));
+        TMap<FString, int32> Counts;
+        bool Any = false;
+        if (!BuildDestinationPlacements(Plan.World, Plan.Sublevels, FPackageName::GetLongPackagePath(Plan.ScenePackage),
+                Counts, Any))
+            return false;
+        if (!Any)
+            continue;
+        // The stage counts what its list makes, but no creatures: the game's stage and cave counts have none.
+        Counts.Remove(TEXT("TekiDay"));
+        UObject* Asset = StageAssets.Last()->CountsAsset();
+        if (!Asset || !P4WriteCounts(Asset, Template.CountsVersion, Counts, Error))
+            return Fail(Plan.Id + TEXT(": ") + (Asset ? Error : Plan.CountsPackage + TEXT(" was not made.")));
+        TArray<FString> Parts;
+        for (const TPair<FString, int32>& Count : Counts)
+            Parts.Add(FString::Printf(TEXT("%d %s"), Count.Value,
+                UTF8_TO_TCHAR(P4MapKit::ExploreCounts::Words(TCHAR_TO_UTF8(*Count.Key)).c_str())));
+        Parts.Sort();
+        Result.Told.Add(FString::Printf(TEXT("%s counts for the stage: %s."), *FPackageName::GetShortName(Plan.World),
+            Parts.Num() ? *FString::Join(Parts, TEXT(", ")) : TEXT("nothing")));
     }
     for (const FP4NewAreaPlan& Plan : AreaPlans)
     {
@@ -1318,10 +1340,10 @@ bool FP4ExportRun::CookOwnPackages()
                 break;
             case EP4ExportAssetRoute::CreatorLevel:
             {
-                // An area's gameplay objects are in its placement list instead (BuildDestinations).
-                // A level the game opens as a map brings the navigation Pikmin walk by, built in it for the game's
-                // three sizes. It is built again here while its placed objects are still in the scene: a gate marks
-                // the ground under it, as it does in the game's own maps.
+                // An area's, a cave floor's or a stage's gameplay objects are in its placement list instead
+                // (BuildDestinations). A level the game opens as a map brings the navigation Pikmin walk by, built in
+                // it for the game's three sizes. It is built again here while its placed objects are still in the
+                // scene: a gate marks the ground under it, as it does in the game's own maps.
                 if (DestinationWorlds.Contains(Package))
                 {
                     FString NavigationTold, NavigationWhy;
@@ -1337,15 +1359,20 @@ bool FP4ExportRun::CookOwnPackages()
                 if (Medal && !Medal->Key.IsValid())
                     return Fail(Package + TEXT(" lost the game rule that names its challenge's medals. Export again."));
                 FP4PointRuleAtMedals Point(Medal ? Medal->Key.Get() : nullptr, Medal ? Medal->Value : nullptr);
-                // An area's or a cave floor's level names its own list of placement lists in the cooked level only.
-                // Without one the game makes none of the map's placed objects, and Tsuchi gives it no list.
+                // An area's, a cave floor's or a stage's level names its own list of placement lists in the cooked
+                // level only. Without one the game makes none of the map's placed objects, and Tsuchi gives it no list.
                 const auto* Lists = OwnPlacementLists.Find(Package);
                 if (Lists && !Lists->IsValid())
                     return Fail(Package + TEXT(" lost its list of placement lists. Export again."));
                 FP4NameOwnPlacementLists Named(Cast<UWorld>(Asset), Lists ? Lists->Get() : nullptr);
                 if (Lists && !Named.Named())
                     return Fail(Package + TEXT(" has World Settings that are not the game's, so the game would place none of its objects. Set up the project from Kadan's Import page, then open the level and save it."));
-                // The objects that stay in the level, as in a Dandori stage, are as the game's own levels hold them.
+                if (Lists && !Named.Added())
+                    Result.Told.AddUnique(FString::Printf(
+                        TEXT("%s already names a list of placement lists in its World Settings (Actor Placement Info List Assets), so the game makes that list's objects and none of the ones export put in the level's own list. Empty that setting and export again."),
+                        *FPackageName::GetShortName(Package)));
+                // A placed object that stays in the cooked level, such as a gate made as the child of an actor that is
+                // not placed, is as the game's own levels hold it. The ones left out above are left alone.
                 FP4CookMovableRoots Movable(Cast<UWorld>(Asset));
                 FP4CookGateWalls Walls(Cast<UWorld>(Asset));
                 Cooked = CookObject(Asset, Stage, Error);

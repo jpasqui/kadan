@@ -61,6 +61,10 @@ int main() {
                      "SD_CaveSP_example_course_riverbank_F00");
     CHECK(TsuchiKey(N.Scene, N.Floor, "CaveSP_"));
     CHECK(N.MenuRow == N.Key && !N.MenuTable.empty() && N.PresetRow == "Start");
+    // The level's own list of placement lists, beside its counts in the stage's folder.
+    CHECK(N.ListsPackage == "/Game/Mods/example_course/Stages/riverbank/APL_CaveSP_example_course_riverbank");
+    CHECK(N.Lists == N.ListsPackage + ".APL_CaveSP_example_course_riverbank");
+    CHECK(N.CountsPackage == "/Game/Mods/example_course/Stages/riverbank/APN_CaveSP_example_course_riverbank");
     const std::string Challenge = Entry(In, N);
     CHECK(Members(Challenge) == 8);
     CHECK(Challenge.find("\"area\":\"Area500_P\"") != std::string::npos);
@@ -75,6 +79,9 @@ int main() {
     In.Kind = Menu::TitleBattle;
     CHECK(Plan(In, N, E) && N.Key == "CaveLVS_example_course_riverbank" && TsuchiKey(N.Scene, N.Floor, "CaveLVS_"));
     CHECK(N.MenuTable.empty() && Members(Entry(In, N)) == 6);
+    CHECK(N.Lists == "/Game/Mods/example_course/Stages/riverbank/APL_CaveLVS_example_course_riverbank."
+                     "APL_CaveLVS_example_course_riverbank"); // every kind has its own list
+    CHECK(Entry(In, N).find("APL_") == std::string::npos);  // the level names it, not the entry
     CHECK(Entry(In, N).find("\"ui\"") == std::string::npos && Entry(In, N).find("\"area\"") == std::string::npos);
     // Unlocked from the start adds one member to either kind, and none without it.
     CHECK(Entry(In, N).find("unlocked") == std::string::npos);

@@ -49,6 +49,8 @@ public:
     FP4NameOwnPlacementLists& operator=(const FP4NameOwnPlacementLists&) = delete;
     // False when the level's World Settings are not the game's, which have nowhere to name a list.
     bool Named() const { return bNamed; }
+    // False when the level already named a list, which it keeps in place of this one.
+    bool Added() const { return bAdded; }
 
 private:
     TWeakObjectPtr<UObject> Settings;

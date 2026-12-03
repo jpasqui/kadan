@@ -118,8 +118,9 @@ bool FP4DandoriStageFormTest::RunTest(const FString&)
     FormPackage->MarkPendingKill();
     return true;
 }
-// What export generates for a stage, in memory: the two scenes Tsuchi admits, the floor's counts, the starting
-// Pikmin and a menu row copied from the stock stage. All of it goes again on release.
+// What export generates for a stage, in memory: the two scenes Tsuchi admits, the floor's counts, the level's own
+// list of placement lists, the starting Pikmin and a menu row copied from the stock stage. All of it goes again on
+// release.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4DandoriStageAssetsTest, "P4MapKit.Kadan.DandoriStageAssets",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FP4DandoriStageAssetsTest::RunTest(const FString&)
@@ -174,15 +175,25 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
         if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Error)))
             return false;
         const TArray<UObject*> Made = Assets.Objects();
-        if (!TestEqual(TEXT("Five assets for a hub stage"), Made.Num(), 5))
+        if (!TestEqual(TEXT("Six assets for a hub stage"), Made.Num(), 6))
             return false;
         UObject* Scene = Made[0];
         UObject* Floor = Made[1];
         UObject* Counts = Made[2];
-        UDataTable* Preset = Cast<UDataTable>(Made[3]);
-        UDataTable* MenuTable = Cast<UDataTable>(Made[4]);
+        UObject* Lists = Made[3];
+        UDataTable* Preset = Cast<UDataTable>(Made[4]);
+        UDataTable* MenuTable = Cast<UDataTable>(Made[5]);
         TestEqual(TEXT("The scene is at its planned path"), Scene->GetPathName(), Plan.Scene);
         TestEqual(TEXT("The floor is at its planned path"), Floor->GetPathName(), Plan.Floor);
+        TestTrue(TEXT("The assets give the floor's counts"), Assets.CountsAsset() == Counts);
+        // The level's own list of placement lists, which export fills and names in the cooked level.
+        FArrayProperty* AssetList =
+            Lists ? FindFProperty<FArrayProperty>(Lists->GetClass(), TEXT("AssetList")) : nullptr;
+        TestTrue(TEXT("The level's own list of placement lists is at its planned path, of the game's class"),
+            Lists && Lists->GetPathName() == Plan.Lists &&
+                Lists->GetClass()->GetName() == TEXT("ActorPlacementInfoListAsset"));
+        TestTrue(TEXT("It holds no list as made"),
+            AssetList && FScriptArrayHelper(AssetList, AssetList->ContainerPtrToValuePtr<void>(Lists)).Num() == 0);
         auto Object = [&](UObject* Owner, const TCHAR* Field) -> UObject*
         {
             FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(Owner->GetClass(), Field);
@@ -227,6 +238,7 @@ bool FP4DandoriStageAssetsTest::RunTest(const FString&)
     }
     TestNull(TEXT("Release frees the scene's path"), FindPackage(nullptr, *Plan.ScenePackage));
     TestNull(TEXT("Release frees the menu's path"), FindPackage(nullptr, *Plan.MenuPackage));
+    TestNull(TEXT("Release frees the list of placement lists' path"), FindPackage(nullptr, *Plan.ListsPackage));
     if (!ProjectHasStock)
         TestNull(TEXT("Release frees the stand-in for SD_Cave"),
             FindObject<UObject>(nullptr, TEXT("/Game/Carrot4/GameScene/Game/SD_Cave.SD_Cave")));
@@ -309,14 +321,14 @@ bool FP4DandoriStageMedalsTest::RunTest(const FString&)
         if (!TestTrue(TEXT("The assets are made: ") + Error, Assets.Create(Form, Plan, 1, Error)))
             return false;
         const TArray<UObject*> Made = Assets.Objects();
-        if (!TestEqual(TEXT("Six assets for a challenge with medals"), Made.Num(), 6))
+        if (!TestEqual(TEXT("Seven assets for a challenge with medals"), Made.Num(), 7))
             return false;
-        const FString MenuRows = UP4AuthoringTools::NativeTableRowsJson(Cast<UDataTable>(Made[4]));
+        const FString MenuRows = UP4AuthoringTools::NativeTableRowsJson(Cast<UDataTable>(Made[5]));
         TestTrue(TEXT("The menu's time is the level's clock: ") + MenuRows, MenuRows.Contains(TEXT("\"Timer\":390")));
         TestTrue(TEXT("The menu's difficulty is the form's"), MenuRows.Contains(TEXT("\"Difiiculity\":4")));
         UDataTable* Medals = Assets.MedalTable();
         TestTrue(TEXT("The medal table is the last asset, at its planned path"),
-            Medals && Made[5] == Medals && Medals->GetPathName() == Plan.Medals);
+            Medals && Made[6] == Medals && Medals->GetPathName() == Plan.Medals);
         const FString MedalRows = Medals ? UP4AuthoringTools::NativeTableRowsJson(Medals) : FString();
         TestTrue(TEXT("One row, the level's, with the form's scores: ") + MedalRows,
             Medals && Medals->GetRowMap().Num() == 1 && MedalRows.Contains(TEXT("\"Name\":\"Meadow_P\"")) &&

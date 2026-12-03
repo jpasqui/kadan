@@ -8,7 +8,9 @@
 
 namespace P4PlacementDetail
 {
-using FFiller = bool (*)(AActor* Actor, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error);
+// A filler finds its components on From.Actor and reads them through From: their values with From.Values, their world
+// transforms with From.World.
+using FFiller = bool (*)(const FFillView& From, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error);
 struct FFillerKind
 {
     const TCHAR* Kind;
@@ -16,9 +18,11 @@ struct FFillerKind
 };
 // Every kind: the ones of each file below, in one list.
 TArrayView<const FFillerKind> FillerKinds();
-// Fills Out, of Field's type, from the actor's components; false with Error when the actor does not have what the
+// Fills Out, of Field's type, from the actor's components, or with ClassValues from what its class makes them (the
+// value the game has for the field when the row has no blob); false with Error when the actor does not have what the
 // game's serializer reads, or the kind is not known.
-bool FillFromActor(AActor* Actor, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error);
+bool FillFromActor(
+    AActor* Actor, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error, bool ClassValues = false);
 
 // The components of the actor the fillers look in: of the class (native or Blueprint, by name, its subclasses too),
 // with the tag, or of the name, in the actor's component order.

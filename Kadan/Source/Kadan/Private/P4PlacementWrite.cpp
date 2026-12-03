@@ -33,9 +33,11 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
             return false;
         }
         const P::Field& Field = *Found;
+        // The fields the game takes from the actor's components are read from the placed components, or, for the
+        // class's values, from the templates the class makes them from (FFillView).
         if (Field.ComponentTransform)
         {
-            if (!ComponentValue(Actor, Field, Value, Error))
+            if (!ComponentValue(Actor, Field, Value, Error, ClassDefaults))
                 return false;
             continue;
         }
@@ -48,7 +50,7 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
                 Error = Wide(Name) + TEXT(" has no counter");
                 return false;
             }
-            if (!TaggedRun(Actor, Field.ComponentTag, Counter->Bits, Value.Items))
+            if (!TaggedRun(Actor, Field.ComponentTag, Counter->Bits, Value.Items, ClassDefaults))
             {
                 Error = FString::Printf(TEXT("%s says %llu, but the actor has fewer components tagged %s"),
                     *Wide(Field.Of->CountFrom), Counter->Bits, *Wide(Field.ComponentTag));
@@ -76,11 +78,10 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
                 Out.UnreadFields = Value.Set();
             continue;
         }
-        // Taken from the actor's components, as the game's serializer takes it. The class's defaults hold no options
-        // of it, so they keep the game's start value.
-        if (!Field.Fill.empty() && !ClassDefaults)
+        // Taken from the actor's components, as the game's serializer takes it.
+        if (!Field.Fill.empty())
         {
-            if (!FillFromActor(Actor, Owner, Field, Value, Error))
+            if (!FillFromActor(Actor, Owner, Field, Value, Error, ClassDefaults))
             {
                 Lacks = true;
                 return false;
@@ -95,8 +96,7 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
         }
         FProperty* Leaf = nullptr;
         void* Data = nullptr;
-        AActor* FieldActor = ClassDefaults ? Cast<AActor>(Actor->GetArchetype()) : Actor;
-        if (!ResolvePlacementField(Owner, FieldActor, Wide(Name), Leaf, Data, Error))
+        if (!ResolvePlacementField(Owner, Actor, Wide(Name), Leaf, Data, Error, ClassDefaults))
         {
             Lacks = !ClassDefaults && Name.rfind("PlacedActor.", 0) == 0;
             return false;
@@ -136,7 +136,8 @@ bool Fill(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor* Actor
     return false;
 }
 
-// What a blob says that the creator can change: every field but the derived ones.
+// What a blob says that the creator can change: its properties and what the game takes from the actor's components (a
+// geyser's nav link, a moving floor's spline), not the derived fields of run-time state or counts.
 std::vector<std::string> Options(P::Slot Slot, const P::Context& Context, const P::Blob& Blob)
 {
     std::vector<std::string> Out;
@@ -144,7 +145,7 @@ std::vector<std::string> Options(P::Slot Slot, const P::Context& Context, const 
     for (const auto& Member : Blob.Root.Members)
     {
         const P::Field* Field = FieldNamed(Fields, Member.first);
-        if (!Field || !Field->Derived)
+        if (!Field || !Field->Derived || !Field->Fill.empty() || !Field->ComponentTag.empty() || Field->ComponentTransform)
             P::Flatten(Member.second, Member.first, Out);
     }
     return Out;
@@ -387,11 +388,23 @@ void AddSureDrops(const UStruct* Type, const void* Data, Explore::Totals& Out, i
         }
 }
 
-// What one placed object makes: its category and its drops, each as often as the row makes the object, and a
-// creature for TekiDay.
+// The nuggets a gold station holds (its PieceStationAIComponent's PieceNum), or -1 when it has no such component.
+int64 NuggetsOf(const AActor* Actor)
+{
+    TInlineComponentArray<UActorComponent*> Components(Actor);
+    for (const UActorComponent* Component : Components)
+        if (Component && Derives(Component->GetClass(), TEXT("PieceStationAIComponent")))
+            if (const FIntProperty* Count = FindFProperty<FIntProperty>(Component->GetClass(), TEXT("PieceNum")))
+                return Count->GetPropertyValue_InContainer(Component);
+    return -1;
+}
+
+// What one placed object makes: its category (a gold station's nuggets) and its drops, each as often as the row
+// makes the object, and a creature for TekiDay.
 void CountPlaced(AActor* Actor, const FString& Kind, bool Teki, int32 Made, Explore::Totals& Out)
 {
-    Out.Add(Utf8(Kind), Made);
+    const std::string Of = Utf8(Kind);
+    Out.Add(Of, Made * Explore::Each(Of, Of == Explore::kGold ? NuggetsOf(Actor) : 0));
     if (Teki)
         Out.Add(Explore::kCreature, Made);
     Explore::Totals Drops;
@@ -746,6 +759,13 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
         Told.Kind = Explore ? ExploreKindOf(Class) : FString();
         Told.Id = Id;
         Told.Transform = Actor->GetActorTransform();
+        if (Told.Kind == UTF8_TO_TCHAR(Explore::kGold) && NuggetsOf(Actor) < 0)
+        {
+            P4ReleasePlacementList(Out);
+            Error = Actor->GetName() +
+                TEXT(" counts for gold nuggets but has no nugget count of the game's (PieceStationAIComponent's PieceNum), so what it counts for is unknown. Place the game's GKinkaiStation or a Blueprint made from it.");
+            return false;
+        }
         if (!CommonRow(Row, Id, Teki, Error))
         {
             P4ReleasePlacementList(Out);

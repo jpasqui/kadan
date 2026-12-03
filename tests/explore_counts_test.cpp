@@ -40,6 +40,11 @@ int main() {
     T.Add("TekiDay", 0);
     CHECK(T.Get("Otakara") == 3 && T.Get("TekiDay") == 0 && T.Of.size() == 1);
     CHECK(Words("TekiDay") == "creatures" && Words("Otakara") == "treasures" && Words("Other") == "Other");
+    // A gold station counts its nuggets: Cave029_F00's four (30, 40, 33, 40) make its 143.
+    CHECK(Each("Kinkai", 30) + Each("Kinkai", 40) + Each("Kinkai", 33) + Each("Kinkai", 40) == 143);
+    CHECK(Each("Kinkai", 0) == 0 && Each("Kinkai", -1) == 0);
+    CHECK(Each("Otakara", 30) == 1 && Each("", 5) == 1);
+    CHECK(Words("Kinkai") == "gold nuggets");
     std::cout << "explore_counts_test passed\n";
     return 0;
 }

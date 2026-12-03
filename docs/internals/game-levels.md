@@ -62,8 +62,8 @@ Each captain is in the Player sublevel, and the ship, camps and Onions are in Ob
 
 The game makes none of a level's placed objects when
 `MyWorldSettings.ActorPlacementInfoListAssets` is empty (`FUN_01c034a0`). It never marks the
-object generators as built either, so Tsuchi's lists would never be added. Every new area and cave
-floor therefore names its own `APL_` asset, but only in the cooked copy.
+object generators as built either, so Tsuchi's lists would never be added. Every new area, cave
+floor and Dandori stage therefore names its own `APL_` asset, but only in the cooked copy.
 
 Objects used both day and night must be in **the level's own list**, not one Tsuchi gives through
 `maps`. Tsuchi's lists arrive after the world starts. Seen on 1.1.1, with the base moved away from
@@ -145,9 +145,20 @@ the glow source from its name and number.
   a row with that name, so the cooked level's rule names a medal table of its own. Whether the game
   uses the placed rule's table or the class default is **still unknown**. On 1.1.1, changing the
   stock row changed the goal, but clearing the actor's table after loading was too late to tell.
-- Stage objects stay in the cooked level. Tsuchi adds `maps` lists only under story rules, not cave
-  or battle rules. Stock stages use placement lists in their World Settings. Whether the game runs
-  objects placed directly in a stage is **still unknown**.
+- **Stages name their own placement lists.** `Cave029_F00_P` names `APL_Cave029_F00_P`, whose
+  lists hold its creatures, objects and NPC, one per sublevel. The ship, camps and Onions have rows;
+  the captains don't. Kadan gives a stage `APL_<key>` beside its scene, with one list for all its
+  objects, and leaves them out of the cooked level, as for areas. The stock cooked levels still hold
+  every listed object as a level actor with its row's placement number. How the game treats those
+  copies is **still unknown**. No Kadan stage has been played with its list yet.
+- **Title battles have a second list.** `DDB_AI001_P` and `DDB_AI002_P` also name
+  `ActorPlacementInfoListAssetForLVS`, a copy of their objects with other placement numbers. When a
+  flag, presumably the title-screen battle's, is set, `FUN_01bff640` reads that list alone if it is
+  named, else `ActorPlacementInfoListAssets`. Kadan names only the latter. Two more single-list
+  fields work the same way under flags nobody has identified.
+- **Stage counts aren't zero.** They count treasures and gold nuggets but no creatures, as caves
+  do: `Cave029_F00` counts 10 treasures and 143 nuggets, and none of its 11 creatures. What the game
+  reads them for is **unknown**. `SD_CaveLVS000_F00` opens `DDB_AI001_P` but names AI002's counts.
 
 ## Level setup
 

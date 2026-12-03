@@ -157,6 +157,42 @@ namespace P4ExportDriverTest
 
     bool CookedNames(const FString& Header, std::vector<std::string>& Names);
     bool Has(const std::vector<std::string>& Names, const char* Name);
+    // Whether the file holds Text, as the name table of a saved package holds a name.
+    bool FileNames(const FString& File, const FString& Text);
+    // Whether a placed object's AI component is a creature's.
+    bool IsCreature(const AActor* Actor);
+
+    // A game class at its game path: the project's, or a Blueprint of GActor made here, as the player's game has it.
+    struct FGameClassHere
+    {
+        UClass* Class = nullptr;
+        UBlueprint* Made = nullptr;
+        UPackage* MadePackage = nullptr;
+        FGameClassHere(UClass* GActor, const FString& Package, const TCHAR* Name)
+        {
+            if (FPackageName::DoesPackageExist(Package) || FindPackage(nullptr, *Package))
+                Class = LoadObject<UClass>(nullptr, *(Package + TEXT(".") + Name + TEXT("_C")));
+            else
+            {
+                MadePackage = CreatePackage(*Package);
+                Made = FKismetEditorUtilities::CreateBlueprint(GActor, MadePackage, Name, BPTYPE_Normal,
+                    UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+                Class = Made ? *Made->GeneratedClass : nullptr;
+            }
+        }
+        ~FGameClassHere()
+        {
+            if (!Made)
+                return;
+            Made->ClearFlags(RF_Public | RF_Standalone);
+            // Off the game's path: a later test would find this class there until it is collected, and saving an
+            // object of a class whose package is being destroyed stops the editor.
+            MadePackage->Rename(*(TEXT("/Temp/P4StandIn_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)), nullptr,
+                REN_DontCreateRedirectors | REN_DoNotDirty | REN_NonTransactional | REN_ForceNoResetLoaders);
+            MadePackage->SetDirtyFlag(false);
+            MadePackage->MarkPendingKill();
+        }
+    };
 
     // What an import made, taken out of the editor and off the disk again when the test ends. The project's
     // files before the import are kept in a file while it runs, so that a run cut off is cleaned up by the next.

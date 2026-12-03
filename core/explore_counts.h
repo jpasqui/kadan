@@ -16,6 +16,9 @@
 // Onions, camps, portals, pellets, enemies. A hole (GTateana) counts as ShizaiTateana in 4 of the game's 46 rows,
 // set by something Kadan has not found, so Kadan leaves holes at None.
 //
+// A gold nugget station counts its nuggets, not itself: the sum of its PieceStationAIComponent's PieceNum is the
+// Kinkai count of 39 of the 40 game levels with stations (1.1.1; Cave012_F00 counts 5 more).
+//
 // The counts add three things the rows do not show:
 //   - TekiDay: each placed creature (an actor whose AI component is a TekiAIComponent) in an area's day level.
 //     Area001's 39 day rows of its Teki sublevel are 37 creatures and 2 eggs, and its counts say 37. Creature rows
@@ -91,7 +94,7 @@ inline std::string KindOfAncestry(const std::vector<std::string>& Ancestry)
 inline std::string Words(const std::string& Kind)
 {
     const std::pair<const char*, const char*> Named[] = {{kTreasure, "treasures"}, {kCastaway, "castaways"},
-        {kLeafling, "leafling castaways"}, {kOnion, "Onion items"}, {kGold, "gold nugget stations"},
+        {kLeafling, "leafling castaways"}, {kOnion, "Onion items"}, {kGold, "gold nuggets"},
         {kBridge, "bridge stations"}, {kCreature, "creatures"}, {"ShizaiTateana", "holes"}};
     for (const auto& One : Named)
         if (Kind == One.first)
@@ -114,6 +117,12 @@ struct Totals
         return Found == Of.end() ? 0 : Found->second;
     }
 };
+
+// What one object of a kind counts for: a gold nugget station its nuggets, any other object one.
+inline long long Each(const std::string& Kind, long long Nuggets)
+{
+    return Kind == kGold ? (Nuggets > 0 ? Nuggets : 0) : 1;
+}
 
 // How many times a drop is made for sure: its least number when it always drops, else none. A drop that may not
 // come (a ratio below 1, or conditions, which the caller checks) is not counted, so the area can be finished

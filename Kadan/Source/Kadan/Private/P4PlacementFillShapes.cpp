@@ -51,9 +51,10 @@ UActorComponent* FirstFor(AActor* Actor, const P::Field& Field, FString& Error)
 // leave tangents and rotation in the spline's own space, its scale and its type. Used by MoveFloorAIComponent
 // (0x0146f810), PushGimmickAIComponent (0x01845170), NarrowSpaceTriggerComponent (0x01af7380) and
 // RouteSplineComponent (0x01ae7580). An actor without one: the game writes nothing.
-bool SplinePoints(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool SplinePoints(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    USplineComponent* Spline = Cast<USplineComponent>(FirstFor(Actor, Field, Error));
+    UActorComponent* Found = FirstFor(From.Actor, Field, Error);
+    const USplineComponent* Spline = Cast<USplineComponent>(Found ? From.Values(Found) : nullptr);
     if (!Spline)
     {
         if (Error.IsEmpty())
@@ -97,40 +98,47 @@ UBoxComponent* TaggedBox(AActor* Actor, const P::Field& Field, FString& Error)
     return Box;
 }
 
+// The box's own values: its template's for the class's.
+const UBoxComponent* BoxValues(const FFillView& From, UBoxComponent* Box)
+{
+    const UBoxComponent* Own = Cast<UBoxComponent>(From.Values(Box));
+    return Own ? Own : Box;
+}
+
 // The unscaled extent of the actor's first box component with the tag (PortalTriggerComponent 0x01afd620: the box
 // tagged Trigger). An actor without one: the game writes nothing.
-bool TaggedBoxExtent(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool TaggedBoxExtent(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UBoxComponent* Box = TaggedBox(Actor, Field, Error);
+    UBoxComponent* Box = TaggedBox(From.Actor, Field, Error);
     if (!Box)
         return false;
-    SetVec(Out, Box->GetUnscaledBoxExtent());
+    SetVec(Out, BoxValues(From, Box)->GetUnscaledBoxExtent());
     return true;
 }
 
 // The world location of that box (its component to world translation, 0x01afd620).
-bool TaggedBoxLocation(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool TaggedBoxLocation(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UBoxComponent* Box = TaggedBox(Actor, Field, Error);
+    UBoxComponent* Box = TaggedBox(From.Actor, Field, Error);
     if (!Box)
         return false;
-    SetVec(Out, Box->GetComponentLocation());
+    SetVec(Out, From.World(Box).GetLocation());
     return true;
 }
 
 // NavMeshTriggerComponent (0x01af8450): of the actor's box components, one tagged TriggerBox is the trigger box, else
 // one tagged NavBox is the nav box; the last of each wins. The unscaled extent of the one of the field's tag, or
 // (100, 100, 100) when the actor has none.
-bool NavTriggerBoxExtent(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool NavTriggerBoxExtent(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    if (!Actor)
+    if (!From.Actor)
     {
         Error = TEXT("no actor");
         return false;
     }
     const FName Trigger(TEXT("TriggerBox")), Nav(TEXT("NavBox")), Wanted(*Wide(Field.FillTag));
     UBoxComponent* Found = nullptr;
-    TInlineComponentArray<UBoxComponent*> Boxes(Actor);
+    TInlineComponentArray<UBoxComponent*> Boxes(From.Actor);
     for (UBoxComponent* Box : Boxes)
     {
         if (!Box)
@@ -140,29 +148,29 @@ bool NavTriggerBoxExtent(AActor* Actor, UObject*, const P::Field& Field, P::Valu
         if ((Wanted == Trigger && IsTrigger) || (Wanted == Nav && !IsTrigger && Box->ComponentHasTag(Nav)))
             Found = Box;
     }
-    SetVec(Out, Found ? Found->GetUnscaledBoxExtent() : FVector(100.f));
+    SetVec(Out, Found ? BoxValues(From, Found)->GetUnscaledBoxExtent() : FVector(100.f));
     return true;
 }
 
 // TriggerDoorAIComponent (0x014a68b0): the actor's first box component tagged SearchBox, as its relative transform
 // (the rotation from its relative rotation, as GetRelativeTransform makes it, its relative location and scale) and its
 // scaled extent. An actor without one: the game writes nothing.
-bool RelativeBox(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool RelativeBox(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UBoxComponent* Box = TaggedBox(Actor, Field, Error);
+    UBoxComponent* Box = TaggedBox(From.Actor, Field, Error);
     if (!Box)
         return false;
     TArray<P::Value*> M;
     if (!Members(Out, {"Rotation", "Translation", "Scale3D", "BoxExtent"}, M, Error))
         return false;
-    const FTransform Relative = Box->GetRelativeTransform();
+    const FTransform Relative = BoxValues(From, Box)->GetRelativeTransform();
     const FQuat Q = Relative.GetRotation();
     const float Quat[] = {Q.X, Q.Y, Q.Z, Q.W};
     for (int32 I = 0; I < 4; ++I)
         M[0]->Words[I] = P::Value::FloatBits(Quat[I]);
     SetVec(*M[1], Relative.GetTranslation());
     SetVec(*M[2], Relative.GetScale3D());
-    SetVec(*M[3], Box->GetScaledBoxExtent());
+    SetVec(*M[3], BoxValues(From, Box)->GetUnscaledBoxExtent() * From.World(Box).GetScale3D());
     return true;
 }
 
@@ -170,24 +178,25 @@ bool RelativeBox(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, 
 // shape, else its first shape component: 1 a box (its unscaled extent), 2 a capsule (unscaled half height and radius),
 // 3 a sphere (unscaled radius), 4 another shape, 0 none. The extents of the other shapes keep the component's start
 // values (the field's runtime default). The field says which value by the end of its name.
-bool TriggerShape(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool TriggerShape(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    if (!Actor)
+    if (!From.Actor)
     {
         Error = TEXT("no actor");
         return false;
     }
-    UShapeComponent* Shape = nullptr;
-    TInlineComponentArray<UActorComponent*> Parts(Actor);
+    UShapeComponent* Placed = nullptr;
+    TInlineComponentArray<UActorComponent*> Parts(From.Actor);
     const FName Tag(*Wide(Field.FillTag));
     for (UActorComponent* Part : Parts)
         if (Part && Part->ComponentHasTag(Tag))
         {
-            Shape = Cast<UShapeComponent>(Part);
+            Placed = Cast<UShapeComponent>(Part);
             break;
         }
-    if (!Shape)
-        Shape = Actor->FindComponentByClass<UShapeComponent>();
+    if (!Placed)
+        Placed = From.Actor->FindComponentByClass<UShapeComponent>();
+    const UShapeComponent* Shape = Placed ? Cast<UShapeComponent>(From.Values(Placed)) : nullptr;
     const UBoxComponent* Box = Cast<UBoxComponent>(Shape);
     const UCapsuleComponent* Capsule = Box ? nullptr : Cast<UCapsuleComponent>(Shape);
     const USphereComponent* Sphere = Box || Capsule ? nullptr : Cast<USphereComponent>(Shape);
@@ -227,9 +236,9 @@ bool TriggerShape(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out,
 
 // The property on the actor's first component of this class. RouteSplineActor (0x00d0ba30) takes AreaList
 // and JumpKeyList from its RouteSplineComponent (0x01ae7580).
-bool ComponentProperty(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool ComponentProperty(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UActorComponent* Component = FirstFor(Actor, Field, Error);
+    UActorComponent* Component = From.Values(FirstFor(From.Actor, Field, Error));
     if (!Component)
         return false;
     FString First, Rest;
@@ -245,9 +254,9 @@ bool ComponentProperty(AActor* Actor, UObject*, const P::Field& Field, P::Value&
 
 // A fresh placement starts each crystal at its authored maximum. The blob calls this value Life;
 // the editor component's Life is runtime state and can still hold the class's initial value.
-bool CrystalLives(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool CrystalLives(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UActorComponent* Component = FirstFor(Actor, Field, Error);
+    UActorComponent* Component = From.Values(FirstFor(From.Actor, Field, Error));
     if (!Component)
         return false;
     const FArrayProperty* Array = FindFProperty<FArrayProperty>(Component->GetClass(), TEXT("CrystalParameters"));
@@ -278,9 +287,10 @@ bool CrystalLives(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out,
 
 // ExcavationActor (0xd05090): its height map's drawer's TerrainMaterial, by its path name. The drawer is the actor's
 // first component of the class. An actor without one: the game writes the actor's own copy, which Kadan does not know.
-bool TerrainMaterial(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool TerrainMaterial(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    UActorComponent* Drawer = FirstFor(Actor, Field, Error);
+    AActor* Actor = From.Actor;
+    UActorComponent* Drawer = From.Values(FirstFor(Actor, Field, Error));
     if (!Drawer)
         return false;
     FProperty* Leaf = nullptr;

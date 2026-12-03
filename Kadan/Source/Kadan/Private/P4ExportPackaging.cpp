@@ -112,11 +112,15 @@ bool FP4ExportRun::WriteManifest()
             int32 Changed = 0;
             for (const FP4PlacementRow& Row : Placements.Rows)
                 Changed += Row.Blobs.Num() ? 1 : 0;
+            // A stage's list is in the stage's folder. A stage is played from its start each time, so nothing of its
+            // objects is known to be saved.
+            const bool StageList = StagePlans.ContainsByPredicate([&](const FP4DandoriStagePlan& Plan)
+                { return Placements.Package.StartsWith(FPackageName::GetLongPackagePath(Plan.ScenePackage) + TEXT("/")); });
             if (Placements.bOwn)
                 Result.Told.Add(FString::Printf(
-                    TEXT(
-                        "%d gameplay objects are in the level's own placement list %s. The game makes them as the level starts and saves what becomes of them. %d of them have options you changed."),
-                    Placements.Rows.Num(), *Placements.Package, Changed));
+                    TEXT("%d gameplay objects are in the level's own placement list %s. The game makes them as the level starts%s. %d of them have options you changed."),
+                    Placements.Rows.Num(), *Placements.Package, StageList ? TEXT("") : TEXT(" and saves what becomes of them"),
+                    Changed));
             else
                 Result.Told.Add(FString::Printf(
                     TEXT(
