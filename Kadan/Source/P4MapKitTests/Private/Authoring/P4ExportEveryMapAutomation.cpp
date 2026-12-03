@@ -3,6 +3,8 @@
 #include "P4GameNames.h"
 #include "HAL/PlatformStackWalk.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/TargetPoint.h"
+#include "HAL/PlatformFilemanager.h"
 
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FP4EveryMapImportExport, "P4MapKit.Export.EveryMapImportExport",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1106,6 +1108,70 @@ bool FP4EveryMapWithGameReferencesImportExport::RunTest(const FString& Map)
         return false;
     TestEqual(TEXT("Unchanged partial/full map ships no replacement original package"), Unchanged.Packages.Num(), 0);
     Error.Reset();
+    // P4_NATIVE_SWEEP_WHOLE_EVERY_LEVEL=1, with whole levels: before the addition below, every level of the map gets one
+    // target point, which draws nothing, is lit by nothing and is not walked on, and the map is exported whole with
+    // nothing else changed. That mod is kept beside the report (<map>_<variant>_marked) for a round trip to compare
+    // with the game's levels. The persistent level's point is taken out again, so the export below has only its own
+    // addition there; the sublevels keep theirs and ship whole again.
+    if ((FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SWEEP_NATIVE")) == TEXT("1") ||
+            FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SWEEP_WHOLE_LEVELS")) == TEXT("1")) &&
+        FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SWEEP_WHOLE_EVERY_LEVEL")) == TEXT("1"))
+    {
+        TArray<TSharedPtr<FJsonValue>> MarkedLevels;
+        AActor* PersistentMark = nullptr;
+        for (ULevel* Level : World->GetLevels())
+        {
+            if (!Level || !Layers.Contains(Level->GetOutermost()->GetName()))
+                continue;
+            FActorSpawnParameters Mark;
+            Mark.Name = TEXT("P4RoundTripMark");
+            Mark.OverrideLevel = Level;
+            Mark.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            ATargetPoint* Point = World->SpawnActor<ATargetPoint>(ATargetPoint::StaticClass(), FTransform::Identity, Mark);
+            if (!TestNotNull(TEXT("A target point is placed in ") + Level->GetOutermost()->GetName(), Point))
+                return false;
+            if (Level == World->PersistentLevel)
+                PersistentMark = Point;
+            else if (!TestTrue(TEXT("The marked sublevel saves"),
+                         UEditorLoadingAndSavingUtils::SavePackages({Level->GetOutermost()}, false)))
+                return false;
+            MarkedLevels.Add(MakeShared<FJsonValueString>(Level->GetOutermost()->GetName()));
+        }
+        if (!TestTrue(TEXT("The marked map saves"), UEditorLoadingAndSavingUtils::SaveMap(World, Map)))
+            return false;
+        Report->SetArrayField(TEXT("marked_levels"), MarkedLevels);
+        const bool NativeMarked = FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_SWEEP_NATIVE")) == TEXT("1");
+        Request.WholeLevels = !NativeMarked;
+        Request.Native = NativeMarked;
+        FP4ExportModResult Marked;
+        if (!Phase(TEXT("exporting_marked")))
+            return false;
+        const bool MarkedOk = P4ExportMod(Request, Marked, Error);
+        Report->SetBoolField(TEXT("marked_exported"), MarkedOk);
+        Report->SetStringField(TEXT("marked_error"), Error);
+        TArray<TSharedPtr<FJsonValue>> MarkedReplacements, MarkedTold;
+        for (const FString& Package : Marked.Replacements)
+            MarkedReplacements.Add(MakeShared<FJsonValueString>(Package));
+        for (const FString& Line : Marked.Told)
+            MarkedTold.Add(MakeShared<FJsonValueString>(Line));
+        Report->SetArrayField(TEXT("marked_replacements"), MarkedReplacements);
+        Report->SetArrayField(TEXT("marked_told"), MarkedTold);
+        if (!TestTrue(TEXT("The marked map ships whole: ") + Error, MarkedOk))
+            return false;
+        const FString Kept = Folder / (FPackageName::GetShortName(Map) + TEXT("_") + Variant + TEXT("_marked"));
+        IFileManager::Get().DeleteDirectory(*Kept, false, true);
+        if (!TestTrue(TEXT("The marked mod is kept beside the report"),
+                FPlatformFileManager::Get().GetPlatformFile().CopyDirectoryTree(*Kept, *Marked.Directory, true)))
+            return false;
+        Report->SetStringField(TEXT("marked_directory"), FPaths::ConvertRelativePathToFull(Kept));
+        if (!Phase(TEXT("marked_export_complete")))
+            return false;
+        Error.Reset();
+        if (!TestTrue(TEXT("The persistent level's target point is taken out again"),
+                World->EditorDestroyActor(PersistentMark, true)) ||
+            !TestTrue(TEXT("The map saves without it"), UEditorLoadingAndSavingUtils::SaveMap(World, Map)))
+            return false;
+    }
     FActorSpawnParameters Spawn;
     Spawn.Name = FName(*(TEXT("P4QualifiedAddition_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
     Spawn.OverrideLevel = World->PersistentLevel;

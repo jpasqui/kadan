@@ -88,7 +88,8 @@ inline bool ReadTile(FByteReader& R, const std::vector<std::uint8_t>& Body, Buil
         for (auto& V:B.Bounds) if (!U16(R,V)) return false;
         if (!R.I32(B.Index)) return false;
     }
-    if (!Room(R,N[7],44)) return false;
+    // A point link is 36 bytes, and its height 4 more after all of them.
+    if (!Room(R,N[7],40)) return false;
     T.PointLinks.resize(N[7]);
     for (auto& C:T.PointLinks) {
         if (!Floats(R,C.Pos) || !Navigation::Real(R,C.Radius) || !U16(R,C.Polygon) ||
