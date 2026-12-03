@@ -73,6 +73,13 @@ placement number the same whichever list holds it, because saves use those numbe
 A placed object's child actors, such as gate pillars, the ends of a climbing wall or the ship's box,
 are made by their parent. Giving them rows or leaving them in the cooked level makes duplicates.
 
+Unreal 4.26 doesn't save where a component stands in the world. It works that out when it registers
+the component. The editor registers nothing in a sublevel it hides, so those parts read as standing
+at the origin. A level export loads without its map is registered in a world of its own, without the
+transform the map streams it with. Read placed objects' places inside `FP4PlaceInMap`. Seen in the
+editor test `P4MapKit.Export.ClosedLevelPlacements`. Whether the game's maps stream any level with a
+transform other than the identity is unknown.
+
 A captain belongs in the Player sublevel, never in a placement list.
 
 ### Night expeditions

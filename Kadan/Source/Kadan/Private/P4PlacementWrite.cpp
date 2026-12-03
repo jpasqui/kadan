@@ -1,6 +1,10 @@
 // Placement export: the placement list of a mod's map, its rows and their blobs.
 #include "P4PlacementInternal.h"
 #include "P4PlacementFillers.h"
+#include "AnimationRuntime.h"
+#include "Components/SkinnedMeshComponent.h"
+#include "Engine/LevelStreaming.h"
+#include "Engine/SkeletalMesh.h"
 
 using namespace P4PlacementDetail;
 
@@ -433,7 +437,143 @@ void NumberDrops(P::Value& In, const std::vector<P::Field>& Fields, const std::s
             NumberDrops(*Value, Field.Of->Members, Actor, Place, List, Taken);
     }
 }
+
+// The streaming transform of a level's package in a world, through the loaded worlds it streams.
+bool StreamedTransform(const UWorld* World, FName Package, TSet<const UWorld*>& Visited, FTransform& Out)
+{
+    if (!World || Visited.Contains(World))
+        return false;
+    Visited.Add(World);
+    for (const ULevelStreaming* Streaming : World->GetStreamingLevels())
+    {
+        if (!Streaming)
+            continue;
+        if (Streaming->GetWorldAssetPackageFName() == Package)
+        {
+            Out = Streaming->LevelTransform;
+            return true;
+        }
+        FTransform Through;
+        if (StreamedTransform(FindObject<UWorld>(nullptr, *P4ObjectPathOf(Streaming->GetWorldAssetPackageName())),
+                Package, Visited, Through))
+        {
+            Out = Through * Streaming->LevelTransform;
+            return true;
+        }
+    }
+    return false;
+}
+
+struct FPlacing
+{
+    const UWorld* Map = nullptr;
+    TSet<const USceneComponent*> Done;
+    // What the editor does to a level's actors when the map streams it in (FLevelUtils::ApplyEditorTransform), by
+    // level: unset for a level it would not move.
+    TMap<const ULevel*, TOptional<FTransform>> Moves;
+};
+
+bool LevelMoves(FPlacing& Placing, const ULevel* Level, FTransform& Out)
+{
+    if (!Level || !Placing.Map || Level->bAlreadyMovedActors || Placing.Map->PersistentLevel == Level)
+        return false;
+    if (const TOptional<FTransform>* Known = Placing.Moves.Find(Level))
+    {
+        Out = Known->Get(FTransform::Identity);
+        return Known->IsSet();
+    }
+    FTransform Found;
+    TSet<const UWorld*> Visited;
+    // FLevelUtils::ApplyLevelTransform leaves a level alone when its transform is the identity.
+    const bool Moves = StreamedTransform(Placing.Map, Level->GetOutermost()->GetFName(), Visited, Found) &&
+        !Found.Equals(FTransform::Identity);
+    Placing.Moves.Add(Level, Moves ? TOptional<FTransform>(Found) : TOptional<FTransform>());
+    Out = Found;
+    return Moves;
+}
+
+// Where a parent's socket stands. An unregistered skinned mesh has no bones posed
+// (USkinnedMeshComponent::GetBoneTransform gives identity), so its sockets are taken in its mesh's reference pose.
+FTransform ParentSocketWorld(const USceneComponent* Parent, FName Socket)
+{
+    const USkinnedMeshComponent* Skinned = Cast<USkinnedMeshComponent>(Parent);
+    const USkeletalMesh* Mesh = !Socket.IsNone() && Skinned && !Skinned->IsRegistered() ? Skinned->SkeletalMesh : nullptr;
+    if (!Mesh)
+        return Parent->GetSocketTransform(Socket);
+    FTransform SocketLocal;
+    int32 Bone = INDEX_NONE, Index = INDEX_NONE;
+    FTransform InComponent = FTransform::Identity;
+    if (Mesh->FindSocketInfo(Socket, SocketLocal, Bone, Index))
+    {
+        if (Bone != INDEX_NONE)
+            InComponent = SocketLocal * FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->RefSkeleton, Bone);
+    }
+    else if ((Bone = Mesh->RefSkeleton.FindBoneIndex(Socket)) != INDEX_NONE)
+        InComponent = FAnimationRuntime::GetComponentSpaceTransformRefPose(Mesh->RefSkeleton, Bone);
+    return InComponent * Parent->GetComponentTransform();
+}
+
+// Gives a component the world transform registering it in the map would (USceneComponent::CalcNewComponentToWorld
+// from its relative transform, after its parents): one that is not registered, and every one of a level the map
+// moves. A registered one goes in Kept with the transform it had.
+void PlaceComponent(USceneComponent* Component, FPlacing& Placing,
+    TArray<TPair<TWeakObjectPtr<USceneComponent>, FTransform>>& Kept)
+{
+    if (!Component || Placing.Done.Contains(Component))
+        return;
+    Placing.Done.Add(Component);
+    const AActor* Holder = Component->GetOwner();
+    FTransform Level;
+    const bool Moves = Holder && LevelMoves(Placing, Holder->GetLevel(), Level);
+    if (Component->IsRegistered() && !Moves)
+        return;
+    const FTransform Relative = Component->GetRelativeTransform();
+    FTransform World = Relative;
+    if (USceneComponent* Parent = Component->GetAttachParent())
+    {
+        PlaceComponent(Parent, Placing, Kept);
+        World = Relative * ParentSocketWorld(Parent, Component->GetAttachSocketName());
+        if (Component->IsUsingAbsoluteLocation())
+            World.CopyTranslation(Relative);
+        if (Component->IsUsingAbsoluteRotation())
+            World.CopyRotation(Relative);
+        if (Component->IsUsingAbsoluteScale())
+            World.CopyScale3D(Relative);
+    }
+    else if (Moves && Holder->GetRootComponent() == Component)
+    {
+        // FLevelUtils::ApplyLevelTransform moves a root's location and rotation, never its scale.
+        World.SetTranslation(Level.TransformPosition(Relative.GetTranslation()));
+        World.SetRotation(Level.TransformRotation(Relative.GetRotation()));
+    }
+    if (Component->IsRegistered())
+        Kept.Emplace(Component, Component->GetComponentTransform());
+    Component->SetComponentToWorld(World);
+}
 } // namespace
+
+FP4PlaceInMap::FP4PlaceInMap(const TArray<AActor*>& Actors, const FString& MapPackage)
+{
+    FPlacing Placing;
+    if (!MapPackage.IsEmpty())
+    {
+        const FString Path = P4ObjectPathOf(MapPackage);
+        Placing.Map = FindObject<UWorld>(nullptr, *Path);
+        if (!Placing.Map && FPackageName::DoesPackageExist(MapPackage))
+            Placing.Map = LoadObject<UWorld>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    }
+    for (AActor* Actor : Actors)
+        if (IsValid(Actor))
+            for (UActorComponent* Part : Actor->GetComponents())
+                PlaceComponent(Cast<USceneComponent>(Part), Placing, Kept);
+}
+
+FP4PlaceInMap::~FP4PlaceInMap()
+{
+    for (const TPair<TWeakObjectPtr<USceneComponent>, FTransform>& One : Kept)
+        if (USceneComponent* Component = One.Key.Get())
+            Component->SetComponentToWorld(One.Value);
+}
 
 FP4LeaveOutOfSave::FP4LeaveOutOfSave(const TArray<TWeakObjectPtr<AActor>>& Actors)
 {
@@ -535,6 +675,8 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
             return false;
         }
     }
+    // The rows and the blobs' fills read where the actors stand in the map.
+    const FP4PlaceInMap InMap(Actors, MapPackage);
     const FString Leaf = FPackageName::GetLongPackageAssetName(MapPackage);
     const FString Package = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Objects") + Part,
                   ListPackage = PackageRoot + TEXT("/Placements/") + Leaf + TEXT("_Placements") + Part;

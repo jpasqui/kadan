@@ -369,6 +369,14 @@ bool FP4ExportRun::ReadLevelEdits()
                         TEXT(" could not be read (") + Error + TEXT(")."));
                 GameRows.Add(ListFolder, MoveTemp(Rows));
             }
+            // The blobs a changed gameplay object gives its row read where its parts stand, in the numbers of its
+            // level, as its move does (P4AnalyzeOriginalLevelChanges).
+            TArray<AActor*> Gameplay;
+            if (World && World->PersistentLevel)
+                for (AActor* Actor : World->PersistentLevel->Actors)
+                    if (P4IsGameplayActor(Actor))
+                        Gameplay.Add(Actor);
+            const FP4PlaceInMap InLevel(Gameplay, FString());
             if (!World ||
                 !LevelChanges(World, P4AnalyzeOriginalLevelChanges(World), Maps[Index], Edit, Error, true,
                     GameRows.Find(ListFolder)))

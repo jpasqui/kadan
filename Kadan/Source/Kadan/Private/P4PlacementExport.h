@@ -4,6 +4,7 @@
 #include "P4ExportDriver.h"
 
 class AActor;
+class USceneComponent;
 class UWorld;
 
 // A gameplay object: an actor of one of the game's actor classes (GActor). The game saves what it
@@ -53,6 +54,25 @@ KADAN_API bool P4BuildPlacementList(const FString& ModId, const FString& Package
     const TArray<AActor*>& Actors, FP4PlacementList& Out, FString& Error, bool Explore = false,
     const FString& Part = FString(), bool Nightly = false, bool Own = false);
 KADAN_API void P4ReleasePlacementList(FP4PlacementList& List);
+
+// While it lives, the actors' components stand where the editor puts them in the map MapPackage, or with no map, where
+// the numbers of their own level put them. UE 4.26 does not save a component's world transform but works it out when
+// it registers the component. The editor does not register the components of a sublevel it hides, and it registers
+// those of a level loaded without its map in a world of the level's own, without the transform the map streams it
+// with. Components that are not registered, and those of a level the map moves that the editor has not moved, get the
+// transform registering them in the map would give. Registered ones get theirs back when it ends. Nothing is
+// registered, marked dirty or saved.
+class KADAN_API FP4PlaceInMap
+{
+public:
+    FP4PlaceInMap(const TArray<AActor*>& Actors, const FString& MapPackage);
+    ~FP4PlaceInMap();
+    FP4PlaceInMap(const FP4PlaceInMap&) = delete;
+    FP4PlaceInMap& operator=(const FP4PlaceInMap&) = delete;
+
+private:
+    TArray<TPair<TWeakObjectPtr<USceneComponent>, FTransform>> Kept;
+};
 
 // Leaves actors out of the packages saved while it lives: each actor and every object inside it is transient for the
 // length of the scope, so a save writes neither them nor a reference to them, and the saved level the creator has
