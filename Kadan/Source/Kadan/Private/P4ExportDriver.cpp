@@ -1021,8 +1021,23 @@ bool FP4ExportRun::BuildDestinations()
     FP4GamePreviewTemplate Template;
     if (!P4ReadGamePreviewTemplate(Settings, Template, Error))
         return Fail(TEXT("The game's placement counts could not be read for the Dandori stages. ") + Error);
+    // The creator builds a new level's lighting. Every lightmap of the game has ambient occlusion's material mask, which
+    // the game draws its lightmaps with, so a level built without it is told. How such a level looks in the game has
+    // not been seen.
+    const auto TellLighting = [&](const FString& World, const TArray<FString>& Sublevels)
+    {
+        TArray<FString> Levels{World};
+        Levels.Append(Sublevels);
+        int32 Lightmaps = 0, WithoutMask = 0;
+        P4CountLightmapsWithoutAOMask(Levels, Lightmaps, WithoutMask);
+        if (WithoutMask)
+            Result.Told.AddUnique(FString::Printf(
+                TEXT("%s: %d of its %d lightmaps were built without the ambient occlusion material mask, which the game's lightmaps all have and its terrain materials read. Open the level and choose its kind under Kadan > Set up level, which turns on Use Ambient Occlusion and Generate Ambient Occlusion Material Mask in its World Settings, then build its lighting again and save."),
+                *FPackageName::GetShortName(World), WithoutMask, Lightmaps));
+    };
     for (int32 Index = 0; Index < StagePlans.Num(); ++Index)
     {
+        TellLighting(StagePlans[Index].World, StagePlans[Index].Sublevels);
         StageAssets.Add(MakeUnique<FP4DandoriStageAssets>());
         if (!StageAssets.Last()->Create(StageForms[Index], StagePlans[Index], Template.CountsVersion, Error))
             return Fail(StagePlans[Index].Id + TEXT(": ") + Error);
@@ -1039,6 +1054,7 @@ bool FP4ExportRun::BuildDestinations()
             return Fail(Plan.Id + TEXT(": ") + Error);
         for (const FP4NewAreaBuild& Build : Plan.Builds)
         {
+            TellLighting(Build.World, Build.Sublevels);
             OwnPlacementLists.Add(Build.World, FindObject<UObject>(nullptr, *P4ObjectPathOf(Build.ListsPackage)));
             TMap<FString, int32> Counts;
             bool Any = false;
@@ -1082,6 +1098,7 @@ bool FP4ExportRun::BuildDestinations()
         for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
         {
             const FP4NewCaveFloor& Floor = Plan.Floors[Index];
+            TellLighting(Floor.World, Floor.Sublevels);
             OwnPlacementLists.Add(Floor.World, FindObject<UObject>(nullptr, *P4ObjectPathOf(Floor.ListsPackage)));
             TMap<FString, int32> Counts;
             bool Any = false;

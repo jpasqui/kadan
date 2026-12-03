@@ -30,6 +30,14 @@ Kadan's recipes and generated scenes follow these examples:
   -1 and no points.
 - **Sublevels.** Stock levels share Background, Demo, Effects, Foliage, GameArea, NPC, Objects,
   Player, Sound, SoundOption and Teki. Title battles add `LVS_Objects` and `LVS_Demo`.
+- **Folders.** From the container listing: each level has a folder named for it, with `Sublevels`
+  inside. Areas are under `Carrot4/Maps/Main/Area` (`Area003/Area003_P`), cave floors under their
+  cave's folder (`Maps/Madori/Cave/Cave003/Cave003_F00`, which also holds `ActorPlacementInfo` and
+  `ActorPlacedNum`), and the battles of both menus under `Maps/Madori/Ddb` (`DDB_AI001`). A challenge
+  is a one-floor cave: the twelve `CaveSP` scenes open `CaveNNN_F00_P` levels. New level uses the
+  same folders in the mod's content folder. A challenge's level is named without a floor, so it gets
+  no cave folder around it. Nothing finds a level by its folder, so levels made before stay in the
+  shared `Maps` or `Stages` folder.
 
 | Level | Game rule | Environment | Start |
 | --- | --- | --- | --- |
@@ -152,6 +160,13 @@ the glow source from its name and number.
   here.
 - Area001's controller also sets sun angle offsets (altitude -7, azimuth 29). Kadan's recipe doesn't
   copy them, so a new area's sun stands at a different angle.
+- **Lightmass.** A stock map's World Settings hold none of its Lightmass settings. Its day
+  environment's `EnvParamWorldSettings` section does, and the sections read all turn on ambient
+  occlusion and its material mask. Stock lightmaps have the mask, and the terrain master materials
+  read `PrecomputedAOMask`. A creator's own build makes the mask only when the persistent level's
+  World Settings turn both on, so New level and Set up level copy the section there and turn them
+  on, and export counts lightmaps without the mask. What a missing mask changes in the game is
+  **still unknown**.
 
 ### Traps that cook without an error
 

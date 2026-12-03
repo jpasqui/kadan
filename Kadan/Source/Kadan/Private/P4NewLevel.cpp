@@ -3,6 +3,7 @@
 #include "P4NewLevel.h"
 #include "P4DandoriStage.h"
 #include "P4ExportNavigation.h"
+#include "P4GameLighting.h"
 #include "P4GroundTypes.h"
 #include "P4KadanImport.h"
 #include "P4KadanPathDefaults.h"
@@ -335,6 +336,33 @@ void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Add
     Settings->PostEditChange();
 }
 
+// The Lightmass settings the game builds its own levels with, which the creator's own Build Lighting then uses: its
+// environment's, with ambient occlusion and its material mask, which the game's terrain materials read. Settings the
+// creator changed stay, with ambient occlusion and its mask turned on. A later change of the controller's environment
+// leaves them as they are, so the mask stays.
+void SetGameLightmass(UWorld* World, TArray<FString>& Added)
+{
+    AWorldSettings* Settings = World->GetWorldSettings();
+    const FProperty* Property = Settings ? FindFProperty<FProperty>(AWorldSettings::StaticClass(), TEXT("LightmassSettings")) : nullptr;
+    if (!Property)
+        return;
+    FLightmassWorldInfoSettings Lightmass = Settings->LightmassSettings;
+    FString From;
+    if (Property->Identical_InContainer(Settings, Settings->GetClass()->GetDefaultObject()))
+        P4GameLightmassSettings(World, Lightmass, From);
+    else if (Lightmass.bUseAmbientOcclusion && Lightmass.bGenerateAmbientOcclusionMaterialMask)
+        return;
+    else
+        P4UseGameAmbientOcclusion(Lightmass);
+    Settings->Modify();
+    Settings->LightmassSettings = Lightmass;
+    Settings->PostEditChange();
+    Added.Add(From.IsEmpty() ? FString(TEXT("World Settings: Lightmass ambient occlusion and its material mask"))
+                             : TEXT("World Settings: the game's Lightmass settings from ") + FPackageName::GetShortName(
+                                   FPackageName::ObjectPathToPackageName(From)) +
+            TEXT(", with ambient occlusion and its material mask"));
+}
+
 void BuildNavigation(UWorld* World, TArray<FString>& Added, TArray<FString>& Problems)
 {
     // The game's three navigation meshes, built in the level under the game's own navigation system. The game
@@ -347,21 +375,25 @@ void BuildNavigation(UWorld* World, TArray<FString>& Added, TArray<FString>& Pro
         Problems.Add(TEXT("The navigation was not built: ") + Error);
 }
 
-// The area numbers the mod's other areas are built for.
+// The area numbers the mod's other areas are built for: their forms' levels, and the area levels in any of the mod's
+// folders, the old shared Maps folder too, that no form names yet.
 std::vector<unsigned> TakenNumbers(const FString& PackageRoot)
 {
     std::vector<unsigned> Taken;
+    const auto Take = [&](const FString& Leaf)
+    {
+        if (const unsigned Area = NL::AreaOf(Utf8(Leaf)))
+            Taken.push_back(Area);
+    };
     IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
     TArray<FAssetData> Assets;
     Registry.GetAssetsByPath(FName(*PackageRoot), Assets, true);
     for (const FAssetData& Data : Assets)
-        if (Data.AssetClass == UP4NewArea::StaticClass()->GetFName())
+        if (Data.AssetClass == UWorld::StaticClass()->GetFName())
+            Take(Data.AssetName.ToString());
+        else if (Data.AssetClass == UP4NewArea::StaticClass()->GetFName())
             if (const UP4NewArea* Form = Cast<UP4NewArea>(Data.GetAsset()))
-            {
-                const FString Leaf = FPackageName::GetShortName(Form->Level.ToSoftObjectPath().GetLongPackageName());
-                if (Leaf.Len() == 9 && Leaf.StartsWith(TEXT("Area")) && Leaf.EndsWith(TEXT("_P")))
-                    Taken.push_back(unsigned(FCString::Atoi(*Leaf.Mid(4, 3))));
-            }
+                Take(FPackageName::GetShortName(Form->Level.ToSoftObjectPath().GetLongPackageName()));
     return Taken;
 }
 
@@ -513,6 +545,7 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
         Added.Add(TEXT("a starter floor"));
     if (!Recipe.WorldSettings.empty())
         SetWorldSettings(World, Recipe.WorldSettings, Added, Out.Problems);
+    SetGameLightmass(World, Added);
     if (Navigation)
         BuildNavigation(World, Added, Out.Problems);
     for (const FString& One : Added)
@@ -538,8 +571,8 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
 namespace
 {
 // What New level would make for the ID: each level's recipe and names, and the worlds in order. False, with what to
-// change in Error, when the ID or the number of floors cannot be used or one of the packages is there already.
-// Nothing is made or imported.
+// change in Error, when the ID or the number of floors cannot be used, or one of the packages is there already or
+// would have a path too long to save. Nothing is made or imported.
 bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
     std::vector<FPlannedLevel>& Planned, TArray<FString>& Worlds, FString& Error)
 {
@@ -563,8 +596,6 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
         Error = TEXT("A cave has from 1 to 16 floors.");
         return false;
     }
-    const bool Stage = !Cave && !NL::IsArea(CoreKind(Kind));
-    const FString Folder = Names.PackageRoot / (Stage ? TEXT("Stages") : TEXT("Maps"));
     const std::vector<unsigned> Taken = TakenNumbers(Names.PackageRoot);
     Planned.clear();
     Worlds.Reset();
@@ -575,7 +606,7 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
         FPlannedLevel One;
         unsigned Number = 0;
         NL::Refusal Why;
-        if (!NL::Plan(K, Utf8(Folder), Utf8(Id), Taken, One.Names, Number, Why, unsigned(Floor)))
+        if (!NL::Plan(K, Utf8(Names.PackageRoot), Utf8(Id), Taken, One.Names, Number, Why, unsigned(Floor)))
         {
             Error = Wide(Why.Message);
             return false;
@@ -589,11 +620,23 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
         Planned.push_back(std::move(One));
     }
     for (const FString& Package : Packages)
+    {
         if (FPackageName::DoesPackageExist(Package) || FindPackage(nullptr, *Package))
         {
             Error = Package + TEXT(" already exists. Choose another ID.");
             return false;
         }
+        // Each level is in folders of its own, as the game's are, so its files' paths are longer than its name. The
+        // longest is a level's lighting build data, which its first lighting build saves beside it.
+        const FString File = FPaths::ConvertRelativePathToFull(FPackageName::LongPackageNameToFilename(
+            Package + TEXT("_BuiltData"), FPackageName::GetAssetPackageExtension()));
+        if (File.Len() >= FPlatformMisc::GetMaxPathLength())
+        {
+            Error = FString::Printf(TEXT("A file of %s would have a path of %d characters, longer than Windows takes. Choose a shorter ID."),
+                *FPackageName::GetShortName(Package), File.Len());
+            return false;
+        }
+    }
     return true;
 }
 } // namespace
@@ -744,6 +787,7 @@ bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNav, FP4NewLevelRe
     }
     if (!Settings.empty())
         SetWorldSettings(World, Settings, Out.Added, Out.Problems);
+    SetGameLightmass(World, Out.Added);
     // The controller Set up added lights the level as the game does, with its own sun, sky light and fog. Lights the
     // level already had shine too, so the level is lit twice and looks washed out.
     if (Lacked.ContainsByPredicate([](const NL::Actor* Entry) { return Entry->Class == NL::kEnv; }))
@@ -832,7 +876,7 @@ public:
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
                 [
                     SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(
-                        ModIds.Num() ? TEXT("Kadan makes the level and its sublevels in the mod's folder, with the game's rule, base, captain, lighting, a starter floor and navigation, and the form that declares it.")
+                        ModIds.Num() ? TEXT("Kadan makes the level and its sublevels in the mod's Maps folder, in the folders where the game keeps its own levels of the kind, with the game's rule, base, captain, lighting, a starter floor and navigation, and the form that declares it.")
                                      : TEXT("Make a mod first, from Kadan > Mods and export.")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
@@ -952,7 +996,7 @@ private:
         Close();
         FString Text = TEXT("Created ") + FPackageName::GetShortName(Result.World) +
             (Result.Floors.Num() > 1 ? TEXT(" to ") + FPackageName::GetShortName(Result.Floors.Last()) : FString()) +
-            TEXT(".");
+            TEXT(" in ") + FPackageName::GetLongPackagePath(Result.Form.IsEmpty() ? Result.World : Result.Form) + TEXT(".");
         if (!Result.Form.IsEmpty())
             Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details. To ship the level, add ") +
                 FPackageName::GetShortName(Result.Form) + TEXT(" to the mod in Kadan > Mods and export.");

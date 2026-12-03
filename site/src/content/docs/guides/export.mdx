@@ -446,6 +446,12 @@ map's `_BuiltData` files. Your export bakes the lighting that your changes need 
 If your changes affect where Pikmin can walk, Kadan builds the map's navigation again and turns
 it into the game's navigation file, so Pikmin's routes go around your collision.
 
+A new area, cave or stage ships the lighting you built yourself, from Unreal's **Build** menu.
+The game's own lightmaps all have an ambient occlusion material mask. When some of a new level's
+lightmaps don't, the export result names the level and how many. Choose the level's kind under
+**Kadan > Set up level**, which turns the mask on in its World Settings, then build its lighting
+again and save. See [Lighting](/guides/create-a-map/#lighting).
+
 After you install your mod, check the lighting and Pikmin's routes in the game.
 
 ## What ships

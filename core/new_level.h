@@ -173,8 +173,9 @@ inline std::vector<std::string> Assets(const Recipe& R) {
 
 // The names of a new level. An area is named for its number (Area005_P, Area005_Ground); a stage for its ID
 // with a capital first letter (riverbank: Riverbank_P, Riverbank_Ground), and a cave's floor for the cave's and the
-// floor (grotto: Grotto_F00_P, Grotto_F00_Ground). Folder is a package path in the mod.
+// floor (grotto: Grotto_F00_P, Grotto_F00_Ground). Every path is a package path in the mod's content folder.
 struct Names {
+    std::string Folder;                               // the level's own folder (Folder below)
     std::string World;                                // package path of the persistent level
     std::vector<std::string> Sublevels;               // package paths, in the recipe's order
     std::string Form;                                 // package path of the form: NA_<id>, DS_<id> or NC_<id>
@@ -195,16 +196,47 @@ inline std::string Capital(const std::string& Id) {
     return Out;
 }
 
-// Taken holds the area numbers the mod's other areas are built for, so a new area gets the first free one. Floor is
-// a cave's floor, from 0 at the top.
-inline bool Plan(Kind K, const std::string& Folder, const std::string& Id, const std::vector<unsigned>& Taken,
+// The folder of a new level in the mod's content folder (Root), where the game keeps its own levels of the kind
+// (its 1.1.1 containers): each level in a folder named for it, with its sublevels in Sublevels there.
+//   area, with or without a night   Maps/Main/Area/Area005           Carrot4/Maps/Main/Area/Area001
+//   cave floor                      Maps/Madori/Cave/Grotto/Grotto_F00  Carrot4/Maps/Madori/Cave/Cave033/Cave033_F00
+//   Dandori Challenge               Maps/Madori/Cave/Riverbank       Carrot4/Maps/Madori/Cave/Cave003/Cave003_F00
+//   Dandori Battle, either menu     Maps/Madori/Ddb/Arena            Carrot4/Maps/Madori/Ddb/DDB_AI001
+// The game's challenges are one-floor caves (SD_CaveSP001_F00 opens Cave003_F00_P), but a stage's level is named
+// without a floor, so it has no cave's folder around it. Cave is a cave's name (Grotto); Base is the level's name
+// without _P. Levels made before this layout stay where they are: nothing finds a level by its folder.
+inline std::string Folder(Kind K, const std::string& Root, const std::string& Cave, const std::string& Base) {
+    if (IsArea(K)) return Root + "/Maps/Main/Area/" + Base;
+    if (IsCave(K)) return Root + "/Maps/Madori/Cave/" + Cave + "/" + Base;
+    if (K == Kind::Challenge) return Root + "/Maps/Madori/Cave/" + Base;
+    return Root + "/Maps/Madori/Ddb/" + Base;
+}
+// Where the form goes: beside the level, and for a cave beside its floors' folders.
+inline std::string FormFolder(Kind K, const std::string& Root, const std::string& Cave, const std::string& Base) {
+    return IsCave(K) ? Root + "/Maps/Madori/Cave/" + Cave : Folder(K, Root, Cave, Base);
+}
+
+// The area number a level of that name is built for (Area005_P: 5), or 0 when the name is no area's.
+inline unsigned AreaOf(const std::string& Leaf) {
+    if (Leaf.size() != 9 || Leaf.compare(0, 4, "Area") != 0 || Leaf.compare(7, 2, "_P") != 0) return 0;
+    unsigned Number = 0;
+    for (std::size_t At = 4; At < 7; ++At) {
+        if (Leaf[At] < '0' || Leaf[At] > '9') return 0;
+        Number = Number * 10 + unsigned(Leaf[At] - '0');
+    }
+    return Number;
+}
+
+// Root is the mod's content folder. Taken holds the area numbers the mod's other areas and area levels are built for,
+// so a new area gets the first free one. Floor is a cave's floor, from 0 at the top.
+inline bool Plan(Kind K, const std::string& Root, const std::string& Id, const std::vector<unsigned>& Taken,
     Names& Out, unsigned& Area, Refusal& E, unsigned Floor = 0) {
     E = {};
     Area = 0;
     if (!DandoriStage::Id(Id))
         return Fail(E, "level-id", "Give the level a short ID of lowercase letters and digits, such as riverbank.");
-    if (!Export::PackageName(Folder))
-        return Fail(E, "level-folder", "Choose a folder in the mod's content for the level.");
+    if (!Export::PackageName(Root))
+        return Fail(E, "level-folder", "The mod's content folder has no usable path.");
     Names N;
     if (Floor >= kMostFloors) return Fail(E, "level-floors", "A cave has from 1 to 16 floors.");
     if (IsArea(K)) {
@@ -219,12 +251,16 @@ inline bool Plan(Kind K, const std::string& Folder, const std::string& Id, const
             return Fail(E, "level-id", "Give the level a short ID of lowercase letters and digits, such as riverbank.");
         if (IsCave(K)) N.Base += std::string("_F") + char('0' + Floor / 10) + char('0' + Floor % 10);
     }
-    N.World = Folder + "/" + N.Base + "_P";
+    const std::string Named = Capital(Id);
+    N.Folder = Folder(K, Root, Named, N.Base);
+    N.World = N.Folder + "/" + N.Base + "_P";
     for (const std::string& Part : RecipeFor(K).Sublevels)
-        N.Sublevels.push_back(Folder + "/Sublevels/" + N.Base + "_" + Part);
-    N.Form = Folder + "/" + (IsArea(K) ? "NA_" : IsCave(K) ? "NC_" : "DS_") + DandoriStage::Leaf(Capital(Id));
-    for (const std::string& P : N.Sublevels)
-        if (!Export::PackageName(P)) return Fail(E, "level-folder", "Choose a folder in the mod's content for the level.");
+        N.Sublevels.push_back(N.Folder + "/Sublevels/" + N.Base + "_" + Part);
+    N.Form = FormFolder(K, Root, Named, N.Base) + "/" + (IsArea(K) ? "NA_" : IsCave(K) ? "NC_" : "DS_") + Named;
+    std::vector<std::string> All{N.World, N.Form};
+    All.insert(All.end(), N.Sublevels.begin(), N.Sublevels.end());
+    for (const std::string& P : All)
+        if (!Export::PackageName(P)) return Fail(E, "level-folder", "The mod's content folder has no usable path.");
     Out = std::move(N);
     return true;
 }

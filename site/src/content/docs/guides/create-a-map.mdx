@@ -42,8 +42,22 @@ ID, with underscores for the dots that Unreal doesn't allow in a folder name: `/
 
 </Steps>
 
-Kadan makes the level in your mod's folder and opens it. It has everything the game's own levels
-of that kind start with:
+Kadan makes the level in your mod's content folder and opens it. Each level gets a folder of its
+own, with its sublevels in a `Sublevels` folder inside, under the same folders as the game's own
+levels of the kind:
+
+| Kind | Folder in your mod's content folder | The game's own, for example |
+| --- | --- | --- |
+| New area, with or without a Night Expedition | `Maps/Main/Area/Area005` | `Carrot4/Maps/Main/Area/Area001` |
+| New cave | `Maps/Madori/Cave/Grotto`, with a folder for each floor such as `Grotto_F00` | `Carrot4/Maps/Madori/Cave/Cave033/Cave033_F00` |
+| Dandori Challenge | `Maps/Madori/Cave/Course` | `Carrot4/Maps/Madori/Cave/Cave003/Cave003_F00` |
+| Dandori Battle, in the hub or on the title screen | `Maps/Madori/Ddb/Course` | `Carrot4/Maps/Madori/Ddb/DDB_AI001` |
+
+The form goes beside the level, and a cave's beside its floors' folders. Levels made with an earlier
+version of Kadan stay where they are, and export as before: a level ships at its own path from any
+folder.
+
+The level has everything the game's own levels of that kind start with:
 
 - The persistent level and its `Ground`, `Objects` and `Player` sublevels, named the way the game
   needs. An area is named for its number, such as `Area005_P` and `Area005_Ground`. A stage is
@@ -133,9 +147,21 @@ first visit. Export tells you about both, and when an area has no base.
 
 ## Lighting
 
-Place the lights your map needs and configure its lighting in the persistent level's
-**World Settings**. Rebuild lighting from Unreal's **Build** menu, then save every level and its
-build data.
+New level gives the persistent level's **World Settings** the game's Lightmass settings: those of
+the environment in the environment controller's **Env Param Scene Day**, with **Use Ambient
+Occlusion** and **Generate Ambient Occlusion Material Mask** on. Every lightmap of the game's own
+levels has that mask, and the game's terrain materials read it. **Set up level** does the same for
+a level whose Lightmass settings are still Unreal's defaults. When you've changed them, it keeps
+your values and turns on only those two.
+
+The Lightmass settings stay when you choose another environment. To take the new environment's,
+reset the World Settings' **Lightmass Settings** to their defaults and choose **Set up level**
+again.
+
+Place the lights your map needs, then rebuild lighting from Unreal's **Build** menu and save every
+level and its build data. The game's settings are finer than Unreal's defaults, so a build can take
+much longer. Export tells you about a level whose lighting was built without the ambient occlusion
+mask. How a new level's lighting looks in the game hasn't been checked yet.
 
 ## Export
 
