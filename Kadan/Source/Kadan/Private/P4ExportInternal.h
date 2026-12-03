@@ -213,6 +213,7 @@ private:
     bool ReadLevelEdits();
     bool BuildPlacementLists();
     bool PreflightCreatorReferences();
+    bool TellMaterialsNotDrawn();
     bool PrepareWorkFolders();
     bool StageMaterials();
     bool BuildNavigation();

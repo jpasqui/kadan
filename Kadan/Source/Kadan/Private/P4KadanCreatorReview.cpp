@@ -15,6 +15,7 @@
 #include "P4PlacementExport.h"
 #include "P4ExportNavigation.h"
 #include "P4GameLighting.h"
+#include "P4MaterialNotDrawn.h"
 #include "P4TableExport.h"
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
@@ -65,6 +66,14 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
         return HaveNames && World &&
             (P4IsDandoriStageLevel(World, ModNames.PackageRoot) || P4IsNewAreaLevel(World, ModNames.PackageRoot) ||
                 P4IsNewCaveLevel(World, ModNames.PackageRoot));
+    };
+    // A mesh the game will not draw whole ships as it is, and the row of the creator's level or Blueprint says so.
+    const auto NotDrawnNote = [](UObject* Asset, const FP4ExportAvailability& Availability)
+    {
+        const bool Own = Availability.Route == EP4ExportAssetRoute::CreatorLevel ||
+            Availability.Route == EP4ExportAssetRoute::CreatorBlueprint;
+        const FString Note = Own ? FP4MaterialNotDrawn::ReviewNote(Asset) : FString();
+        return Note.IsEmpty() ? Note : TEXT(" ") + Note;
     };
     for (FP4ExportSelectionRow& Row : Result.Rows)
     {
@@ -127,6 +136,8 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
                     : FString(TEXT("Your new treasure or creature is declared in the manifest."));
             else
                 Why = Availability.Reason;
+            if (Why.IsEmpty() && !Row.Reason.IsEmpty())
+                Row.Reason += NotDrawnNote(Asset, Availability);
         }
         else if (Preview.TableEditCandidates.Contains(Row.Package))
         {
@@ -317,7 +328,7 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
         const FP4ExportAvailability Availability = P4ExportAssetAvailability(Asset, Mod);
         if (Availability.IsAvailable())
         {
-            Row.Reason = Availability.Reason;
+            Row.Reason = Availability.Reason + NotDrawnNote(Asset, Availability);
             ++Result.Ships;
         }
         else

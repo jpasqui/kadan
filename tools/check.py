@@ -28,7 +28,7 @@ CORE_TESTS = (
     'new_level_test.cpp',
     'cooked_name_sort_test.cpp', 'export_container_test.cpp', 'export_contract_test.cpp', 'export_package_test.cpp',
     'export_registry_test.cpp', 'game_builds_test.cpp', 'lighting_sun_test.cpp', 'lighting_registry_test.cpp',
-    'material_source_complements_test.cpp', 'material_source_runtime_textures_test.cpp',
+    'material_not_drawn_test.cpp', 'material_source_complements_test.cpp', 'material_source_runtime_textures_test.cpp',
     'material_source_shadow_dispatch_test.cpp', 'material_source_shadow_factor_test.cpp',
     'material_source_shadow_span_test.cpp', 'mesh_collision_fidelity_test.cpp', 'mesh_nav_collision_test.cpp',
     'native_custom_backend_archive_test.cpp', 'navigation_boundary_test.cpp', 'navigation_cook_test.cpp',

@@ -95,6 +95,7 @@ core/material_forward_lighting.h
 core/material_fully_rough.h
 core/material_game_reads.h
 core/material_graph.h
+core/material_not_drawn.h
 core/material_instance_binding_comparison.h
 core/material_graph_canon.h
 core/material_graph_canon_game.h

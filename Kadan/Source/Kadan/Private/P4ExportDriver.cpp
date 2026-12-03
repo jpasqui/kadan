@@ -6,6 +6,7 @@
 #include "P4KadanImport.h"
 #include "P4KadanSourceCatalog.h"
 #include "P4GameMaterialUsage.h"
+#include "P4MaterialNotDrawn.h"
 #include "P4CreatorSurfaceAdvice.h"
 #include "P4BuildObjectPreview.h"
 #include "P4GateWallPreview.h"
@@ -34,7 +35,8 @@ bool FP4ExportRun::Execute()
     using FStep = bool (FP4ExportRun::*)();
     static const FStep Steps[] = {&FP4ExportRun::Review, &FP4ExportRun::ReadDeclarations, &FP4ExportRun::ReadLevelEdits,
         &FP4ExportRun::BuildPlacementLists, &FP4ExportRun::BuildDestinations,
-        &FP4ExportRun::PreflightCreatorReferences, &FP4ExportRun::PrepareWorkFolders,
+        &FP4ExportRun::PreflightCreatorReferences, &FP4ExportRun::TellMaterialsNotDrawn,
+        &FP4ExportRun::PrepareWorkFolders,
         &FP4ExportRun::StageMaterials, &FP4ExportRun::BuildNavigation, &FP4ExportRun::ChooseLightingMap,
         &FP4ExportRun::TellGameMaterialUsage, &FP4ExportRun::ExportAddedLevels, &FP4ExportRun::BuildLighting,
         &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookDestinations, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
@@ -596,6 +598,41 @@ bool FP4ExportRun::PreflightCreatorReferences()
                 TEXT(" is a level of your own, and nothing in the mod tells the game how to open it. For a new area, ")
                 TEXT("cave or Dandori stage, add its form (New area, New cave or Dandori stage) to the mod. To have ")
                 TEXT("one of the game's maps load it as a sublevel, open that game map and export again."));
+    return true;
+}
+
+bool FP4ExportRun::TellMaterialsNotDrawn()
+{
+    // Such a mesh ships as it is: the game leaves those sections out by its own rule, as it would for its own meshes.
+    // The list of what ships said what the editor's copy of each material says. This reads the game's own materials
+    // from its cooked packages, which is what the game draws.
+    FP4KadanImportSettings Containers;
+    Containers.GameFolder = Request.ExtractedGameDirectory;
+    Containers.GamePaks = Request.GamePaksDirectory;
+    Containers.Retoc = Request.Tools.Retoc;
+    FP4MaterialNotDrawn NotDrawn(Containers, Inventory);
+    TArray<FString> Issues;
+    for (const FString& Package : Own)
+    {
+        UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        UWorld* World = Cast<UWorld>(Asset);
+        UBlueprint* Blueprint = Cast<UBlueprint>(Asset);
+        if (!World && !Blueprint)
+            continue;
+        // Not a preview's copy of a game map, nor an edited game Blueprint, which ships the game's own components.
+        const EP4ExportAssetRoute Route = P4ExportAssetAvailability(Asset, Request.Mod).Route;
+        if (World && Route == EP4ExportAssetRoute::CreatorLevel)
+            NotDrawn.LevelIssues(World, FPackageName::GetShortName(Package), Issues);
+        else if (Blueprint && Route == EP4ExportAssetRoute::CreatorBlueprint)
+            NotDrawn.BlueprintIssues(Blueprint, FPackageName::GetShortName(Package), Issues);
+    }
+    for (const FLevelEdit& Edit : Edits)
+        for (const FString& Name : Edit.Added)
+            if (AActor* Actor = FindObject<AActor>(Edit.World->PersistentLevel, *Name))
+                NotDrawn.ActorIssues(Actor, FPackageName::GetShortName(Actor->GetOutermost()->GetName()), Issues);
+    Issues.Sort();
+    for (const FString& Issue : Issues)
+        Result.Told.AddUnique(Issue);
     return true;
 }
 

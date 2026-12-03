@@ -147,6 +147,12 @@ collections.
     and post process materials. The game binds the scene only for those, so opaque and masked
     surfaces, UI, decal, light function, and volume materials can't read it. A material
     instance's blend mode counts.
+- When one LOD of a static mesh has a material whose draw order is GroundSoft, the game draws
+  only that LOD's GroundSoft materials. The game's plain ground instances, such as
+  `MI_stg_Area003_G_Ground60`, are GroundSoft, and their `_SoftOff`, `_LOD1` and `_LOD2` copies
+  aren't. Use one kind for the whole LOD, or put the others on a mesh of their own. Kadan ships a
+  mesh of yours that mixes them as it is and names it in the export's notes. **What ships** names
+  it too, on the row of your own level or Blueprint.
 
 The [material coverage table](https://github.com/jpasqui/kadan/blob/main/docs/MATERIAL_COVERAGE.md)
 gives each material feature one status: seen working in the game, drawing with its own effect
