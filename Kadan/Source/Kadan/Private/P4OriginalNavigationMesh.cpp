@@ -351,6 +351,21 @@ void P4GiveNavigationBoundsForSave(UWorld* World, bool Saving)
     }
 }
 
+bool P4CopyNavigationTiles(const ARecastNavMesh* From, ARecastNavMesh& To)
+{
+    const dtNavMesh* Detour = From ? From->GetRecastMesh() : nullptr;
+    if (!Detour || From->SupportsRuntimeGeneration() || To.SupportsRuntimeGeneration())
+        return false;
+    const int32 Tiles = AllTiles(*Detour).Num();
+    const TArray<uint8> Bytes = MeshInOrder(*Detour, NAVMESHVER_LATEST, AllTiles(*Detour));
+    FMemoryReader Reader(Bytes, true);
+    FNavigationMeshAccess::Load(To, Reader, NAVMESHVER_LATEST);
+#if !UE_BUILD_SHIPPING
+    To.RequestDrawingUpdate();
+#endif
+    return !Reader.IsError() && To.GetRecastMesh() && AllTiles(*To.GetRecastMesh()).Num() == Tiles;
+}
+
 bool P4CookNavigationMeshesAsCommandlet(
     UPackage* Package, std::vector<uint8>& Header, std::vector<uint8>& Body, FString& Error)
 {

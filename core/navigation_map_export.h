@@ -18,6 +18,8 @@ struct MapExportInput {
     bool HasHeroBake=false;
     std::vector<BakedActor> HeroBakes;
     bool CarryStockLinks=true;        // carry the game's jump/drop links over (mapkit.convert does)
+    // A carried link the bake has already gives that link the game's values instead of being added again (Convert).
+    bool MatchBakedLinks=false;
 };
 struct ActorReport {
     std::string Actor, Source, Reason;  // Source: the bake used. Reason: why the actor was kept.
@@ -144,7 +146,9 @@ inline bool ExportMap(const MapExportInput& In, MapExport& Out, Problem& Error) 
             continue;
         }
         BuiltMesh Result; ConversionReport Report; std::string Code;
-        if (!Convert(Game.Mesh,Bake.Mesh,Result,Code,Report,In.CarryStockLinks)) { Error={Code,""}; return false; }
+        if (!Convert(Game.Mesh,Bake.Mesh,Result,Code,Report,In.CarryStockLinks,In.MatchBakedLinks)) {
+            Error={Code,""}; return false;
+        }
         Row.Replaced=true; Row.Source=Bake.Name; Row.Tiles=Result.Tiles.size();
         for (const auto& T:Result.Tiles) Row.Polygons+=T.Polys.size();
         Row.LinksAdded=Report.LinksAdded; Row.LinksSkipped=std::move(Report.LinksSkipped);

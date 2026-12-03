@@ -3,6 +3,7 @@
 #include "P4GameNames.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/build_wall.h"
+#include "P4MapKitCore/geyser_link.h"
 #include "AI/Navigation/NavLinkDefinition.h"
 #include "AI/NavigationSystemBase.h"
 #include "Components/ChildActorComponent.h"
@@ -18,12 +19,14 @@
 #include "GameFramework/Actor.h"
 #include "Misc/ScopeExit.h"
 #include "NavAreas/NavArea.h"
+#include "NavLinkComponent.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
 namespace
 {
 namespace B = P4MapKit::BuildWall;
+namespace G = P4MapKit::Geyser;
 
 // What the map holds of a component of the wall the preview moves or stretches.
 struct FOwn
@@ -37,7 +40,7 @@ struct FBuildPreview
     // By component name: construction makes a wall's components again, and the map's values stay the ones read
     // before the preview first changed them.
     TMap<FName, FOwn> Own;
-    // By child actor component name: the first link of a wall's link proxy as the map has it.
+    // By child actor component name: the first link of a wall's or a geyser's link proxy as the map has it.
     TMap<FName, FNavigationLink> OwnLinks;
     TArray<TWeakObjectPtr<UStaticMeshComponent>> Pieces;
     TMap<TWeakObjectPtr<USceneComponent>, bool> Visibility;
@@ -92,6 +95,23 @@ UActorComponent* BuildAI(const AActor* Actor)
             DerivesNative(Component->GetClass(), TEXT("PieceStationAIComponent"))))
             return Component;
     return nullptr;
+}
+
+// A geyser is no build object, but the game's editor saved its link where the preview puts it (core/geyser_link.h).
+UActorComponent* GeyserAI(const AActor* Actor)
+{
+    if (!Actor)
+        return nullptr;
+    for (UActorComponent* Component : Actor->GetComponents())
+        if (Component && DerivesNative(Component->GetClass(), TEXT("GeyserAIComponent")))
+            return Component;
+    return nullptr;
+}
+
+UActorComponent* PreviewAI(const AActor* Actor)
+{
+    UActorComponent* AI = BuildAI(Actor);
+    return AI ? AI : GeyserAI(Actor);
 }
 
 int32 Int(const UObject* Object, const TCHAR* Name, int32 Default = 0)
@@ -483,6 +503,52 @@ void PlaceClimbLinks(AActor* Wall, UActorComponent* AI, int32 Need, FBuildPrevie
     }
 }
 
+G::Frame FrameOf(const FTransform& Transform)
+{
+    const FVector At = Transform.GetTranslation(), Scale = Transform.GetScale3D();
+    const FQuat Turn = Transform.GetRotation();
+    return {{At.X, At.Y, At.Z}, {Turn.X, Turn.Y, Turn.Z, Turn.W}, {Scale.X, Scale.Y, Scale.Z}};
+}
+
+// The geyser's proxy link from the proxy to the landing of the geyser's first NavLink component. A geyser with no such
+// landing, or with no single proxy to give it to, keeps the map's link.
+bool ShowGeyser(AActor* Geyser, FBuildPreview& State)
+{
+    const UNavLinkComponent* NavLink = Geyser->FindComponentByClass<UNavLinkComponent>();
+    if (!NavLink || !NavLink->Links.Num())
+        return false;
+    UChildActorComponent* Holder = nullptr;
+    AActor* Proxy = nullptr;
+    FNavigationLink* Found = nullptr;
+    TInlineComponentArray<UChildActorComponent*> Children(Geyser);
+    for (UChildActorComponent* Child : Children)
+    {
+        AActor* Each = nullptr;
+        if (FNavigationLink* Link = ProxyLink(Child, Each))
+        {
+            if (Found)
+                return false;
+            Holder = Child;
+            Proxy = Each;
+            Found = Link;
+        }
+    }
+    if (!Found)
+        return false;
+    if (!State.OwnLinks.Contains(Holder->GetFName()))
+        State.OwnLinks.Add(Holder->GetFName(), *Found);
+    const FVector Landing = NavLink->Links[0].Right;
+    const G::Link Ends = G::ProxyLink(
+        FrameOf(NavLink->GetComponentTransform()), {Landing.X, Landing.Y, Landing.Z}, FrameOf(Proxy->GetActorTransform()));
+    const FVector From(Ends.Left.X, Ends.Left.Y, Ends.Left.Z), To(Ends.Right.X, Ends.Right.Y, Ends.Right.Z);
+    if (Found->Left.Equals(From, 0.001f) && Found->Right.Equals(To, 0.001f))
+        return true;
+    Found->Left = From;
+    Found->Right = To;
+    LinkChanged(Proxy);
+    return true;
+}
+
 void ShowWall(AActor* Wall, UActorComponent* AI, FBuildPreview& State)
 {
     const int32 Need = Int(AI, TEXT("NeedColumnNum"));
@@ -550,7 +616,7 @@ void ShowWall(AActor* Wall, UActorComponent* AI, FBuildPreview& State)
 
 bool Show(AActor* Actor, FBuildPreview& State)
 {
-    UActorComponent* AI = BuildAI(Actor);
+    UActorComponent* AI = PreviewAI(Actor);
     if (!AI)
     {
         Restore(Actor, State);
@@ -565,6 +631,8 @@ bool Show(AActor* Actor, FBuildPreview& State)
         bShown = ShowValve(Actor, State);
     else if (DerivesNative(Class, TEXT("PieceStationAIComponent")))
         bShown = ShowPieceStation(Actor, AI, State);
+    else if (DerivesNative(Class, TEXT("GeyserAIComponent")))
+        bShown = ShowGeyser(Actor, State);
     else
         ShowWall(Actor, AI, State);
     if (!bShown)
@@ -579,7 +647,7 @@ AActor* BuildObjectOf(UObject* Object)
     if (!Actor)
         if (UActorComponent* Component = Cast<UActorComponent>(Object))
             Actor = Component->GetOwner();
-    return P4IsPreviewBuildObject(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
+    return PreviewAI(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
 }
 
 void TakeOut(UObject* Object)
@@ -615,7 +683,7 @@ bool P4IsPreviewBuildObject(const AActor* Actor)
 
 bool P4ApplyBuildObjectPreview(AActor* Wall)
 {
-    if (!IsValid(Wall) || !P4IsPreviewBuildObject(Wall) || P4NativePreviewsSuspended() || Wall->IsTemplate())
+    if (!IsValid(Wall) || !PreviewAI(Wall) || P4NativePreviewsSuspended() || Wall->IsTemplate())
         return false;
     UWorld* World = Wall->GetWorld();
     if (!World || World->WorldType != EWorldType::Editor)
@@ -645,7 +713,7 @@ int32 P4ApplyBuildObjectPreviews(UWorld* World)
     for (ULevel* Level : World->GetLevels())
         if (Level)
             for (AActor* Actor : Level->Actors)
-                Shown += P4IsPreviewBuildObject(Actor) && P4ApplyBuildObjectPreview(Actor);
+                Shown += PreviewAI(Actor) && P4ApplyBuildObjectPreview(Actor);
     return Shown;
 }
 

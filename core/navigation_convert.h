@@ -116,6 +116,34 @@ inline int Fallback(const std::string& Name) {
         {"NavArea_Water",5},{"NavArea_WaterSurface",16385}};
     const auto I=Flags.find(Name); return I==Flags.end() ? -1 : I->second;
 }
+// The bake's own link (one of the first Baked[I] links of tile I, not Taken yet) that is the game's link C: the same
+// direction, and each end within the reach Detour joins C's end to the ground with (its radius across, its height up
+// and down). The nearest one, as {tile, link}; {SIZE_MAX, SIZE_MAX} when there is none.
+inline std::pair<std::size_t,std::size_t> Matching(const BuiltMesh& M, const std::vector<std::size_t>& Baked,
+    const std::vector<std::vector<bool>>& Taken, const PointLink& C) {
+    std::pair<std::size_t,std::size_t> Best{SIZE_MAX,SIZE_MAX};
+    double Distance=std::numeric_limits<double>::infinity();
+    for (auto I:TilesAt(M,{{C.Pos[0],C.Pos[1],C.Pos[2]}})) {
+        const auto& T=M.Tiles[I];
+        for (std::size_t J=0; J<Baked.at(I) && J<T.PointLinks.size(); ++J) {
+            const auto& L=T.PointLinks[J];
+            if (Taken.at(I).at(J) || (L.Flags&0xc0)!=(C.Flags&0xc0)) continue;
+            double Sum=0; bool Near=true;
+            for (std::size_t End=0; End<6 && Near; End+=3) {
+                const double Dx=double(L.Pos[End])-C.Pos[End], Dy=double(L.Pos[End+1])-C.Pos[End+1],
+                    Dz=double(L.Pos[End+2])-C.Pos[End+2];
+                Near=std::hypot(Dx,Dz)<=C.Radius && std::abs(Dy)<=C.Height;
+                Sum+=Dx*Dx+Dy*Dy+Dz*Dz;
+            }
+            if (Near && Sum<Distance) { Distance=Sum; Best={I,J}; }
+        }
+    }
+    return Best;
+}
+// The bake's link L takes the game's link C, whose polygon is Source: its area, flags and user id. Its ends stay.
+inline void Adopt(BuiltTile& T, PointLink& L, const PointLink& C, const Poly& Source) {
+    auto& P=T.Polys.at(L.Polygon); P.Area=Source.Area; P.Flags=Source.Flags; L.UserId=C.UserId;
+}
 inline std::string Insert(BuiltMesh& M, PointLink C, const Poly& Source) {
     DVec A{{C.Pos[0],C.Pos[1],C.Pos[2]}}, B{{C.Pos[3],C.Pos[4],C.Pos[5]}};
     if (!(C.Radius>0 && C.Radius<=10000 && C.Height>=0 && C.Height<=10000)) return "link-radius-or-height";
@@ -146,8 +174,10 @@ inline std::string Insert(BuiltMesh& M, PointLink C, const Poly& Source) {
 // Target supplies original settings, SupportedAreas and stock polygons/links.
 // Bake supplies editor-built tiles and its SupportedAreas. Output is transactional.
 // The editor has already applied modifier volumes (mapkit.convert uses paint=False).
+// With MatchBakedLinks (mapkit.convert has no such step), a carried link that the bake has already (Matching) is not
+// added again: the bake's link takes the game's area, flags and user id instead.
 inline bool Convert(const BuiltMesh& Target, const BuiltMesh& Bake, BuiltMesh& Out,
-    std::string& Error, ConversionReport& Report, bool CarryStockLinks=true) {
+    std::string& Error, ConversionReport& Report, bool CarryStockLinks=true, bool MatchBakedLinks=false) {
     const auto& G=Target.Settings; const auto& B=Bake.Settings;
     if (G.Origin!=B.Origin || G.TileWidth!=B.TileWidth || G.TileHeight!=B.TileHeight ||
         G.MaxTiles!=B.MaxTiles || G.MaxPolys!=B.MaxPolys || Target.Tiles.empty() || Bake.Tiles.empty()) {
@@ -189,11 +219,21 @@ inline bool Convert(const BuiltMesh& Target, const BuiltMesh& Bake, BuiltMesh& O
         const auto Bits=[](float V) { std::uint32_t B=0; std::memcpy(&B,&V,4); return B; };
         using Key=std::tuple<std::array<std::uint32_t,6>,std::uint32_t,std::uint32_t,unsigned,unsigned,unsigned,unsigned>;
         std::set<Key> Seen;
+        std::vector<std::size_t> Baked; std::vector<std::vector<bool>> Taken;
+        for (const auto& T:Result.Tiles) { Baked.push_back(T.PointLinks.size()); Taken.emplace_back(T.PointLinks.size(),false); }
         for (const auto& T:Target.Tiles) for (const auto& C:T.PointLinks) {
             const auto& P=T.Polys.at(C.Polygon);
             std::array<std::uint32_t,6> Pos{};
             for (std::size_t I=0; I<6; ++I) Pos[I]=Bits(C.Pos[I]);
             if (!Seen.emplace(Pos,Bits(C.Radius),Bits(C.Height),C.Flags&0xc0,C.UserId,P.Flags,P.Area).second) continue;
+            if (MatchBakedLinks) {
+                const auto At=ConvertDetail::Matching(Result,Baked,Taken,C);
+                if (At.first!=SIZE_MAX) {
+                    auto& Tile=Result.Tiles[At.first];
+                    ConvertDetail::Adopt(Tile,Tile.PointLinks[At.second],C,P);
+                    Taken[At.first][At.second]=true; ++Prepared.LinksAdded; continue;
+                }
+            }
             const auto Why=ConvertDetail::Insert(Result,C,P);
             if (Why.empty()) ++Prepared.LinksAdded; else Prepared.LinksSkipped.push_back(Why);
         }

@@ -20,9 +20,9 @@ These facts come from 128 cooked 1.1.1 maps: areas, cave floors and stages.
   the agents while it builds, then uses the game's values while it cooks.
 
 Build with the placed objects in the scene, because each one marks the ground under it. The
-editor's object previews must be on too: they set a gate's length and a wall's height and links.
-Turn them off before comparing an import with the game's file, or the preview links look like
-changes.
+editor's object previews must be on too: they set a gate's length, a wall's height and links, and
+a geyser's link. Turn them off before comparing an import with the game's file, or the preview
+links look like changes.
 
 ## Polygon flags
 
@@ -55,6 +55,25 @@ the preview must do the same before the build. With the class's default ends, a 
 no path up it on 1.1.1. With the correct ends, the captain and Pikmin could climb it on 1.1.1 and
 2.0.0.
 
+A geyser has two links in the game's navigation: the first point link of its `CarrotNavLinkProxy`
+child, and the first link of its NavLink component, which ends where the geyser lands. In
+Cave011_F00 both are `NavArea_Work` (read from the game's navigation by the geyser editor test; the
+version of its game files isn't recorded). The proxy class's link is 50 cm long. The game's levels
+have it from the proxy to the landing: all 38 of their geysers, read from the cooked maps (game
+version not recorded). A geyser Kadan imported (Cave011_F00), added or copied has the class's link,
+so the preview puts it at the landing (`core/geyser_link.h`).
+
+In Kadan's test project the proxy class's link is `NavArea_Default`, where the game's class has
+`NavArea_Work` (1.1.1, cooked Blueprint); why isn't known. A geyser added to a stock map gets that
+link and no NavLink link, since the stock bake leaves the geyser out as gameplay. Whether Pikmin use
+these links, or need `NavArea_Work`, hasn't been checked in the game.
+
+Export builds every stock map, and each level of the mod's own that isn't open, in a copy
+(`FP4ExportNavigationWorld`). A copy makes its child actors again from their templates, and so does
+a sublevel that is hidden and shown again, so the link proxies there have their class's links. The
+previews run in the copy before each build, and are forgotten with it. A level that isn't open then
+holds the copy's tiles, which its cook writes.
+
 On the test ledge, Pikmin lifted a treasure but didn't carry it down. They did the same at Area001's
 own wall, so this isn't an export fault.
 
@@ -72,3 +91,7 @@ game's levels do.
   areas are matched by class name.
 - Don't export `dtLink` data. The game makes those links again when it adds each tile. This is
   separate from the game's jump and drop links, which `CarryStockLinks` copies.
+- The game's own walls and geysers have their links in the bake and in the game's navigation. A
+  carried link with both ends within its reach of a baked one gives that one its area, flags and id
+  instead of being added again (`MatchBakedLinks`; mapkit.convert adds it twice). A stock object
+  that was moved still gets its old link from the game's navigation.

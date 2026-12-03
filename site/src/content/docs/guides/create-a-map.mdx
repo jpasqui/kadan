@@ -96,9 +96,9 @@ meshes as references, or import meshes of your own into your mod's folder. Check
 [Assets and replacements](/guides/export/#assets) for the source-content rules.
 
 Give the ground and obstacles the collision they need, and keep the navigation bounds over the
-ground the player and Pikmin walk on. Export builds the navigation again for the level you have
-open, with its gates and other objects in place, and tells you how much ground each of the three
-sizes has. **Kadan > Set up level** builds it too.
+ground the player and Pikmin walk on. Export builds the navigation again for each level it ships,
+open or not, with its gates and other objects in place, and tells you how much ground each of the
+three sizes has. **Kadan > Set up level** builds it too.
 
 Let the walls on both sides of a gate reach past its pillars. A gate marks only its own wall as blocked,
 so a gap beside a pillar is a way around it for Pikmin, who then walk into the pillar.
@@ -108,6 +108,9 @@ the wall to 80 cm behind it at its top. Kadan places them for the wall's height.
 can stand on at both ends: the ledge behind a wall is about level with the wall's top, 37.5 cm plus
 40 cm for each column above the wall's foot. Build the navigation again after you change a wall's
 height.
+
+A geyser lands where the first link of its NavLink component ends. Kadan puts the geyser's own
+navigation link there, as the game's geysers have it, and moves it when you change that end.
 Pikmin don't carry a load down a wall, as in the game's own areas, so give carriers another way.
 
 The game only uses navigation built for its own three sizes. A level whose navigation Unreal built
