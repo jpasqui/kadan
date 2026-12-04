@@ -334,6 +334,22 @@ void P4RememberNativePreviewValue(UObject* Object, FProperty* Property)
     Remembered().Add(MoveTemp(Value));
 }
 
+void P4RestoreNativePreviewValue(UObject* Object, FProperty* Property)
+{
+    const int32 Index = Remembered().IndexOfByPredicate([&](const FRemembered& Value)
+        { return Value.Object.Get() == Object && Value.Property == Property && !Value.Exchange; });
+    if (!Object || !Property || Index == INDEX_NONE)
+        return;
+    // While previews are suspended the value is the map's own already.
+    if (!SuspendDepth)
+    {
+        const bool WasDirty = Object->GetOutermost()->IsDirty();
+        Swap(Remembered()[Index]);
+        Object->GetOutermost()->SetDirtyFlag(WasDirty);
+    }
+    Remembered().RemoveAt(Index);
+}
+
 void P4RememberNativePreviewExchange(UObject* Object, FName Key, TFunction<void()> Exchange)
 {
     if (!Object || !Exchange || Remembered().ContainsByPredicate([&](const FRemembered& Value)

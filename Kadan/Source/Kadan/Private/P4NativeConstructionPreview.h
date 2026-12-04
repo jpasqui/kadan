@@ -27,8 +27,16 @@ KADAN_API int32 P4ApplyNavigationPreviews(UWorld*);
 KADAN_API void P4ForgetNativePreviews(const UWorld*);
 // The environment controllers' step of the same (P4NativeEnvironmentRecord.inl); part of the call above.
 KADAN_API int32 P4ApplyNativeEnvironmentPreviews(UWorld*);
+// The same step again from the map's own values, for a controller whose environment changed: a value the new
+// environment does not give is the map's again, not the last environment's.
+KADAN_API int32 P4RefreshNativeEnvironmentPreviews(UWorld*);
+// Whether a change of this object changes what an environment controller shows: a controller, or one of the game's
+// environments or their sections.
+KADAN_API bool P4IsNativeEnvironmentSource(const UObject* Object);
 // Before a preview changes a saved value: the map's own value is kept, once per object and property.
 KADAN_API void P4RememberNativePreviewValue(UObject* Object, FProperty* Property);
+// The map's own value is put back and no longer kept, so a preview can be applied to it afresh.
+KADAN_API void P4RestoreNativePreviewValue(UObject* Object, FProperty* Property);
 // The same for a value a property copy cannot hold: Exchange swaps the map's own value and the preview's each time it
 // is called. Once per object and key.
 KADAN_API void P4RememberNativePreviewExchange(UObject* Object, FName Key, TFunction<void()> Exchange);
