@@ -40,6 +40,12 @@ int main() {
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
     CHECK(Battle.WorldSettings[0].second == "YYB2");
+    // Each team's camp has its own number, as in the game's battles: the second team's is 1, the first keeps the
+    // class's 0.
+    for (const Actor& A : Battle.Actors)
+        if (A.Class == kOnionCamp)
+            CHECK(A.X < 0 ? A.Properties.empty()
+                          : A.Properties == (std::vector<std::pair<std::string, std::string>>{{"AreaBaseCamp.BaseCampId", "1"}}));
     // The base stands on the starter floor, whose top is kGround: a camp's own ground is at its origin, and the
     // captain starts 10 cm above the camp. With the heights of the game's own level the base hung 50 cm above it.
     for (Kind K : {Kind::Area, Kind::Challenge, Kind::HubBattle, Kind::TitleBattle, Kind::NightArea, Kind::CaveFloor,
@@ -88,39 +94,62 @@ int main() {
     CHECK(Assets(Battle).size() == 2 && Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright");
     CHECK(NamesObject("/Game/Carrot4/A.A") && !NamesObject("Poko2") && !NamesObject("(bSuckWasurena=True)"));
 
-    // Names.
+    // Names, in the game's folders for each kind: an area as Carrot4/Maps/Main/Area/Area001/Area001_P, with its
+    // sublevels in Sublevels beside it.
+    const std::string Root = "/Game/Mods/example_course";
     Names N;
     unsigned Number = 0;
     Refusal E;
-    CHECK(Plan(Kind::Area, "/Game/Mods/example_course/Maps", "course", {}, N, Number, E));
-    CHECK(Number == 5 && N.World == "/Game/Mods/example_course/Maps/Area005_P" && N.Base == "Area005");
-    CHECK(N.Sublevels.size() == 3 && N.Sublevels[0] == "/Game/Mods/example_course/Maps/Sublevels/Area005_Ground");
-    CHECK(N.Form == "/Game/Mods/example_course/Maps/NA_Course");
-    CHECK(Plan(Kind::Area, "/Game/Mods/example_course/Maps", "garden", {5, 7}, N, Number, E) && Number == 8 &&
-          N.Base == "Area008");
-    CHECK(Plan(Kind::Area, "/Game/Mods/example_course/Maps", "x", {5, 7, 8, 9}, N, Number, E) && Number == 13);
+    CHECK(Plan(Kind::Area, Root, "course", {}, N, Number, E));
+    CHECK(Number == 5 && N.Base == "Area005" && N.Folder == Root + "/Maps/Main/Area/Area005");
+    CHECK(N.World == Root + "/Maps/Main/Area/Area005/Area005_P");
+    CHECK(N.Sublevels.size() == 3 && N.Sublevels[0] == Root + "/Maps/Main/Area/Area005/Sublevels/Area005_Ground");
+    CHECK(N.Form == Root + "/Maps/Main/Area/Area005/NA_Course");
+    CHECK(Plan(Kind::Area, Root, "garden", {5, 7}, N, Number, E) && Number == 8 && N.Base == "Area008" &&
+          N.World == Root + "/Maps/Main/Area/Area008/Area008_P");
+    CHECK(Plan(Kind::Area, Root, "x", {5, 7, 8, 9}, N, Number, E) && Number == 13);
     std::vector<unsigned> All{5, 7, 8, 9};
     for (unsigned I = 13; I <= 31; ++I) All.push_back(I);
-    CHECK(!Plan(Kind::Area, "/Game/Mods/example_course/Maps", "x", All, N, Number, E) && E.Code == "level-area-number");
-    CHECK(Plan(Kind::Challenge, "/Game/Mods/example_course/Stages", "river_bank", {}, N, Number, E));
-    CHECK(N.World == "/Game/Mods/example_course/Stages/RiverBank_P" && N.Base == "RiverBank" && Number == 0);
-    CHECK(N.Sublevels[2] == "/Game/Mods/example_course/Stages/Sublevels/RiverBank_Player");
-    CHECK(N.Form == "/Game/Mods/example_course/Stages/DS_RiverBank");
+    CHECK(!Plan(Kind::Area, Root, "x", All, N, Number, E) && E.Code == "level-area-number");
+    CHECK(Plan(Kind::NightArea, Root, "dusk", {5}, N, Number, E) && Number == 7);
+    CHECK(N.Sublevels[3] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Night" &&
+          N.Form == Root + "/Maps/Main/Area/Area007/NA_Dusk");
+    // The area numbers of levels already in the mod, by their names.
+    CHECK(AreaOf("Area005_P") == 5 && AreaOf("Area031_P") == 31 && AreaOf("Area5_P") == 0 && AreaOf("Area005") == 0 &&
+          AreaOf("AreaX05_P") == 0 && AreaOf("Grotto_F00_P") == 0 && AreaOf("Area005_Ground") == 0);
+    // A Dandori Challenge where the game keeps its challenges, among the caves (Cave003/Cave003_F00/Cave003_F00_P is
+    // the Dandori Day Care), in a folder of its own.
+    CHECK(Plan(Kind::Challenge, Root, "river_bank", {}, N, Number, E));
+    CHECK(N.Base == "RiverBank" && Number == 0 && N.Folder == Root + "/Maps/Madori/Cave/RiverBank");
+    CHECK(N.World == Root + "/Maps/Madori/Cave/RiverBank/RiverBank_P");
+    CHECK(N.Sublevels[2] == Root + "/Maps/Madori/Cave/RiverBank/Sublevels/RiverBank_Player");
+    CHECK(N.Form == Root + "/Maps/Madori/Cave/RiverBank/DS_RiverBank");
     // The sublevel names pass the stage's own rule: each contains the level's name without _P.
     for (const std::string& S : N.Sublevels) CHECK(P4MapKit::DandoriStage::Contains(P4MapKit::DandoriStage::Leaf(S), N.Base));
-    CHECK(!Plan(Kind::Challenge, "/Game/Mods/example_course/Stages", "River Bank", {}, N, Number, E) && E.Code == "level-id");
+    CHECK(!Plan(Kind::Challenge, Root, "River Bank", {}, N, Number, E) && E.Code == "level-id");
     CHECK(!Plan(Kind::Challenge, "", "riverbank", {}, N, Number, E) && E.Code == "level-folder");
-    CHECK(Plan(Kind::NightArea, "/Game/Mods/example_course/Maps", "dusk", {5}, N, Number, E) && Number == 7);
-    CHECK(N.Sublevels[3] == "/Game/Mods/example_course/Maps/Sublevels/Area007_Objects_Night" &&
-          N.Form == "/Game/Mods/example_course/Maps/NA_Dusk");
-    // A cave's floors share its form.
-    CHECK(Plan(Kind::CaveFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 0));
-    CHECK(N.World == "/Game/Mods/example_course/Maps/Grotto_F00_P" && N.Base == "Grotto_F00" && Number == 0);
-    CHECK(N.Sublevels[1] == "/Game/Mods/example_course/Maps/Sublevels/Grotto_F00_Objects");
-    CHECK(N.Form == "/Game/Mods/example_course/Maps/NC_Grotto");
-    CHECK(Plan(Kind::CaveLastFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 15));
-    CHECK(N.World == "/Game/Mods/example_course/Maps/Grotto_F15_P" && N.Form == "/Game/Mods/example_course/Maps/NC_Grotto");
-    CHECK(!Plan(Kind::CaveLastFloor, "/Game/Mods/example_course/Maps", "grotto", {}, N, Number, E, 16) && E.Code == "level-floors");
+    CHECK(!Plan(Kind::Challenge, "/Game/Mods/example.course", "riverbank", {}, N, Number, E) && E.Code == "level-folder");
+    // Both battles where the game keeps its own, as Carrot4/Maps/Madori/Ddb/DDB_AI001/DDB_AI001_P.
+    for (Kind K : {Kind::HubBattle, Kind::TitleBattle}) {
+        CHECK(Plan(K, Root, "arena", {}, N, Number, E));
+        CHECK(N.World == Root + "/Maps/Madori/Ddb/Arena/Arena_P" && N.Form == Root + "/Maps/Madori/Ddb/Arena/DS_Arena");
+        CHECK(N.Sublevels[0] == Root + "/Maps/Madori/Ddb/Arena/Sublevels/Arena_Ground");
+    }
+    // A cave's floors each in a folder of their own in the cave's, as Carrot4/Maps/Madori/Cave/Cave033/Cave033_F00/
+    // Cave033_F00_P, and its form in the cave's folder, which all its floors share.
+    CHECK(Plan(Kind::CaveFloor, Root, "grotto", {}, N, Number, E, 0));
+    CHECK(N.Base == "Grotto_F00" && Number == 0 && N.Folder == Root + "/Maps/Madori/Cave/Grotto/Grotto_F00");
+    CHECK(N.World == Root + "/Maps/Madori/Cave/Grotto/Grotto_F00/Grotto_F00_P");
+    CHECK(N.Sublevels[1] == Root + "/Maps/Madori/Cave/Grotto/Grotto_F00/Sublevels/Grotto_F00_Objects");
+    CHECK(N.Form == Root + "/Maps/Madori/Cave/Grotto/NC_Grotto");
+    CHECK(Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 15));
+    CHECK(N.World == Root + "/Maps/Madori/Cave/Grotto/Grotto_F15/Grotto_F15_P" &&
+          N.Form == Root + "/Maps/Madori/Cave/Grotto/NC_Grotto");
+    CHECK(!Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 16) && E.Code == "level-floors");
+    // No two kinds share a level's package for one ID: a cave and a challenge named alike share only the cave's folder.
+    Names Stage, Floor0;
+    CHECK(Plan(Kind::Challenge, Root, "grotto", {}, Stage, Number, E) && Plan(Kind::CaveFloor, Root, "grotto", {}, Floor0, Number, E));
+    CHECK(Stage.World != Floor0.World && Stage.Form != Floor0.Form && Stage.Sublevels[0] != Floor0.Sublevels[0]);
     std::cout << "new level tests passed\n";
     return 0;
 }

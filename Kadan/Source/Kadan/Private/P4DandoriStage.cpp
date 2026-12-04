@@ -135,6 +135,8 @@ bool P4PlanDandoriStage(
     Plan.Floor = Wide(Planned.Floor);
     Plan.CountsPackage = Wide(Planned.CountsPackage);
     Plan.Counts = Wide(Planned.Counts);
+    Plan.ListsPackage = Wide(Planned.ListsPackage);
+    Plan.Lists = Wide(Planned.Lists);
     Plan.PresetPackage = Wide(Planned.PresetPackage);
     Plan.Preset = Wide(Planned.Preset);
     Plan.PresetRow = Wide(Planned.PresetRow);
@@ -147,8 +149,8 @@ bool P4PlanDandoriStage(
     Plan.StockParent = Wide(Stage::StockParent(In.Kind));
     Plan.Entry = Wide(Stage::Entry(In, Planned));
     // Every generated package is new. A creator's asset at one of these paths would be replaced in the game.
-    for (const FString& Package : {Plan.ScenePackage, Plan.FloorPackage, Plan.CountsPackage, Plan.PresetPackage,
-             Plan.MenuPackage, Plan.MedalsPackage})
+    for (const FString& Package : {Plan.ScenePackage, Plan.FloorPackage, Plan.CountsPackage, Plan.ListsPackage,
+             Plan.PresetPackage, Plan.MenuPackage, Plan.MedalsPackage})
         if (!Package.IsEmpty() && FPackageName::DoesPackageExist(Package))
             return Fail(Error, Package + TEXT(" is where export puts the stage's generated assets. Move that asset elsewhere."));
     Out = MoveTemp(Plan);

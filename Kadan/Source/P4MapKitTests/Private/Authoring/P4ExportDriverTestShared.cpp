@@ -244,6 +244,29 @@ namespace P4ExportDriverTest
     bool Has(const std::vector<std::string>& Names, const char* Name)
 { return std::find(Names.begin(), Names.end(), Name) != Names.end(); }
 
+    bool FileNames(const FString& File, const FString& Text)
+    {
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *File))
+            return false;
+        const FTCHARToUTF8 Utf8(*Text);
+        const int32 Size = Utf8.Length();
+        for (int32 At = 0; At + Size <= Bytes.Num(); ++At)
+            if (FMemory::Memcmp(Bytes.GetData() + At, Utf8.Get(), Size) == 0)
+                return true;
+        return false;
+    }
+
+    bool IsCreature(const AActor* Actor)
+    {
+        TInlineComponentArray<UActorComponent*> Components(Actor);
+        for (const UActorComponent* Component : Components)
+            for (const UClass* Class = Component ? Component->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
+                if (Class->GetName() == TEXT("TekiAIComponent"))
+                    return true;
+        return false;
+    }
+
     // What an import made, taken out of the editor and off the disk again when the test ends. The project's
     // files before the import are kept in a file while it runs, so that a run cut off is cleaned up by the next.
     TArray<FString> ContentFiles()

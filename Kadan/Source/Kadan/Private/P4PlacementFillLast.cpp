@@ -20,22 +20,23 @@ bool LinkEndVector(const UScriptStruct* Struct, const void* Data, const TCHAR* N
 // BridgeFlexibleAIComponent's static serializer (0x018085c0), above 0x202301069, finds the actor's first
 // NavLinkComponent (AActor::FindComponentByClass) and, when there is one, writes its Links (FUN_018088b0): the count,
 // then each link's Left and Right as the component holds them (FNavigationLink, in the component's space).
-bool FillNavLinkEnds(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool FillNavLinkEnds(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    const TArray<UActorComponent*> Found = ComponentsFor(Actor, Field);
+    const TArray<UActorComponent*> Found = ComponentsFor(From.Actor, Field);
     if (!Found.Num())
     {
         Error = FString::Printf(TEXT("the actor has no %s"), *Wide(Field.FillClass));
         return false;
     }
-    const FArrayProperty* Links = CastField<FArrayProperty>(Found[0]->GetClass()->FindPropertyByName(TEXT("Links")));
+    UActorComponent* Component = From.Values(Found[0]);
+    const FArrayProperty* Links = CastField<FArrayProperty>(Component->GetClass()->FindPropertyByName(TEXT("Links")));
     const FStructProperty* Link = Links ? CastField<FStructProperty>(Links->Inner) : nullptr;
     if (!Link || !Field.Of || !Field.Of->Item)
     {
         Error = TEXT("the component has no Links of nav links");
         return false;
     }
-    FScriptArrayHelper Items(Links, Links->ContainerPtrToValuePtr<void>(Found[0]));
+    FScriptArrayHelper Items(Links, Links->ContainerPtrToValuePtr<void>(Component));
     Out.Items.clear();
     for (int32 I = 0; I < Items.Num(); ++I)
     {

@@ -6,6 +6,7 @@ class UWorld;
 class ULevel;
 class UMapBuildDataRegistry;
 class FP4ExportGameInventory;
+struct FLightmassWorldInfoSettings;
 
 struct FP4OriginalLevelLighting
 {
@@ -31,6 +32,19 @@ struct FP4RebuiltGameLighting
     // has none and the engine's own were used with the game's ambient occlusion and its material mask.
     FString LightmassSettingsFrom;
 };
+// Every lightmap of the game has ambient occlusion and its material mask, and the game draws each lightmap with that
+// mask (its terrain master materials read PrecomputedAOMask), so a build for the game makes them even where a level's
+// environment says nothing. This turns both on.
+KADAN_API void P4UseGameAmbientOcclusion(FLightmassWorldInfoSettings& Settings);
+// The Lightmass world settings the game builds a level with: those of the day environment its BP_EnvController reads
+// (EnvParamSceneDay, then its EnvParamWorldSettings section) over Settings, with ambient occlusion and its mask. The
+// game's editor keeps them only in that section, so a game map's own world settings hold none of them. False, with
+// From empty, when the level has no such environment and Settings keep their values but for ambient occlusion; From is
+// the section's path otherwise.
+KADAN_API bool P4GameLightmassSettings(UWorld* Map, FLightmassWorldInfoSettings& Settings, FString& From);
+// The static mesh lightmaps the built lighting of the levels (package paths) holds, and how many of them have no
+// ambient occlusion material mask. A level without built lighting holds none.
+KADAN_API void P4CountLightmapsWithoutAOMask(const TArray<FString>& Levels, int32& Lightmaps, int32& WithoutMask);
 // Why a light the creator added to an imported game level stops a rebuild of that level's lighting, as a sentence
 // for the person. Empty when there is none. The game's own lights are not asked about here: their lighting
 // identities come from the import.

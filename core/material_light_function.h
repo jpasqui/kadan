@@ -40,6 +40,23 @@ inline MaterialLightFunctionCall FindMaterialLightFunctionCall(const MaterialRec
     if (dots.size() != 1)
         throw Refused("light-function has no unique grayscale material consumer", "material light function anchor");
     result.Stop = dots[0];
+    // Where a collection keeps ShadowProjectionParams02: its scalars, four to a row, then its vectors. The game's 2.0.0
+    // MPC_Env has two scalars more than 1.1.1's, so it is at byte 96 there and at byte 80 in 1.1.1.
+    const auto collectionOffset = [&plan](const std::string& buffer)
+    {
+        const auto suffix = buffer.substr(18);
+        if (suffix.empty() || suffix.size() > 2 || suffix.find_first_not_of("0123456789") != std::string::npos)
+            return -1;
+        const auto index = std::size_t(std::stoul(suffix));
+        if (index >= plan.Binding.Collections.size() || !plan.Binding.Collections[index].Available)
+            return -1;
+        const auto& collection = plan.Binding.Collections[index];
+        const auto vector =
+            std::find(collection.Vectors.begin(), collection.Vectors.end(), std::string("ShadowProjectionParams02"));
+        if (vector == collection.Vectors.end())
+            return -1;
+        return int((collection.Scalars.size() + 3) / 4 * 16 + 16 * std::size_t(vector - collection.Vectors.begin()));
+    };
     bool found = false;
     for (std::size_t i = 0; i < result.Stop && !found; ++i)
     {
@@ -51,7 +68,9 @@ inline MaterialLightFunctionCall FindMaterialLightFunctionCall(const MaterialRec
             const bool collection = starts(buffer.second, "MaterialCollection");
             if (buffer.second != "Material" && !collection)
                 continue;
-            const int offset = collection ? 80 : 16;
+            const int offset = collection ? collectionOffset(buffer.second) : 16;
+            if (offset < 0)
+                continue;
             if (line.src[0].base != "buf" + std::to_string(buffer.first) + "[" + std::to_string(offset) + "]" ||
                 !line.src[0].swizzle.empty() || line.src[0].negative || line.src[0].absolute)
                 continue;

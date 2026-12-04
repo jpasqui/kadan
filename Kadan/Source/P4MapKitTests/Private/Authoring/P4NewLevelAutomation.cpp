@@ -3,15 +3,19 @@
 #include "P4DandoriStage.h"
 #include "Engine/DirectionalLight.h"
 #include "P4ExportNavigation.h"
+#include "P4GameLighting.h"
 #include "P4GameNames.h"
 #include "P4GameNavigationTestSupport.h"
 #include "P4GroundTypes.h"
 #include "P4ModDescriptor.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
+#include "P4PlacementExport.h"
 #include "P4MapKitCore/new_level.h"
+#include "P4MapKitCore/placement_params.h"
 #include "AssetRegistryModule.h"
 #include "CollisionQueryParams.h"
+#include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -19,12 +23,18 @@
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/PointLight.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "FileHelpers.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/FileManager.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "LightingBuildOptions.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -189,6 +199,7 @@ bool FP4NewLevelTest::RunTest(const FString&)
     Options.Open = false;
     Options.ImportClasses = false;
     Options.AskToSave = false;
+    const FString Meadow = Names.PackageRoot + TEXT("/Maps/Madori/Cave/Meadow/");
     // A level is not made without the game's objects its values name: Unreal would leave those values empty, and the
     // game would run the level without its environment.
     TArray<FString> Lacking;
@@ -203,7 +214,7 @@ bool FP4NewLevelTest::RunTest(const FString&)
             P4MakeNewLevel(EP4LevelKind::Challenge, Mod, TEXT("meadow"), Options, None, Lacks));
         for (const FString& Package : Lacking)
             TestTrue(TEXT("The refusal names ") + Package + TEXT(": ") + Lacks, Lacks.Contains(Package));
-        TestFalse(TEXT("A refused level is not made"), FPackageName::DoesPackageExist(Names.PackageRoot + TEXT("/Stages/Meadow_P")));
+        TestFalse(TEXT("A refused level is not made"), FPackageName::DoesPackageExist(Meadow + TEXT("Meadow_P")));
     }
     else
         AddInfo(TEXT("The project has every object the challenge's values name, so the refusal was not checked."));
@@ -214,11 +225,12 @@ bool FP4NewLevelTest::RunTest(const FString&)
     for (const FString& Problem : Made.Problems)
         AddInfo(TEXT("To look at: ") + Problem);
     TestFalse(TEXT("All of the new level is saved"), FString::Join(Made.Problems, TEXT(" ")).Contains(TEXT("not saved")));
-    TestTrue(TEXT("The saved level has its ship"), SavedWith(Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Objects"), NL::kShip));
-    TestEqual(TEXT("The level is named for the ID"), Made.World, Names.PackageRoot + TEXT("/Stages/Meadow_P"));
-    TestTrue(TEXT("Three sublevels named for the level"), Made.Sublevels == TArray<FString>{
-        Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Ground"), Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Objects"),
-        Names.PackageRoot + TEXT("/Stages/Sublevels/Meadow_Player")});
+    TestTrue(TEXT("The saved level has its ship"), SavedWith(Meadow + TEXT("Sublevels/Meadow_Objects"), NL::kShip));
+    TestEqual(TEXT("The level is named for the ID, in a folder of its own where the game keeps its challenges"), Made.World,
+        Meadow + TEXT("Meadow_P"));
+    TestTrue(TEXT("Three sublevels named for the level, in Sublevels beside it"), Made.Sublevels == TArray<FString>{
+        Meadow + TEXT("Sublevels/Meadow_Ground"), Meadow + TEXT("Sublevels/Meadow_Objects"), Meadow + TEXT("Sublevels/Meadow_Player")});
+    TestEqual(TEXT("The form is beside the level"), Made.Form, Meadow + TEXT("DS_Meadow"));
     for (const FString& Package : Made.Sublevels)
         TestTrue(TEXT("Saved: ") + Package, FPackageName::DoesPackageExist(Package));
     TestTrue(TEXT("The level is saved"), FPackageName::DoesPackageExist(Made.World));
@@ -323,6 +335,56 @@ bool FP4NewLevelTest::RunTest(const FString&)
         FP4DandoriStagePlan Plan;
         TestTrue(TEXT("The form plans: ") + Error, P4PlanDandoriStage(Form, Mod, Plan, Error));
     }
+    // The level's World Settings build its lighting as the game builds its own levels: with ambient occlusion and its
+    // material mask, which the game's terrain materials read. A build of the level then gives each lightmap the mask.
+    AWorldSettings* WorldSettings = World->GetWorldSettings();
+    if (!TestNotNull(TEXT("The new level has World Settings"), WorldSettings))
+        return false;
+    TestTrue(TEXT("Lightmass ambient occlusion is on"), bool(WorldSettings->LightmassSettings.bUseAmbientOcclusion));
+    TestTrue(TEXT("So is its material mask"), bool(WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask));
+    TestTrue(TEXT("New level tells of the Lightmass settings: ") + FString::Join(Made.Added, TEXT(", ")),
+        Made.Added.ContainsByPredicate([](const FString& Line)
+            { return Line.StartsWith(TEXT("World Settings: ")) && Line.Contains(TEXT("ambient occlusion")); }));
+    {
+        UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+        AStaticMeshActor* Block = Cube ? World->SpawnActor<AStaticMeshActor>(FVector(0, 0, 50), FRotator::ZeroRotator) : nullptr;
+        APointLight* Lamp = World->SpawnActor<APointLight>(FVector(0, 0, 400), FRotator::ZeroRotator);
+        if (TestNotNull(TEXT("A lit block is placed"), Block) && TestNotNull(TEXT("And a light"), Lamp))
+        {
+            Block->GetStaticMeshComponent()->SetStaticMesh(Cube);
+            Block->GetStaticMeshComponent()->SetMobility(EComponentMobility::Static);
+            Lamp->GetLightComponent()->SetMobility(EComponentMobility::Static);
+            TArray<FString> Levels{Made.World};
+            Levels.Append(Made.Sublevels);
+            FLightingBuildOptions Build;
+            Build.QualityLevel = Quality_Preview;
+            const auto Count = [&](int32& Lightmaps, int32& WithoutMask)
+            {
+                FString BuildError;
+                const bool Built = P4RunLightingBuild(Build, BuildError);
+                TestTrue(TEXT("The level's lighting builds: ") + BuildError, Built);
+                P4CountLightmapsWithoutAOMask(Levels, Lightmaps, WithoutMask);
+                return Built;
+            };
+            int32 Lightmaps = 0, WithoutMask = 0;
+            if (Count(Lightmaps, WithoutMask))
+            {
+                TestTrue(TEXT("The build made lightmaps"), Lightmaps > 0);
+                TestEqual(TEXT("Each has the ambient occlusion material mask"), WithoutMask, 0);
+            }
+            // Without the mask in the settings no lightmap has one, which export tells.
+            WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask = false;
+            if (Count(Lightmaps, WithoutMask))
+                TestTrue(FString::Printf(TEXT("Without the setting none has it (%d of %d)"), WithoutMask, Lightmaps),
+                    Lightmaps > 0 && WithoutMask == Lightmaps);
+            WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask = true;
+        }
+        if (Block)
+            World->EditorDestroyActor(Block, false);
+        if (Lamp)
+            World->EditorDestroyActor(Lamp, false);
+    }
+
     // A second level with the same ID is refused.
     FP4NewLevelResult Again;
     FString Why;
@@ -345,6 +407,28 @@ bool FP4NewLevelTest::RunTest(const FString&)
         TestTrue(TEXT("Set up puts the game rule back: ") + FString::Join(Restored.Added, TEXT(", ")),
             Restored.Added.Contains(TEXT("the game rule")));
     TestEqual(TEXT("The level holds one game rule again"), CountIn(FString(), RulePath), 1);
+
+    // Set up gives a level whose Lightmass settings are Unreal's own the game's, as New level does, and in settings the
+    // creator changed it turns on ambient occlusion and its mask and keeps the rest.
+    WorldSettings->LightmassSettings = WorldSettings->GetClass()->GetDefaultObject<AWorldSettings>()->LightmassSettings;
+    FP4NewLevelResult Lightmass;
+    if (TestTrue(TEXT("Set up runs on Unreal's own Lightmass settings: ") + Error,
+            P4SetUpLevel(World, EP4LevelKind::Challenge, false, Lightmass, Error)))
+    {
+        TestTrue(TEXT("Set up turns on ambient occlusion and its mask"),
+            WorldSettings->LightmassSettings.bUseAmbientOcclusion && WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask);
+        TestTrue(TEXT("And tells of it: ") + FString::Join(Lightmass.Added, TEXT(", ")),
+            FString::Join(Lightmass.Added, TEXT(" ")).Contains(TEXT("Lightmass")));
+    }
+    WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask = false;
+    WorldSettings->LightmassSettings.StaticLightingLevelScale = 0.5f;
+    FP4NewLevelResult Mask;
+    if (TestTrue(TEXT("Set up runs on the creator's own Lightmass settings: ") + Error,
+            P4SetUpLevel(World, EP4LevelKind::Challenge, false, Mask, Error)))
+    {
+        TestTrue(TEXT("Set up turns the mask back on"), bool(WorldSettings->LightmassSettings.bGenerateAmbientOcclusionMaterialMask));
+        TestEqual(TEXT("And keeps the creator's own scale"), WorldSettings->LightmassSettings.StaticLightingLevelScale, 0.5f);
+    }
 
     // A level with a sun of its own that lacks the environment controller: Set up adds the controller, which lights
     // the level as the game does, and says that the level is now lit by both.
@@ -418,7 +502,8 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     Options.Open = false;
     Options.ImportClasses = false;
     Options.AskToSave = false;
-    const FString Maps = Names.PackageRoot + TEXT("/Maps/");
+    const FString Grotto = Names.PackageRoot + TEXT("/Maps/Madori/Cave/Grotto/");
+    const FString Areas = Names.PackageRoot + TEXT("/Maps/Main/Area/");
 
     // A cave of three floors.
     Options.Floors = 3;
@@ -426,8 +511,10 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     if (!TestTrue(TEXT("New level makes a cave: ") + Error,
             P4MakeNewLevel(EP4LevelKind::Cave, Mod, TEXT("grotto"), Options, Cave, Error)))
         return false;
-    TestTrue(TEXT("It makes three floors in order: ") + FString::Join(Cave.Floors, TEXT(", ")),
-        Cave.Floors == TArray<FString>{Maps + TEXT("Grotto_F00_P"), Maps + TEXT("Grotto_F01_P"), Maps + TEXT("Grotto_F02_P")});
+    TestTrue(TEXT("It makes three floors in order, each in a folder of its own in the cave's: ") + FString::Join(Cave.Floors, TEXT(", ")),
+        Cave.Floors == TArray<FString>{Grotto + TEXT("Grotto_F00/Grotto_F00_P"), Grotto + TEXT("Grotto_F01/Grotto_F01_P"),
+                           Grotto + TEXT("Grotto_F02/Grotto_F02_P")});
+    TestEqual(TEXT("The cave's form is in the cave's folder"), Cave.Form, Grotto + TEXT("NC_Grotto"));
     UWorld* World = GEditor->GetEditorWorldContext().World();
     if (!TestTrue(TEXT("The first floor is open"),
             World && Cave.Floors.Num() == 3 && World->GetOutermost()->GetName() == Cave.World && Cave.World == Cave.Floors[0]))
@@ -451,7 +538,7 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     for (int32 Floor = 0; Floor < Cave.Floors.Num(); ++Floor)
     {
         const bool Last = Floor + 1 == Cave.Floors.Num();
-        const FString Objects = Maps + FString::Printf(TEXT("Sublevels/Grotto_F%02d_Objects"), Floor);
+        const FString Objects = Grotto + FString::Printf(TEXT("Grotto_F%02d/Sublevels/Grotto_F%02d_Objects"), Floor, Floor);
         TestEqual(TEXT("Saved with a hole, but for the last floor: ") + Objects, SavedWith(Objects, NL::kHole), !Last);
         TestEqual(TEXT("Only the last floor is saved with the way out: ") + Objects, SavedWith(Objects, NL::kExit), Last);
         TestTrue(TEXT("Saved with a ship: ") + Objects, SavedWith(Objects, NL::kShip));
@@ -481,8 +568,10 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
             P4MakeNewLevel(EP4LevelKind::NightArea, Mod, TEXT("dusk"), Options, Night, Error)))
         return false;
     World = GEditor->GetEditorWorldContext().World();
-    TestEqual(TEXT("The area is the first free one"), Night.World, Maps + TEXT("Area005_P"));
-    TestTrue(TEXT("It has a sublevel for the night"), Night.Sublevels.Contains(Maps + TEXT("Sublevels/Area005_Objects_Night")));
+    TestEqual(TEXT("The area is the first free one, in its own folder where the game keeps its areas"), Night.World,
+        Areas + TEXT("Area005/Area005_P"));
+    TestTrue(TEXT("It has a sublevel for the night"), Night.Sublevels.Contains(Areas + TEXT("Area005/Sublevels/Area005_Objects_Night")));
+    TestEqual(TEXT("The area's form is beside it"), Night.Form, Areas + TEXT("Area005/NA_Dusk"));
     TestEqual(TEXT("The Lumiknoll is there at night only"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kLumiknoll), 1);
     TestEqual(TEXT("So is the glow"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kGlow), 4);
     TestEqual(TEXT("The base is there by day and night"), CountIn(World, TEXT("Area005_Objects"), NL::kShip), 1);
@@ -497,7 +586,7 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
         AddError(TEXT("The New area form was not made."));
 
     TestTrue(TEXT("The night's sublevel is saved with its Lumiknoll"),
-        SavedWith(Maps + TEXT("Sublevels/Area005_Objects_Night"), NL::kLumiknoll));
+        SavedWith(Areas + TEXT("Area005/Sublevels/Area005_Objects_Night"), NL::kLumiknoll));
 
     // An area without one, set up for nights.
     FP4NewLevelResult Plain;
@@ -514,6 +603,143 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
                 CountIn(World, Leaf, NL::kLumiknoll), 1);
             TestEqual(TEXT("And puts all the glow there"), CountIn(World, Leaf, NL::kGlow), 4);
         }
+    }
+
+    // An area level in the shared Maps folder New level used before, which no form names yet: it stays there, and a
+    // new area takes another number. The scan stands for the one the editor makes of the mod's files when it starts.
+    const FString Old = Names.PackageRoot + TEXT("/Maps/Area008_P");
+    const FString OldFile = FPackageName::LongPackageNameToFilename(Old, FPackageName::GetMapPackageExtension());
+    UWorld* Hand = GEditor->NewMap();
+    if (TestTrue(TEXT("An area level in the old folder is saved"), Hand && FEditorFileUtils::SaveMap(Hand, OldFile)))
+    {
+        FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get().ScanFilesSynchronous({OldFile}, true);
+        FP4NewLevelResult Third;
+        if (TestTrue(TEXT("New level makes a third area: ") + Error,
+                P4MakeNewLevel(EP4LevelKind::Area, Mod, TEXT("eve"), Options, Third, Error)))
+            TestEqual(TEXT("It takes no number of a level already in the mod"), Third.World, Areas + TEXT("Area009/Area009_P"));
+        TestTrue(TEXT("The level in the old folder stays where it is"), FPackageName::DoesPackageExist(Old));
+    }
+    return !HasAnyErrors();
+}
+
+// New level for a Dandori Battle numbers each team's camp, as the game's battles do: 0 under the first team's Onion,
+// 1 under the second's. The camp class gives 0, and with two camps 0 the game started both teams at one camp. The
+// second camp's row carries its number in its AI blob; the first's has no blob, so the game gives it the class's 0.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NewLevelBattleTest, "P4MapKit.Kadan.NewLevelBattle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4NewLevelBattleTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UClass* RuleParent = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    UClass* GActor = FindObject<UClass>(nullptr, *(Game + TEXT("GActor")));
+    UClass* CampPart = FindObject<UClass>(nullptr, *(Game + TEXT("AreaBaseCampComponent")));
+    if (!RuleParent || !GActor || !CampPart || !GEditor)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    GiveLooseTablesARowType();
+    namespace NL = P4MapKit::NewLevel;
+    namespace P = P4MapKit::Placement;
+    const NL::Recipe Recipe = NL::RecipeFor(NL::Kind::HubBattle);
+    TArray<TUniquePtr<FStandIn>> StandIns;
+    TSet<FString> Done;
+    StandInsFor(Recipe, true, RuleParent, GActor, Done, StandIns);
+    StandInsFor(Recipe, false, RuleParent, GActor, Done, StandIns);
+    // A stand-in camp gets the game's camp part, under the name and with the number the game's camp class
+    // (GOnyonCampBase) gives it: 0, which is not the part's own default.
+    const FString CampPackage = FPackageName::ObjectPathToPackageName(UTF8_TO_TCHAR(NL::kOnionCamp));
+    FIntProperty* CampId = FindFProperty<FIntProperty>(CampPart, TEXT("BaseCampId"));
+    if (!TestNotNull(TEXT("The game's camp part has a camp number"), CampId))
+        return false;
+    for (const TUniquePtr<FStandIn>& StandIn : StandIns)
+        if (StandIn->Made && StandIn->Package->GetName() == CampPackage)
+        {
+            USimpleConstructionScript* Script = StandIn->Made->SimpleConstructionScript;
+            USCS_Node* Node = Script->CreateNode(CampPart, TEXT("AreaBaseCamp"));
+            CampId->SetPropertyValue_InContainer(Node->ComponentTemplate, 0);
+            Script->AddNode(Node);
+            FKismetEditorUtilities::CompileBlueprint(StandIn->Made);
+        }
+
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("test.newlevelbattle");
+    Mod.Name = TEXT("New level battle test");
+    Mod.Version = TEXT("1.0.0");
+    FP4ModNames Names;
+    FString Error;
+    if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
+        return false;
+    if (!TestTrue(TEXT("Nothing is left of an earlier run"), RemoveTestMod(Names.PackageRoot)))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        TestTrue(TEXT("The test leaves nothing behind"), RemoveTestMod(Names.PackageRoot));
+    };
+    FP4NewLevelOptions Options;
+    Options.Open = false;
+    Options.ImportClasses = false;
+    Options.AskToSave = false;
+    FP4NewLevelResult Made;
+    if (!TestTrue(TEXT("New level makes a battle: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::HubBattle, Mod, TEXT("arena"), Options, Made, Error)))
+        return false;
+    const FString Problems = FString::Join(Made.Problems, TEXT(" | "));
+    TestFalse(TEXT("The camps' numbers are set: ") + Problems, Problems.Contains(TEXT("BaseCampId")));
+    UWorld* World = GEditor->GetEditorWorldContext().World();
+    if (!TestTrue(TEXT("The new battle is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
+        return false;
+    UClass* Camp = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kOnionCamp), nullptr, LOAD_NoWarn | LOAD_Quiet);
+    TArray<AActor*> Camps;
+    for (ULevel* Level : World->GetLevels())
+        if (Level && FPackageName::GetShortName(Level->GetOutermost()->GetName()) == TEXT("Arena_Objects"))
+            for (AActor* Actor : Level->Actors)
+                if (IsValid(Actor) && Camp && Actor->IsA(Camp))
+                    Camps.Add(Actor);
+    if (!TestEqual(TEXT("The battle has two camps"), Camps.Num(), 2))
+        return false;
+    Camps.Sort([](const AActor& A, const AActor& B) { return A.GetActorLocation().X < B.GetActorLocation().X; });
+    const auto Number = [&](const AActor* Actor)
+    {
+        for (const UActorComponent* Part : Actor->GetComponents())
+            if (Part && Part->GetFName() == TEXT("AreaBaseCamp") && Part->IsA(CampPart))
+                return FString::FromInt(CampId->GetPropertyValue_InContainer(Part));
+        return FString(TEXT("no camp part"));
+    };
+    TestEqual(TEXT("The first team's camp, under its Onion at -700, is number 0"), Number(Camps[0]), FString(TEXT("0")));
+    TestEqual(TEXT("The second team's camp, at 700, is number 1"), Number(Camps[1]), FString(TEXT("1")));
+
+    FP4PlacementList List;
+    ON_SCOPE_EXIT
+    {
+        P4ReleasePlacementList(List);
+    };
+    if (!TestTrue(TEXT("The camps' placement list is built: ") + Error,
+            P4BuildPlacementList(Mod.Id, Names.PackageRoot + TEXT("/Out"), Made.World, Camps, List, Error)))
+        return false;
+    const auto RowOf = [&](const AActor* Actor)
+    { return List.Rows.FindByPredicate([&](const FP4PlacementRow& Row) { return Row.Actor == Actor->GetName(); }); };
+    const FP4PlacementRow* First = RowOf(Camps[0]);
+    const FP4PlacementRow* Second = RowOf(Camps[1]);
+    if (!TestTrue(TEXT("Each camp has a row"), First && Second))
+        return false;
+    TestFalse(TEXT("The first camp's row has no AI blob, so the game gives it the class's 0"),
+        First->Blobs.Contains(TEXT("AI.Static")));
+    if (!TestTrue(TEXT("The second camp's row has an AI blob"), Second->Blobs.Contains(TEXT("AI.Static"))))
+        return false;
+    const TArray<uint8>& Bytes = Second->Blobs[TEXT("AI.Static")];
+    P::Context Chain;
+    Chain.ComponentChain = {"AreaBaseCampComponent", "ObjectAIComponent", "CarrotAIComponent"};
+    P::Blob Read;
+    std::string Why;
+    if (TestTrue(TEXT("The blob reads whole: ") + FString(UTF8_TO_TCHAR(Why.c_str())),
+            P::Decode(P::Slot::AIStatic, Chain, std::vector<uint8>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()),
+                P::RowVersion, Read, Why) && Read.Exact()))
+    {
+        std::vector<std::string> Lines;
+        P::Flatten(Read.Root, "", Lines);
+        TestTrue(TEXT("The blob holds camp number 1"),
+            std::find(Lines.begin(), Lines.end(), "AreaBaseCampComponent.BaseCampId=1") != Lines.end());
     }
     return !HasAnyErrors();
 }

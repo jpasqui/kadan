@@ -334,6 +334,22 @@ void P4RememberNativePreviewValue(UObject* Object, FProperty* Property)
     Remembered().Add(MoveTemp(Value));
 }
 
+void P4RestoreNativePreviewValue(UObject* Object, FProperty* Property)
+{
+    const int32 Index = Remembered().IndexOfByPredicate([&](const FRemembered& Value)
+        { return Value.Object.Get() == Object && Value.Property == Property && !Value.Exchange; });
+    if (!Object || !Property || Index == INDEX_NONE)
+        return;
+    // While previews are suspended the value is the map's own already.
+    if (!SuspendDepth)
+    {
+        const bool WasDirty = Object->GetOutermost()->IsDirty();
+        Swap(Remembered()[Index]);
+        Object->GetOutermost()->SetDirtyFlag(WasDirty);
+    }
+    Remembered().RemoveAt(Index);
+}
+
 void P4RememberNativePreviewExchange(UObject* Object, FName Key, TFunction<void()> Exchange)
 {
     if (!Object || !Exchange || Remembered().ContainsByPredicate([&](const FRemembered& Value)
@@ -455,6 +471,30 @@ int32 P4ApplyNativeConstructionPreviews(UWorld* World)
     }
     return Applied + P4ApplyOriginalBuiltLightingPreviews(World) + P4ApplyNativeEnvironmentPreviews(World) +
         P4ApplyGateWallPreviews(World) + P4ApplyBuildObjectPreviews(World);
+}
+
+int32 P4ApplyNavigationPreviews(UWorld* World)
+{
+    if (!World || SuspendDepth)
+        return 0;
+#if P4_KADAN_TEST_SEAMS
+    if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_PREVIEWS_OFF")) == TEXT("1"))
+        return 0;
+#endif
+    // Each preview keeps whether its object's level had unsaved changes.
+    return P4ApplyGateWallPreviews(World) + P4ApplyBuildObjectPreviews(World);
+}
+
+void P4ForgetNativePreviews(const UWorld* World)
+{
+    if (!World)
+        return;
+    const TArray<ULevel*>& Levels = World->GetLevels();
+    Remembered().RemoveAll([&](const FRemembered& Value)
+        {
+            const UObject* Object = Value.Object.Get(true);
+            return Object && Levels.ContainsByPredicate([&](const ULevel* Level) { return Level && Object->IsIn(Level); });
+        });
 }
 
 FP4CookMovableRoots::FP4CookMovableRoots(UWorld* World)

@@ -47,6 +47,10 @@ classes that weren't in those lists by folder.
 
 Counting rows alone gives the wrong totals:
 
+- **Gold** counts nuggets, not stations: each `GKinkaiStation` adds its
+  `PieceStationAIComponent.PieceNum`. That gives the `Kinkai` count of 39 of the 40 levels with
+  stations. `Cave012_F00` counts 5 more, and `Cave018_F01`, `Cave021_F03` and `Area006` count gold
+  with no station. Where those come from is unknown.
 - **Creatures** have the kind `None`, but `TekiDay` still counts them. A creature is an actor with a
   `TekiAIComponent`; eggs aren't. Caves and Area001's Olimar version count none.
 - **Drops** count when they always happen. `Cave033_F00` counts two treasures but has one treasure
@@ -57,4 +61,4 @@ Counting rows alone gives the wrong totals:
 - **Include every kind, even at 0.** The game reads each one without checking that it's there.
 
 Objects added to a stock map count for nothing, because its counts asset stays as it was. Dandori
-stages aren't explored, so their counts are all zero.
+stages count like caves, with no creatures. See [game levels](game-levels.md#dandori-stages).

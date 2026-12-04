@@ -4,6 +4,7 @@
 // map's own values.
 #include "P4NativeConstructionPreview.h"
 #include "P4Common.h"
+#include "P4KadanTestSeams.h"
 #include "Components/LightComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -13,6 +14,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/PlatformMisc.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
@@ -286,8 +288,10 @@ int32 ApplyOne(AActor* Actor, const TSharedPtr<FJsonObject>& Json)
     UMaterialParameterCollectionInstance* Collection = nullptr;
     if (Find(Actor, Field(Json, TEXT("collection")), CollectionProperty) &&
         CastField<FObjectPropertyBase>(CollectionProperty.Property))
-        Collection = World->GetParameterCollectionInstance(Cast<UMaterialParameterCollection>(
-            CastField<FObjectPropertyBase>(CollectionProperty.Property)->GetObjectPropertyValue(CollectionProperty.At)));
+        // A world asserts when it is asked for a collection it has no instance of, and it has none of no collection.
+        if (auto* Asset = Cast<UMaterialParameterCollection>(
+                CastField<FObjectPropertyBase>(CollectionProperty.Property)->GetObjectPropertyValue(CollectionProperty.At)))
+            Collection = World->GetParameterCollectionInstance(Asset);
     if (Json->TryGetArrayField(TEXT("steps"), Steps))
         for (const auto& Item : *Steps)
         {
@@ -544,7 +548,103 @@ int32 ApplyMaterialInstance(AActor* Actor, const TSharedPtr<FJsonObject>& Entry)
         }
     return 1;
 }
+
+// What ApplyOne wrote on a controller is the map's own again, and the collection values it set are the collection's
+// defaults, so that the next ApplyOne starts from what a newly opened map has.
+void Restore(AActor* Actor, const TSharedPtr<FJsonObject>& Json)
+{
+    const auto Back = [&](const FString& Path)
+    {
+        FFound Found;
+        if (Find(Actor, Path, Found))
+            P4RestoreNativePreviewValue(Found.Owner, Found.Top);
+    };
+    TArray<FName> Scalars, Vectors;
+    const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+    if (Json->TryGetArrayField(TEXT("static"), Items))
+        for (const auto& Name : *Items)
+            Back(Name->AsString() + TEXT(".Mobility"));
+    if (Json->TryGetArrayField(TEXT("steps"), Items))
+        for (const auto& Item : *Items)
+        {
+            Back(Field(Item->AsObject(), TEXT("set")));
+            if (!Field(Item->AsObject(), TEXT("scalar")).IsEmpty())
+                Scalars.Add(FName(*Field(Item->AsObject(), TEXT("scalar"))));
+        }
+    const TSharedPtr<FJsonObject>* Sun = nullptr;
+    FFound LightProperty;
+    if (Json->TryGetObjectField(TEXT("sun"), Sun))
+    {
+        Back(Field(*Sun, TEXT("also_pitch")));
+        Back(Field(*Sun, TEXT("also_yaw")));
+        if (Find(Actor, Field(*Sun, TEXT("light")), LightProperty) && CastField<FObjectPropertyBase>(LightProperty.Property))
+            if (UObject* Light = CastField<FObjectPropertyBase>(LightProperty.Property)->GetObjectPropertyValue(LightProperty.At))
+                for (const TCHAR* Name : {TEXT("RelativeRotation"), TEXT("RelativeLocation"), TEXT("RelativeScale3D")})
+                    P4RestoreNativePreviewValue(Light, FindFProperty<FProperty>(USceneComponent::StaticClass(), Name));
+    }
+    for (const TCHAR* List : {TEXT("collection_vectors"), TEXT("light_colors")})
+        if (Json->TryGetArrayField(List, Items))
+            for (const auto& Item : *Items)
+                Vectors.Add(FName(*Field(Item->AsObject(), TEXT("vector"))));
+    FFound CollectionProperty;
+    if (!Find(Actor, Field(Json, TEXT("collection")), CollectionProperty) ||
+        !CastField<FObjectPropertyBase>(CollectionProperty.Property))
+        return;
+    auto* Asset = Cast<UMaterialParameterCollection>(
+        CastField<FObjectPropertyBase>(CollectionProperty.Property)->GetObjectPropertyValue(CollectionProperty.At));
+    UMaterialParameterCollectionInstance* Collection =
+        Asset ? Actor->GetWorld()->GetParameterCollectionInstance(Asset) : nullptr;
+    if (!Collection)
+        return;
+    for (const FCollectionScalarParameter& Parameter : Asset->ScalarParameters)
+        if (Scalars.Contains(Parameter.ParameterName))
+            Collection->SetScalarParameterValue(Parameter.ParameterName, Parameter.DefaultValue);
+    for (const FCollectionVectorParameter& Parameter : Asset->VectorParameters)
+        if (Vectors.Contains(Parameter.ParameterName))
+            Collection->SetVectorParameterValue(Parameter.ParameterName, Parameter.DefaultValue);
+}
 } // namespace
+
+bool P4IsNativeEnvironmentSource(const UObject* Object)
+{
+    const TSharedPtr<FJsonObject>& Json = Record();
+    const UClass* Controller = Json.IsValid() ? FindObject<UClass>(nullptr, *Field(Json, TEXT("class"))) : nullptr;
+    if (!Object || !Controller)
+        return false;
+    if (Object->IsA(Controller))
+        return true;
+    // An environment or one of its sections: the game's EnvParam classes, or a Blueprint child of one.
+    for (const UClass* Class = Object->GetClass(); Class; Class = Class->GetSuperClass())
+        if (Class->GetOutermost() == Controller->GetOutermost() && Class->GetName().StartsWith(TEXT("EnvParam")))
+            return true;
+    return false;
+}
+
+int32 P4RefreshNativeEnvironmentPreviews(UWorld* World)
+{
+    const TSharedPtr<FJsonObject>& Json = Record();
+    UClass* Class = Json.IsValid() ? FindObject<UClass>(nullptr, *Field(Json, TEXT("class"))) : nullptr;
+    if (!World || !Class || P4NativePreviewsSuspended())
+        return 0;
+#if P4_KADAN_TEST_SEAMS
+    if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_PREVIEWS_OFF")) == TEXT("1"))
+        return 0;
+#endif
+    // A preview is not an edit: every level keeps whether it had unsaved changes.
+    TMap<UPackage*, bool> WasDirty;
+    for (ULevel* Level : World->GetLevels())
+        if (Level)
+            WasDirty.Add(Level->GetOutermost(), Level->GetOutermost()->IsDirty());
+    for (ULevel* Level : World->GetLevels())
+        if (Level)
+            for (AActor* Actor : Level->Actors)
+                if (IsValid(Actor) && Actor->IsA(Class))
+                    Restore(Actor, Json);
+    const int32 Applied = P4ApplyNativeEnvironmentPreviews(World);
+    for (const auto& Package : WasDirty)
+        Package.Key->SetDirtyFlag(Package.Value);
+    return Applied;
+}
 
 int32 P4ApplyNativeEnvironmentPreviews(UWorld* World)
 {

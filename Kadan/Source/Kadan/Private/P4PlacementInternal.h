@@ -50,14 +50,27 @@ bool NotAProperty(const P::Field& Field);
 std::vector<P::Field> LayoutFields(P::Slot Slot, const P::Context& Context, int Variant = 0);
 const P::Field* FieldNamed(const std::vector<P::Field>& Fields, const std::string& Name);
 bool Resolve(UObject* Object, const FString& Path, FProperty*& Leaf, void*& Data, FString& Error);
-bool ResolvePlacementField(
-    UObject* Owner, AActor* Actor, const FString& Path, FProperty*& Leaf, void*& Data, FString& Error);
+// ClassDefaults: a PlacedActor path names the class's value, in the template the class makes the component from.
+bool ResolvePlacementField(UObject* Owner, AActor* Actor, const FString& Path, FProperty*& Leaf, void*& Data,
+    FString& Error, bool ClassDefaults = false);
 const FNumericProperty* Numeric(const FProperty* Field);
 bool ToValue(const FProperty* Field, const void* Data, const P::Type& Type, P::Value& Out, FString& Error);
 int32 CountOf(UObject* Owner, const TCHAR* Path);
+// How a field the game takes from the actor's components reads them: as placed, or (Class) as the actor's class makes
+// them where the actor is, which is what the game gives a placed object whose row has no blob.
+struct FFillView
+{
+    AActor* Actor = nullptr;
+    bool Class = false;
+    // The object that holds a component's own values: the component, or the template the class makes it from.
+    UActorComponent* Values(UActorComponent* Part) const;
+    // A scene component's world transform: where it is, or where the templates' relative transforms put it.
+    FTransform World(const USceneComponent* Part) const;
+};
 USceneComponent* SceneComponentTagged(AActor* Actor, const FName Tag);
-bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString& Error);
-bool TaggedRun(AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out);
+bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString& Error, bool ClassValues = false);
+bool TaggedRun(
+    AActor* Actor, const std::string& Tag, uint64 Count, std::vector<P::Value>& Out, bool ClassValues = false);
 // Whether the actor has a scene component with the tag, as TaggedRun counts them.
 bool HasTagged(AActor* Actor, const std::string& Tag);
 bool FromValue(const FProperty* Field, void* Data, const P::Type& Type, const P::Value& In, FString& Error);

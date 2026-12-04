@@ -16,13 +16,13 @@ TArrayView<const FFillerKind> FillerKinds()
     return All;
 }
 
-bool FillFromActor(AActor* Actor, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error)
+bool FillFromActor(AActor* Actor, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error, bool ClassValues)
 {
     const FString Kind = Wide(Field.Fill);
     for (const FFillerKind& One : FillerKinds())
         if (Kind == One.Kind)
         {
-            if (One.Fill(Actor, Owner, Field, Out, Error))
+            if (One.Fill({Actor, ClassValues}, Owner, Field, Out, Error))
                 return true;
             Error = Wide(Field.Name) + TEXT(": ") + Error;
             return false;

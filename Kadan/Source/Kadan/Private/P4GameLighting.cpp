@@ -23,6 +23,7 @@
 #include "ComponentRecreateRenderStateContext.h"
 #include "CoreGlobals.h"
 #include "LightingBuildOptions.h"
+#include "LightMap.h"
 #include "ShadowMap.h"
 #include "Settings/LevelEditorMiscSettings.h"
 #include "HAL/PlatformProcess.h"
@@ -427,6 +428,56 @@ bool GameLightmassSettings(UWorld* Map, FLightmassWorldInfoSettings& Out, FStrin
     return false;
 }
 
+} // namespace
+
+void P4UseGameAmbientOcclusion(FLightmassWorldInfoSettings& Settings)
+{
+    Settings.bUseAmbientOcclusion = true;
+    Settings.bGenerateAmbientOcclusionMaterialMask = true;
+}
+
+bool P4GameLightmassSettings(UWorld* Map, FLightmassWorldInfoSettings& Settings, FString& From)
+{
+    From.Reset();
+    const bool Found = IsValid(Map) && GameLightmassSettings(Map, Settings, From);
+    if (!Found)
+        From.Reset();
+    P4UseGameAmbientOcclusion(Settings);
+    return Found;
+}
+
+void P4CountLightmapsWithoutAOMask(const TArray<FString>& Levels, int32& Lightmaps, int32& WithoutMask)
+{
+    Lightmaps = WithoutMask = 0;
+    for (const FString& Package : Levels)
+    {
+        const UWorld* World = LoadObject<UWorld>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)),
+            nullptr, LOAD_NoWarn | LOAD_Quiet);
+        const ULevel* Level = World ? World->PersistentLevel : nullptr;
+        UMapBuildDataRegistry* Registry = Level ? Level->MapBuildData : nullptr;
+        if (!Registry)
+            continue;
+        for (AActor* Actor : Level->Actors)
+        {
+            if (!IsValid(Actor))
+                continue;
+            TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
+            for (const UStaticMeshComponent* Part : Parts)
+            {
+                const FMeshMapBuildData* Data =
+                    Part->LODData.Num() ? Registry->GetMeshBuildData(Part->LODData[0].MapBuildDataId) : nullptr;
+                const FLightMap2D* Map = Data && Data->LightMap.IsValid() ? Data->LightMap->GetLightMap2D() : nullptr;
+                if (!Map)
+                    continue;
+                ++Lightmaps;
+                WithoutMask += Map->GetAOMaterialMaskTexture() == nullptr;
+            }
+        }
+    }
+}
+
+namespace
+{
 // Whether a lighting build gives a mesh component lighting that is seen: it is registered and drawn, it can have
 // static lighting, and its mesh has the lightmap coordinates it names.
 bool CanHoldMeshLighting(const UStaticMeshComponent* Part)
@@ -642,9 +693,7 @@ bool P4BuildEditedMapLighting(UWorld* PersistentMap, const FP4ExportGameInventor
             if (Each.Key.IsValid())
                 Each.Key->VisibilityId = Each.Value;
     };
-    // The build uses the Lightmass settings the game bakes this map with. Every lightmap of the game has ambient
-    // occlusion and its material mask, and the game draws each lightmap with that mask, so the build makes them
-    // even where the map's environment says nothing.
+    // The build uses the Lightmass settings the game bakes this map with, with ambient occlusion and its mask.
     AWorldSettings* WorldSettings = PersistentMap->GetWorldSettings();
     if (!WorldSettings)
     {
@@ -653,10 +702,7 @@ bool P4BuildEditedMapLighting(UWorld* PersistentMap, const FP4ExportGameInventor
     }
     const FLightmassWorldInfoSettings KeptLightmass = WorldSettings->LightmassSettings;
     FLightmassWorldInfoSettings Lightmass = KeptLightmass;
-    if (!GameLightmassSettings(PersistentMap, Lightmass, Out.LightmassSettingsFrom))
-        Out.LightmassSettingsFrom.Reset();
-    Lightmass.bUseAmbientOcclusion = true;
-    Lightmass.bGenerateAmbientOcclusionMaterialMask = true;
+    P4GameLightmassSettings(PersistentMap, Lightmass, Out.LightmassSettingsFrom);
     WorldSettings->LightmassSettings = Lightmass;
     ON_SCOPE_EXIT
     {

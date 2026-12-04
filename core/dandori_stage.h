@@ -36,6 +36,7 @@ struct Names {
     std::string ScenePackage, Scene;       // the parent scene: SD_<Key>
     std::string FloorPackage, Floor;       // its first floor: SD_<Key>_F00
     std::string CountsPackage, Counts;     // the floor's placement counts
+    std::string ListsPackage, Lists;       // APL_<Key>: the level's own list of placement lists, empty as made
     std::string PresetPackage, Preset;     // the table of starting Pikmin, with one row
     std::string PresetRow;
     std::string MenuPackage, MenuTable;    // the menu's table row (UICaveInfoTable); none for a title-screen battle
@@ -270,6 +271,8 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     N.Floor = Object(N.FloorPackage);
     N.CountsPackage = Here + "/APN_" + Key;
     N.Counts = Object(N.CountsPackage);
+    N.ListsPackage = Here + "/APL_" + Key;
+    N.Lists = Object(N.ListsPackage);
     N.PresetPackage = Here + "/DT_" + Key + "_Pikmin";
     N.Preset = Object(N.PresetPackage);
     N.PresetRow = "Start";

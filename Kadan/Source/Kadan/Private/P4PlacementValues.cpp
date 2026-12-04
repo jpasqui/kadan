@@ -28,10 +28,10 @@ bool TextOf(const FProperty* Field, const void* Data, FString& Out)
 
 // A member of a component transform field: the component's world transform for Rotation, Translation and
 // Scale3D, and the component's own property of that name for the rest.
-bool ComponentMember(
-    USceneComponent* Component, const std::string& Name, const P::Type& Type, P::Value& Out, FString& Error)
+bool ComponentMember(const FFillView& From, USceneComponent* Component, const std::string& Name, const P::Type& Type,
+    P::Value& Out, FString& Error)
 {
-    const FTransform Transform = Component->GetComponentTransform();
+    const FTransform Transform = From.World(Component);
     if (Name == "Rotation" && Type.Is == P::Kind::Quat)
     {
         const FQuat Q = Transform.GetRotation();
@@ -49,7 +49,7 @@ bool ComponentMember(
     }
     FProperty* Leaf = nullptr;
     void* Data = nullptr;
-    return Resolve(Component, Wide(Name), Leaf, Data, Error) && ToValue(Leaf, Data, Type, Out, Error);
+    return Resolve(From.Values(Component), Wide(Name), Leaf, Data, Error) && ToValue(Leaf, Data, Type, Out, Error);
 }
 } // namespace
 
@@ -290,11 +290,12 @@ bool ToValue(const FProperty* Field, const void* Data, const P::Type& Type, P::V
     return false;
 }
 
-bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString& Error)
+bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString& Error, bool ClassValues)
 {
     // The game's serializer (DemoTriggerComponent's, 0x01af06e0) takes the first component with the field's name as
     // a tag. A class's defaults need not instantiate the construction-script components, while the placed actor
-    // does: the placed actor's component is read for both.
+    // does: the placed actor's component is found for both, and the class's values are its template's.
+    const FFillView From{Actor, ClassValues};
     USceneComponent* Component = SceneComponentTagged(Actor, FName(*Wide(Field.Name)));
     if (!Component)
         return true;
@@ -304,7 +305,7 @@ bool ComponentValue(AActor* Actor, const P::Field& Field, P::Value& Out, FString
         for (const auto& One : Field.Of->Members)
             if (One.Name == Member.first)
                 Of = One.Of;
-        if (!Of || !ComponentMember(Component, Member.first, *Of, Member.second, Error))
+        if (!Of || !ComponentMember(From, Component, Member.first, *Of, Member.second, Error))
         {
             Error = Wide(Field.Name + "." + Member.first) + TEXT(": ") +
                 (Error.IsEmpty() ? FString(TEXT("not a member")) : Error);

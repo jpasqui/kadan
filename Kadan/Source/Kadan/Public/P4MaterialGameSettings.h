@@ -73,7 +73,11 @@ class KADAN_API UP4MaterialGameSettings : public UAssetUserData
 public:
     /** The kind of mesh the material is for. The game sets it on its masters. */
     UPROPERTY(EditAnywhere, Category = "C4", meta = (DisplayName = "Mesh type")) TEnumAsByte<EC4MaterialMeshType> C4MaterialMeshType = C4MMT_Default;
-    /** Where the game draws the material. GroundSoft materials read the scene behind them. */
+    /**
+     * Where the game draws the material. GroundSoft materials read the scene behind them. When one LOD of a static
+     * mesh has a GroundSoft material, the game draws only the GroundSoft materials of that LOD, so give every
+     * material of the LOD the same draw order. Export's notes name a mesh of yours that mixes them.
+     */
     UPROPERTY(EditAnywhere, Category = "C4", meta = (DisplayName = "Draw order")) TEnumAsByte<EC4MaterialDrawOrder> C4MaterialDrawOrder = C4MDO_Default;
     /** Scales the capsule shadows on the material. The game sets 0 on characters and on objects without capsule shadows. */
     UPROPERTY(EditAnywhere, Category = "C4", meta = (DisplayName = "Capsule shadow scale")) float C4ShaderParam0 = 1.f;

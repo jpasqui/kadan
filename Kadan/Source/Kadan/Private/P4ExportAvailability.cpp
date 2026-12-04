@@ -89,9 +89,8 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         Result.Reason = TEXT("Original asset state must be resolved before export");
         return Result;
     }
-    // A Dandori stage's or a new area's level may hold gameplay objects. An area's go into the level's own placement
-    // list, which a "maps" entry gives the level, and out of the cooked level. A stage's stay in its level, as Tsuchi
-    // gives placement lists only under the story's game rules.
+    // A Dandori stage's, a new area's or a new cave's level may hold gameplay objects. They go into the level's own
+    // placement list, which its cooked World Settings name, and out of the cooked level.
     const UWorld* StageWorld = Cast<UWorld>(Asset);
     const bool StageLevel = StageWorld && P4IsDandoriStageLevel(StageWorld, Names.PackageRoot);
     const bool AreaLevel = StageWorld && !StageLevel && P4IsNewAreaLevel(StageWorld, Names.PackageRoot);
@@ -226,7 +225,7 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
             }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
         Result.Reason = StageLevel
-            ? TEXT("Your Dandori stage's level ships whole, with its gameplay objects.")
+            ? TEXT("Your Dandori stage's level ships whole. Its gameplay objects go into the level's placement list, as in the game's own stages.")
             : AreaLevel
             ? TEXT("Your area's level ships whole. Its gameplay objects go into the level's placement list, and the game saves what becomes of them.")
             : CaveLevel

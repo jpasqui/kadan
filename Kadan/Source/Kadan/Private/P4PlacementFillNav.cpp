@@ -111,20 +111,20 @@ bool LinksValue(const UNavLinkComponent* Component, const P::Type& Array, P::Val
 
 // world_location: the world location of the actor's first component of the class / tag / name (the game reads its
 // component-to-world translation); the field is not there when the actor has none.
-bool WorldLocation(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool WorldLocation(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    USceneComponent* Scene = SceneComponentFor(Actor, Field, false, Error);
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, false, Error);
     if (!Scene)
         return false;
-    SetVec(Out, Scene->GetComponentLocation());
+    SetVec(Out, From.World(Scene).GetLocation());
     return true;
 }
 
 // world_location_or_zero: the same, and the zero vector when the actor has no such component (a fence without its
 // sound emitter).
-bool WorldLocationOrZero(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool WorldLocationOrZero(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    const TArray<UActorComponent*> Found = ComponentsFor(Actor, Field);
+    const TArray<UActorComponent*> Found = ComponentsFor(From.Actor, Field);
     if (Found.Num() == 0)
     {
         SetVec(Out, FVector::ZeroVector);
@@ -136,31 +136,32 @@ bool WorldLocationOrZero(AActor* Actor, UObject*, const P::Field& Field, P::Valu
         Error = FString::Printf(TEXT("the actor's %s is not a scene component"), *Wanted(Field));
         return false;
     }
-    SetVec(Out, Scene->GetComponentLocation());
+    SetVec(Out, From.World(Scene).GetLocation());
     return true;
 }
 
 // relative_location: the relative location of the last of the actor's components of the class / tag / name.
-bool RelativeLocation(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool RelativeLocation(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    USceneComponent* Scene = SceneComponentFor(Actor, Field, true, Error);
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, true, Error);
     if (!Scene)
         return false;
-    SetVec(Out, Scene->GetRelativeLocation());
+    const USceneComponent* Own = Cast<USceneComponent>(From.Values(Scene));
+    SetVec(Out, (Own ? Own : Scene)->GetRelativeLocation());
     return true;
 }
 
 // nav_links: the links of the actor's first nav link component (of the class / tag / name), as stored: the points are
 // the component's own, not moved into the world.
-bool NavLinks(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool NavLinks(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    const TArray<UActorComponent*> Found = ComponentsFor(Actor, Field);
+    const TArray<UActorComponent*> Found = ComponentsFor(From.Actor, Field);
     if (Found.Num() == 0)
     {
         Error = FString::Printf(TEXT("the actor has no %s"), *Wanted(Field));
         return false;
     }
-    const UNavLinkComponent* Links = Cast<UNavLinkComponent>(Found[0]);
+    const UNavLinkComponent* Links = Cast<UNavLinkComponent>(From.Values(Found[0]));
     if (!Links)
     {
         Error = FString::Printf(TEXT("the actor's %s is not a nav link component"), *Wanted(Field));
@@ -171,12 +172,12 @@ bool NavLinks(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FSt
 
 // nav_link_place: the last of the actor's components with the tag, a nav link component: its world location, then its
 // links (the item type's members of each).
-bool NavLinkPlace(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool NavLinkPlace(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    USceneComponent* Scene = SceneComponentFor(Actor, Field, true, Error);
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, true, Error);
     if (!Scene)
         return false;
-    const UNavLinkComponent* Links = Cast<UNavLinkComponent>(Scene);
+    const UNavLinkComponent* Links = Cast<UNavLinkComponent>(From.Values(Scene));
     P::Value* Location = Out.Find("Location");
     P::Value* Items = Out.Find("Links");
     const P::Type* ItemsType = nullptr;
@@ -189,18 +190,18 @@ bool NavLinkPlace(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out,
                        : FString(TEXT("not a place with links"));
         return false;
     }
-    SetVec(*Location, Scene->GetComponentLocation());
+    SetVec(*Location, From.World(Scene).GetLocation());
     return LinksValue(Links, *ItemsType, *Items, Error);
 }
 
 // box_relative: the first of the actor's box components of the class / tag / name: its relative transform (rotation,
 // location, scale) and its extent scaled by its world scale (UBoxComponent::GetScaledBoxExtent).
-bool BoxRelative(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+bool BoxRelative(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
 {
-    USceneComponent* Scene = SceneComponentFor(Actor, Field, false, Error);
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, false, Error);
     if (!Scene)
         return false;
-    const UBoxComponent* Box = Cast<UBoxComponent>(Scene);
+    const UBoxComponent* Box = Cast<UBoxComponent>(From.Values(Scene));
     P::Value* Rotation = Out.Find("Rotation");
     P::Value* Translation = Out.Find("Translation");
     P::Value* Scale = Out.Find("Scale3D");
@@ -215,7 +216,7 @@ bool BoxRelative(AActor* Actor, UObject*, const P::Field& Field, P::Value& Out, 
     SetQuat(*Rotation, Relative.GetRotation());
     SetVec(*Translation, Relative.GetTranslation());
     SetVec(*Scale, Relative.GetScale3D());
-    SetVec(*Extent, Box->GetScaledBoxExtent());
+    SetVec(*Extent, Box->GetUnscaledBoxExtent() * From.World(Scene).GetScale3D());
     return true;
 }
 

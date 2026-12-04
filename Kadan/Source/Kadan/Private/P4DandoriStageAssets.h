@@ -8,9 +8,9 @@
 class UDataTable;
 
 // The game assets a Dandori stage needs and the creator never makes: its parent and floor scenes, the floor's
-// placement counts, the starting Pikmin table and, for a hub stage, its menu table. They exist only in memory,
-// at the paths the plan names, until export cooks them, and are released when this object goes.
-// docs/internals/game-levels.md says why.
+// placement counts, the level's own list of placement lists, the starting Pikmin table and, for a hub stage, its
+// menu table. They exist only in memory, at the paths the plan names, until export cooks them, and are released
+// when this object goes. docs/internals/game-levels.md says why.
 class KADAN_API FP4DandoriStageAssets
 {
 public:
@@ -20,13 +20,16 @@ public:
     void Release()
     {
         Generated.Release();
+        FloorCounts = nullptr;
         Medals = nullptr;
         Rule.Reset();
     }
 
-    // The generated objects, in the order: parent scene, floor, counts, starting Pikmin, menu (hub stages), medals
-    // (a challenge with medal scores).
+    // The generated objects, in the order: parent scene, floor, counts, list of placement lists, starting Pikmin,
+    // menu (hub stages), medals (a challenge with medal scores).
     TArray<UObject*> Objects() const { return Generated.Objects(); }
+    // The floor's placement counts, which export fills from the level's placement list.
+    UObject* CountsAsset() const { return FloorCounts; }
     // A challenge with medal scores: its medal table, and the level's game rule, which export points at the table
     // while it cooks the level. Null otherwise.
     UDataTable* MedalTable() const { return Medals; }
@@ -36,6 +39,7 @@ public:
 
 private:
     FP4GeneratedPackages Generated;
+    UObject* FloorCounts = nullptr;
     UDataTable* Medals = nullptr;
     TWeakObjectPtr<AActor> Rule;
 };

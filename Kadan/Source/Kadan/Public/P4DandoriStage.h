@@ -105,6 +105,7 @@ struct KADAN_API FP4DandoriStagePlan
     FString World;
     TArray<FString> Sublevels;
     FString ScenePackage, Scene, FloorPackage, Floor, CountsPackage, Counts;
+    FString ListsPackage, Lists; // the level's own list of placement lists, which its cooked World Settings name
     FString PresetPackage, Preset, PresetRow, MenuPackage, MenuTable, MenuRow;
     FString MedalsPackage, Medals, MedalsRow; // a challenge with medal scores; empty otherwise
     FString StockParent; // the game's scene the stage's parent scene inherits from
@@ -118,5 +119,5 @@ KADAN_API bool P4PlanDandoriStage(
 KADAN_API bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const FP4ModDescriptor& Mod,
     FString& Json, TArray<FP4DandoriStagePlan>& Plans, FString& Error);
 // Whether World is the level of one of the mod's Dandori stages, or a sublevel that level streams. Its gameplay
-// objects stay in the level: Tsuchi gives placement lists only under the story's game rules.
+// objects go into the level's own placement list, as the game's stages hold theirs, and out of the cooked level.
 KADAN_API bool P4IsDandoriStageLevel(const UWorld* World, const FString& PackageRoot);

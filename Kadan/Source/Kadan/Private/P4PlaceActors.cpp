@@ -17,6 +17,7 @@
 #include "AssetRegistryModule.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/ITransaction.h"
 #include "Misc/PackageName.h"
 #include "UObject/MetaData.h"
 #include "UObject/UObjectIterator.h"
@@ -201,6 +202,37 @@ void FKadanModule::AfterEngineInit()
                 if (World && World->WorldType == EWorldType::Editor)
                     P4ApplyNativeConstructionPreviews(World);
             });
+    // A controller shows its environment as soon as it is given another one, by an edit or by an undo, and an
+    // environment of the creator's own shows a change of its values. The game's controller applies its environment in
+    // its own code, which the editor's declaration of it doesn't have, so Kadan's preview stands in.
+    const auto Environment = [](UObject* Object)
+    {
+        if (!GEditor || !P4IsNativeEnvironmentSource(Object))
+            return;
+        const AActor* Actor = Cast<AActor>(Object);
+        int32 Applied = 0;
+        for (TObjectIterator<UWorld> It; It; ++It)
+            if ((It->WorldType == EWorldType::Editor || It->WorldType == EWorldType::EditorPreview) &&
+                It->bIsWorldInitialized && !It->bIsTearingDown && (!Actor || Actor->GetWorld() == *It))
+                Applied += P4RefreshNativeEnvironmentPreviews(*It);
+        if (Applied)
+            GEditor->RedrawLevelEditingViewports();
+    };
+    if (!EnvironmentChangedHandle.IsValid())
+        EnvironmentChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddLambda(
+            [Environment](UObject* Object, FPropertyChangedEvent& Event)
+            {
+                // A value still being dragged is not applied: each step would capture the sky again.
+                if (Event.ChangeType != EPropertyChangeType::Interactive)
+                    Environment(Object);
+            });
+    if (!EnvironmentUndoneHandle.IsValid())
+        EnvironmentUndoneHandle = FCoreUObjectDelegates::OnObjectTransacted.AddLambda(
+            [Environment](UObject* Object, const FTransactionObjectEvent& Event)
+            {
+                if (Event.GetEventType() == ETransactionObjectEventType::UndoRedo)
+                    Environment(Object);
+            });
     // A save writes the map's own values, not the previews, and every navigation tile the map's meshes hold.
     if (!PreSaveHandle.IsValid())
         PreSaveHandle = FEditorDelegates::PreSaveWorld.AddLambda(
@@ -325,6 +357,8 @@ void FKadanModule::ShutdownModule()
     FEditorDelegates::OnMapOpened.Remove(MapHandle);
     FWorldDelegates::OnPreWorldInitialization.Remove(LayersHandle);
     FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
+    FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(EnvironmentChangedHandle);
+    FCoreUObjectDelegates::OnObjectTransacted.Remove(EnvironmentUndoneHandle);
     FEditorDelegates::PreSaveWorld.Remove(PreSaveHandle);
     FEditorDelegates::PostSaveWorld.Remove(PostSaveHandle);
     if (GEngine && ActorAddedHandle.IsValid())

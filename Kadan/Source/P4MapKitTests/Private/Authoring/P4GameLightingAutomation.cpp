@@ -1,5 +1,6 @@
 #if P4_MAPKIT_TESTS
 #include "P4GameLighting.h"
+#include "P4GameNames.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
@@ -9,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/LightComponent.h"
 #include "Engine/MapBuildDataRegistry.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Base64.h"
 #include "Misc/Compression.h"
@@ -188,6 +190,82 @@ bool FP4RemovedLightingBeforeGCTest::RunTest(const FString&)
     TestFalse(TEXT("Its still loaded component is also absent"),
         P4IsRetainedLightingObject(Level, Retained->GetStaticMeshComponent()));
     World->EditorDestroyActor(Retained, false);
+    return !HasAnyErrors();
+}
+
+// New level, Set up level and an edited map's rebake take the Lightmass settings of the section the level's day
+// environment names, and always turn on ambient occlusion and its material mask, which the game's lightmaps all have.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4GameLightmassSettingsTest, "P4MapKit.Export.GameLightmassSettings",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4GameLightmassSettingsTest::RunTest(const FString&)
+{
+    UClass* Controller = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvController"));
+    UClass* Scene = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvParamScene"));
+    UClass* Section = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvParamWorldSettings"));
+    if (!Controller || Controller->HasAnyClassFlags(CLASS_Abstract) || !Scene || !Section)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false,
+        FName(*(TEXT("GameLightmass_") + FGuid::NewGuid().ToString(EGuidFormats::Digits))), GetTransientPackage());
+    if (!TestNotNull(TEXT("The owned preview world exists"), World))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+    };
+
+    FLightmassWorldInfoSettings Settings;
+    FString From = TEXT("stale");
+    TestFalse(TEXT("A level without the game's environment controller has no game settings"),
+        P4GameLightmassSettings(World, Settings, From));
+    TestTrue(TEXT("And names no section"), From.IsEmpty());
+    TestTrue(TEXT("Its build still makes ambient occlusion and its mask"),
+        Settings.bUseAmbientOcclusion && Settings.bGenerateAmbientOcclusionMaterialMask);
+    TestEqual(TEXT("Its other settings stay"), Settings.StaticLightingLevelScale,
+        FLightmassWorldInfoSettings().StaticLightingLevelScale);
+
+    // Named as the game's own controller names them: by a soft or a hard reference, whichever the type has.
+    const auto Point = [](UObject* On, const TCHAR* Name, UObject* To)
+    {
+        if (const FSoftObjectProperty* Soft = FindFProperty<FSoftObjectProperty>(On->GetClass(), Name))
+            Soft->SetPropertyValue_InContainer(On, FSoftObjectPtr(To));
+        else if (const FObjectPropertyBase* Hard = FindFProperty<FObjectPropertyBase>(On->GetClass(), Name))
+            Hard->SetObjectPropertyValue_InContainer(On, To);
+        else
+            return false;
+        return true;
+    };
+    FActorSpawnParameters Spawn;
+    Spawn.ObjectFlags = RF_Transient;
+    AActor* Placed = World->SpawnActor<AActor>(Controller, FTransform::Identity, Spawn);
+    UObject* Day = NewObject<UObject>(GetTransientPackage(), Scene);
+    UObject* Values = NewObject<UObject>(GetTransientPackage(), Section);
+    const FStructProperty* Lightmass = FindFProperty<FStructProperty>(Section, TEXT("LightmassSettings"));
+    const FFloatProperty* Scale =
+        Lightmass ? FindFProperty<FFloatProperty>(Lightmass->Struct, TEXT("StaticLightingLevelScale")) : nullptr;
+    const FBoolProperty* Occlusion =
+        Lightmass ? FindFProperty<FBoolProperty>(Lightmass->Struct, TEXT("bUseAmbientOcclusion")) : nullptr;
+    const FBoolProperty* Mask =
+        Lightmass ? FindFProperty<FBoolProperty>(Lightmass->Struct, TEXT("bGenerateAmbientOcclusionMaterialMask")) : nullptr;
+    if (!TestNotNull(TEXT("The game's environment controller is placed"), Placed) ||
+        !TestTrue(TEXT("It names its day environment"), Point(Placed, TEXT("EnvParamSceneDay"), Day)) ||
+        !TestTrue(TEXT("Which names its world settings section"), Point(Day, TEXT("EnvParamWorldSettings"), Values)) ||
+        !TestTrue(TEXT("The section has the Lightmass settings Kadan reads"), Scale && Occlusion && Mask))
+        return false;
+    void* Held = Lightmass->ContainerPtrToValuePtr<void>(Values);
+    Scale->SetPropertyValue_InContainer(Held, 0.1f);
+    Occlusion->SetPropertyValue_InContainer(Held, false);
+    Mask->SetPropertyValue_InContainer(Held, false);
+
+    Settings = FLightmassWorldInfoSettings();
+    TestTrue(TEXT("A level with the game's environment controller has the game's settings"),
+        P4GameLightmassSettings(World, Settings, From));
+    TestEqual(TEXT("They are named by their section"), From, Values->GetPathName());
+    TestEqual(TEXT("The section's settings are taken"), Settings.StaticLightingLevelScale, 0.1f);
+    TestTrue(TEXT("Ambient occlusion and its mask are on, though the section has them off"),
+        Settings.bUseAmbientOcclusion && Settings.bGenerateAmbientOcclusionMaterialMask);
     return !HasAnyErrors();
 }
 #endif

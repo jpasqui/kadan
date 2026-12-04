@@ -8,6 +8,7 @@
 #include "P4NavigationLayer.h"
 #include "P4LevelChanges.h"
 #include "P4NativeConstructionPreview.h"
+#include "P4OriginalNavigationMesh.h"
 #include "P4PlacementExport.h"
 #include "P4MapKitCore/navigation_cook.h"
 #include "P4MapKitCore/navigation_map_export.h"
@@ -27,6 +28,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 #include "NavLinkHostInterface.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "NavMesh/RecastNavMesh.h"
@@ -212,6 +214,8 @@ struct FBuildScene
 {
     UWorld* World = nullptr;
     const TMap<ULevel*, bool>* LevelVariants = nullptr;
+    // Show leaves a sublevel that is not loaded out instead of refusing the build.
+    bool bLoadedOnly = false;
     TArray<TPair<ULevel*, bool>> Shown;
     TArray<TPair<UActorComponent*, bool>> Navigation;
     ~FBuildScene() { Restore(); }
@@ -239,7 +243,7 @@ struct FBuildScene
             const bool Wanted = !P4IsOlimarNavigationLevel(Package) || HeroLevels;
             if (!Level)
             {
-                if (!Wanted)
+                if (!Wanted || bLoadedOnly)
                     continue;
                 Error = FString::Printf(
                     TEXT(
@@ -403,22 +407,24 @@ struct FExportNavigationSystem
     {
         if (World)
         {
-            // Navigation actors the build spawned are removed while their system still knows them.
             TArray<ANavigationData*> Spawned;
             for (TActorIterator<ANavigationData> It(World); It; ++It)
                 if (IsValid(*It) && !PriorActors.Contains(*It))
                     Spawned.Add(*It);
-            for (ANavigationData* Actor : Spawned)
-                World->DestroyActor(Actor);
             if (Made.IsValid())
             {
-                // Unregisters the temporary system's delegates and data. CleanupUnsafe keeps the
-                // editor world's navigation link ids, which CleanupWithWorld would reset.
+                // Unregisters the temporary system's delegates and data, its crowd manager first: one left
+                // while the meshes go looks for another and logs an error when there is none. CleanupUnsafe
+                // keeps the editor world's navigation link ids, which CleanupWithWorld would reset.
                 Made->CleanUp(FNavigationSystem::ECleanupMode::CleanupUnsafe);
                 if (World->GetNavigationSystem() == Made.Get())
                     World->SetNavigationSystem(nullptr);
                 Made.Reset();
             }
+            // Navigation actors the build spawned are removed after their system has let them go; the
+            // editor's own system unregisters them as they are.
+            for (ANavigationData* Actor : Spawned)
+                World->DestroyActor(Actor);
         }
         for (const auto& Pair : Dirty)
             if (Pair.Key.IsValid())
@@ -630,11 +636,16 @@ void CountMesh(const ARecastNavMesh* Mesh, int32& Tiles, int32& Polygons)
     }
 }
 
-// The world's navigation mesh for the agent, in any of its loaded levels.
+// The world's navigation mesh for the agent, in any of its loaded levels. A world loaded but not open lists no
+// levels: its persistent level is the one there is.
 ARecastNavMesh* AgentMesh(const UWorld* World, const FNavDataConfig& Agent)
 {
     const UClass* Class = Agent.GetNavDataClass<ANavigationData>();
+    TArray<const ULevel*> Levels;
     for (const ULevel* Level : World->GetLevels())
+        Levels.Add(Level);
+    Levels.AddUnique(World->PersistentLevel);
+    for (const ULevel* Level : Levels)
         if (Level)
             for (AActor* Actor : Level->Actors)
                 if (ARecastNavMesh* Mesh = Cast<ARecastNavMesh>(Actor))
@@ -654,6 +665,83 @@ UNavigationSystemModuleConfig* GameNavigationConfig(const UWorld* World)
         : nullptr;
     UClass* Class = GameNavigationSystemClass();
     return Config && Class && Config->NavigationSystemClass == FSoftClassPath(Class) ? Config : nullptr;
+}
+
+FString NoNavigation(const FString& Name, const FNavDataConfig& Agent)
+{
+    return FString::Printf(
+        TEXT(
+            "%s has no navigation for %s (a radius of %d cm). Keep its ground inside a Nav Mesh Bounds Volume, then open the level and choose Kadan > Set up level."),
+        *Name, *AgentLabel(Agent), FMath::RoundToInt(Agent.AgentRadius));
+}
+
+// The navigation of a level that is not open in the editor, built in a copy of it with its sublevels shown and the
+// previews of the game's objects in, as for an open level. The level's own navigation meshes then hold the copy's
+// tiles, which its cook writes.
+bool BuildInCopy(UWorld* World, const FGameAgents& Game, const FString& Name, FString& Why)
+{
+    FP4ExportNavigationWorld Snapshot;
+    UWorld* Copy = Snapshot.Load(World->GetOutermost()->GetName(), Why);
+    if (!Copy)
+        return false;
+    // The system the copy's World Settings name, retired before the copy is: CleanupUnsafe keeps the editor world's
+    // navigation link ids, which the copy's own cleanup would reset.
+    struct FCopySystem
+    {
+        UWorld* World = nullptr;
+        UNavigationSystemV1* System = nullptr;
+        ~FCopySystem()
+        {
+            if (!System)
+                return;
+            System->CleanUp(FNavigationSystem::ECleanupMode::CleanupUnsafe);
+            if (World->GetNavigationSystem() == System)
+                World->SetNavigationSystem(nullptr);
+        }
+    } Running;
+    Running.World = Copy;
+    FNavigationSystem::AddNavigationSystemToWorld(*Copy, FNavigationSystemRunMode::EditorMode, nullptr, true, true);
+    Running.System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Copy);
+    if (!Running.System || Running.System->GetClass() != GameNavigationSystemClass())
+    {
+        Why = TEXT("The game's navigation system could not be started for ") + Name +
+            TEXT(". Open the level and choose Kadan > Set up level.");
+        return false;
+    }
+    {
+        FBuildScene Scene;
+        Scene.World = Copy;
+        Scene.LevelVariants = &Snapshot.Variants();
+        if (!Scene.Show(false, Why))
+            return false;
+        FP4ResumeNativePreviews Previews;
+        ON_SCOPE_EXIT
+        {
+            P4ForgetNativePreviews(Copy);
+        };
+        P4ApplyNavigationPreviews(Copy);
+        Running.System->Build();
+    }
+    UPackage* Package = World->GetOutermost();
+    const bool WasDirty = Package->IsDirty();
+    for (const FNavDataConfig& Agent : Game.Agents)
+    {
+        ARecastNavMesh* Own = AgentMesh(World, Agent);
+        // A level without the mesh is told so after.
+        if (!Own)
+            continue;
+        // The copy keeps the names of the level's actors.
+        const ARecastNavMesh* Built = Own->GetLevel() == World->PersistentLevel
+            ? FindObject<ARecastNavMesh>(Copy->PersistentLevel, *Own->GetName())
+            : nullptr;
+        if (!P4CopyNavigationTiles(Built, *Own))
+        {
+            Why = NoNavigation(Name, Agent);
+            return false;
+        }
+    }
+    Package->SetDirtyFlag(WasDirty);
+    return true;
 }
 } // namespace
 
@@ -768,16 +856,31 @@ bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& 
             TEXT("system. Open the level and choose Kadan > Set up level.");
         return false;
     }
-    if (Rebuild && World->WorldType == EWorldType::Editor)
-        if (UNavigationSystemV1* System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
-            if (System->GetClass() == GameNavigationSystemClass())
-            {
-                // An export reads the map without the editor's previews of the game's objects. The navigation is
-                // built with them in, as the game's editor built it with the objects constructed.
-                FP4ResumeNativePreviews Previews;
-                P4ApplyNativeConstructionPreviews(World);
-                System->Build();
-            }
+    if (Rebuild)
+    {
+        UNavigationSystemV1* System = World->WorldType == EWorldType::Editor
+            ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World)
+            : nullptr;
+        if (System && System->GetClass() == GameNavigationSystemClass())
+        {
+            // The editor registers nothing in a sublevel it hides, so the build would leave out its ground and its
+            // objects' links. Hidden sublevels are shown for the build and hidden again after it. One the map has not
+            // loaded stays out of the build.
+            FBuildScene Scene;
+            Scene.World = World;
+            Scene.bLoadedOnly = true;
+            if (!Scene.Show(false, Why))
+                return false;
+            // An export reads the map without the editor's previews of the game's objects. The navigation is
+            // built with them in, as the game's editor built it with the objects constructed.
+            FP4ResumeNativePreviews Previews;
+            P4ApplyNativeConstructionPreviews(World);
+            System->Build();
+        }
+        // A level that is not open would ship the navigation it was saved with.
+        else if (!BuildInCopy(World, Game, Name, Why))
+            return false;
+    }
     TArray<FString> Parts;
     for (const FNavDataConfig& Agent : Game.Agents)
     {
@@ -785,10 +888,7 @@ bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& 
         CountMesh(AgentMesh(World, Agent), Tiles, Polygons);
         if (!Tiles)
         {
-            Why = FString::Printf(
-                TEXT(
-                    "%s has no navigation for %s (a radius of %d cm). Keep its ground inside a Nav Mesh Bounds Volume, then open the level and choose Kadan > Set up level."),
-                *Name, *AgentLabel(Agent), FMath::RoundToInt(Agent.AgentRadius));
+            Why = NoNavigation(Name, Agent);
             return false;
         }
         Parts.Add(FString::Printf(TEXT("%s %d polygons"), *AgentLabel(Agent), Polygons));
@@ -911,6 +1011,8 @@ bool P4BakeMapNavigation(UWorld* World, const FString& MapPackage,
     Nav::Problem Problem;
     In.Package = TCHAR_TO_UTF8(*MapPackage);
     In.Stock = Stock;
+    // The game's own walls and geysers have their links in the game's navigation, carried over, and in the bake.
+    In.MatchBakedLinks = true;
     FExportNavigationSystem NavigationSystem;
     if (!NavigationSystem.Ready(World, Stock, Error, LevelVariants != nullptr))
         return false;
@@ -945,15 +1047,30 @@ bool P4BakeMapNavigation(UWorld* World, const FString& MapPackage,
     UPackage* Persistent = World->GetOutermost();
     const bool WasDirty = Persistent->IsDirty();
     {
+        // The gameplay objects are left out, but a climbing wall's and a geyser's links are not theirs: they are
+        // their link proxies' (child actors), which a copy of the map has as their templates. The previews put them
+        // where the game has them. A sublevel shown again makes its child actors again, so before each build.
+        FP4ResumeNativePreviews Previews;
+        ON_SCOPE_EXIT
+        {
+            if (LevelVariants)
+                P4ForgetNativePreviews(World);
+        };
         FBuildScene Scene;
         Scene.World = World;
         Scene.LevelVariants = LevelVariants;
         Scene.LeaveOutGameplay();
-        if (!Scene.Show(false, Error) || !Build(World, false, In.Bakes, Error))
+        if (!Scene.Show(false, Error))
+            return false;
+        P4ApplyNavigationPreviews(World);
+        if (!Build(World, false, In.Bakes, Error))
             return false;
         if (HeroActors)
         {
-            if (!Scene.Show(true, Error) || !Build(World, true, In.HeroBakes, Error))
+            if (!Scene.Show(true, Error))
+                return false;
+            P4ApplyNavigationPreviews(World);
+            if (!Build(World, true, In.HeroBakes, Error))
                 return false;
             In.HasHeroBake = true;
         }

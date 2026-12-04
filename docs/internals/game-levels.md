@@ -30,6 +30,14 @@ Kadan's recipes and generated scenes follow these examples:
   -1 and no points.
 - **Sublevels.** Stock levels share Background, Demo, Effects, Foliage, GameArea, NPC, Objects,
   Player, Sound, SoundOption and Teki. Title battles add `LVS_Objects` and `LVS_Demo`.
+- **Folders.** From the container listing: each level has a folder named for it, with `Sublevels`
+  inside. Areas are under `Carrot4/Maps/Main/Area` (`Area003/Area003_P`), cave floors under their
+  cave's folder (`Maps/Madori/Cave/Cave003/Cave003_F00`, which also holds `ActorPlacementInfo` and
+  `ActorPlacedNum`), and the battles of both menus under `Maps/Madori/Ddb` (`DDB_AI001`). A challenge
+  is a one-floor cave: the twelve `CaveSP` scenes open `CaveNNN_F00_P` levels. New level uses the
+  same folders in the mod's content folder. A challenge's level is named without a floor, so it gets
+  no cave folder around it. Nothing finds a level by its folder, so levels made before stay in the
+  shared `Maps` or `Stages` folder.
 
 | Level | Game rule | Environment | Start |
 | --- | --- | --- | --- |
@@ -54,8 +62,8 @@ Each captain is in the Player sublevel, and the ship, camps and Onions are in Ob
 
 The game makes none of a level's placed objects when
 `MyWorldSettings.ActorPlacementInfoListAssets` is empty (`FUN_01c034a0`). It never marks the
-object generators as built either, so Tsuchi's lists would never be added. Every new area and cave
-floor therefore names its own `APL_` asset, but only in the cooked copy.
+object generators as built either, so Tsuchi's lists would never be added. Every new area, cave
+floor and Dandori stage therefore names its own `APL_` asset, but only in the cooked copy.
 
 Objects used both day and night must be in **the level's own list**, not one Tsuchi gives through
 `maps`. Tsuchi's lists arrive after the world starts. Seen on 1.1.1, with the base moved away from
@@ -72,6 +80,13 @@ placement number the same whichever list holds it, because saves use those numbe
 
 A placed object's child actors, such as gate pillars, the ends of a climbing wall or the ship's box,
 are made by their parent. Giving them rows or leaving them in the cooked level makes duplicates.
+
+Unreal 4.26 doesn't save where a component stands in the world. It works that out when it registers
+the component. The editor registers nothing in a sublevel it hides, so those parts read as standing
+at the origin. A level export loads without its map is registered in a world of its own, without the
+transform the map streams it with. Read placed objects' places inside `FP4PlaceInMap`. Seen in the
+editor test `P4MapKit.Export.ClosedLevelPlacements`. Whether the game's maps stream any level with a
+transform other than the identity is unknown.
 
 A captain belongs in the Player sublevel, never in a placement list.
 
@@ -130,9 +145,25 @@ the glow source from its name and number.
   a row with that name, so the cooked level's rule names a medal table of its own. Whether the game
   uses the placed rule's table or the class default is **still unknown**. On 1.1.1, changing the
   stock row changed the goal, but clearing the actor's table after loading was too late to tell.
-- Stage objects stay in the cooked level. Tsuchi adds `maps` lists only under story rules, not cave
-  or battle rules. Stock stages use placement lists in their World Settings. Whether the game runs
-  objects placed directly in a stage is **still unknown**.
+- **Stages name their own placement lists.** `Cave029_F00_P` names `APL_Cave029_F00_P`, whose
+  lists hold its creatures, objects and NPC, one per sublevel. The ship, camps and Onions have rows;
+  the captains don't. Kadan gives a stage `APL_<key>` beside its scene, with one list for all its
+  objects, and leaves them out of the cooked level, as for areas. The stock cooked levels still hold
+  every listed object as a level actor with its row's placement number. How the game treats those
+  copies is **still unknown**. A Kadan battle played on 2.0.0 had its objects where its rows put them.
+- **Battle camps are numbered.** In `DDB_AI001_P` and `DDB_AI002_P` (1.1.1 files), the camp under
+  team A's Onion has `AreaBaseCamp.BaseCampId` 0 and team B's has 1. The camp class
+  (`GOnyonCampBase`) gives 0, and the component's own default isn't 0. On 2.0.0, a Kadan battle
+  with both camps at 0 started team A's captain and both Onions at team B's camp. New level gives
+  the second camp 1. A creator who places camps by hand has to number them.
+- **Title battles have a second list.** `DDB_AI001_P` and `DDB_AI002_P` also name
+  `ActorPlacementInfoListAssetForLVS`, a copy of their objects with other placement numbers. When a
+  flag, presumably the title-screen battle's, is set, `FUN_01bff640` reads that list alone if it is
+  named, else `ActorPlacementInfoListAssets`. Kadan names only the latter. Two more single-list
+  fields work the same way under flags nobody has identified.
+- **Stage counts aren't zero.** They count treasures and gold nuggets but no creatures, as caves
+  do: `Cave029_F00` counts 10 treasures and 143 nuggets, and none of its 11 creatures. What the game
+  reads them for is **unknown**. `SD_CaveLVS000_F00` opens `DDB_AI001_P` but names AI002's counts.
 
 ## Level setup
 
@@ -145,6 +176,13 @@ the glow source from its name and number.
   here.
 - Area001's controller also sets sun angle offsets (altitude -7, azimuth 29). Kadan's recipe doesn't
   copy them, so a new area's sun stands at a different angle.
+- **Lightmass.** A stock map's World Settings hold none of its Lightmass settings. Its day
+  environment's `EnvParamWorldSettings` section does, and the sections read all turn on ambient
+  occlusion and its material mask. Stock lightmaps have the mask, and the terrain master materials
+  read `PrecomputedAOMask`. A creator's own build makes the mask only when the persistent level's
+  World Settings turn both on, so New level and Set up level copy the section there and turn them
+  on, and export counts lightmaps without the mask. What a missing mask changes in the game is
+  **still unknown**.
 
 ### Traps that cook without an error
 

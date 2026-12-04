@@ -233,66 +233,6 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     return !HasAnyErrors();
 }
 
-namespace
-{
-// Whether the file holds Text, as the name table of a saved package holds a name.
-bool FileNames(const FString& File, const FString& Text)
-{
-    TArray<uint8> Bytes;
-    if (!FFileHelper::LoadFileToArray(Bytes, *File))
-        return false;
-    const FTCHARToUTF8 Utf8(*Text);
-    const int32 Size = Utf8.Length();
-    for (int32 At = 0; At + Size <= Bytes.Num(); ++At)
-        if (FMemory::Memcmp(Bytes.GetData() + At, Utf8.Get(), Size) == 0)
-            return true;
-    return false;
-}
-
-// A game class at its game path: the project's, or a Blueprint of GActor made here, as the player's game has it.
-struct FGameClassHere
-{
-    UClass* Class = nullptr;
-    UBlueprint* Made = nullptr;
-    UPackage* MadePackage = nullptr;
-    FGameClassHere(UClass* GActor, const FString& Package, const TCHAR* Name)
-    {
-        if (FPackageName::DoesPackageExist(Package) || FindPackage(nullptr, *Package))
-            Class = LoadObject<UClass>(nullptr, *(Package + TEXT(".") + Name + TEXT("_C")));
-        else
-        {
-            MadePackage = CreatePackage(*Package);
-            Made = FKismetEditorUtilities::CreateBlueprint(GActor, MadePackage, Name, BPTYPE_Normal,
-                UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
-            Class = Made ? *Made->GeneratedClass : nullptr;
-        }
-    }
-    ~FGameClassHere()
-    {
-        if (!Made)
-            return;
-        Made->ClearFlags(RF_Public | RF_Standalone);
-        // Off the game's path: a later test would find this class there until it is collected, and saving an object of
-        // a class whose package is being destroyed stops the editor.
-        MadePackage->Rename(*(TEXT("/Temp/P4StandIn_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)), nullptr,
-            REN_DontCreateRedirectors | REN_DoNotDirty | REN_NonTransactional | REN_ForceNoResetLoaders);
-        MadePackage->SetDirtyFlag(false);
-        MadePackage->MarkPendingKill();
-    }
-};
-
-// Whether a placed object's AI component is a creature's.
-bool IsCreature(const AActor* Actor)
-{
-    TInlineComponentArray<UActorComponent*> Components(Actor);
-    for (const UActorComponent* Component : Components)
-        for (const UClass* Class = Component ? Component->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
-            if (Class->GetName() == TEXT("TekiAIComponent"))
-                return true;
-    return false;
-}
-} // namespace
-
 // A gameplay object placed in a new area's Objects sublevel goes into the build level's own placement list, which a
 // "maps" entry gives the level, so that the game saves what becomes of it. The cooked sublevel leaves it out; the
 // saved one keeps it. A treasure's row counts for treasures, and the build's counts say what the list makes.

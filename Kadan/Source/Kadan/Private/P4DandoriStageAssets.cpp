@@ -180,10 +180,11 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
     }
     UClass* SceneClass = P4GameClassNamed(TEXT("GameSceneData"));
     UClass* CountsClass = P4GameClassNamed(TEXT("ActorPlacedNumAsset"));
-    if (!SceneClass || !CountsClass || !P4GameStructNamed(TEXT("UICaveInfoTable")) ||
+    UClass* ListsClass = P4GameClassNamed(TEXT("ActorPlacementInfoListAsset"));
+    if (!SceneClass || !CountsClass || !ListsClass || !P4GameStructNamed(TEXT("UICaveInfoTable")) ||
         !P4GameStructNamed(TEXT("PresetPikminDataTable")))
     {
-        Error = TEXT("This project lacks the game's scene, counts or table types. Import a map first.");
+        Error = TEXT("This project lacks the game's scene, counts, placement list or table types. Import a map first.");
         return false;
     }
     const bool Hub = Form->Menu != EP4DandoriMenu::TitleBattle;
@@ -195,19 +196,22 @@ bool FP4DandoriStageAssets::Create(const UP4DandoriStage* Form, const FP4Dandori
         return false;
     };
     // The parent inherits from the game's scene, at its own path. The floor names the parent, opens the creator's
-    // level by a fixed selection and names its counts.
+    // level by a fixed selection and names its counts, which export fills from the level's placement list.
     UObject* Stock = Generated.Game(P4DandoriStockParentPath(Form->Menu), SceneClass, Error);
     UObject* Scene = Stock ? Generated.Make(Plan.ScenePackage, SceneClass, Error) : nullptr;
     UObject* Floor = Scene ? Generated.Make(Plan.FloorPackage, SceneClass, Error) : nullptr;
     UObject* Counts = Floor ? Generated.Make(Plan.CountsPackage, CountsClass, Error) : nullptr;
+    // The level's own list of placement lists, as made: it holds none.
+    UObject* Lists = Counts ? Generated.Make(Plan.ListsPackage, ListsClass, Error) : nullptr;
     UDataTable* Preset =
-        Counts ? Generated.MakeTable(Plan.PresetPackage, P4GameStructNamed(TEXT("PresetPikminDataTable")), Error) : nullptr;
+        Lists ? Generated.MakeTable(Plan.PresetPackage, P4GameStructNamed(TEXT("PresetPikminDataTable")), Error) : nullptr;
     UDataTable* MenuTable =
         Preset && Hub ? Generated.MakeTable(Plan.MenuPackage, P4GameStructNamed(TEXT("UICaveInfoTable")), Error) : nullptr;
     if (!Preset || (Hub && !MenuTable) || !P4WriteEmptyCounts(Counts, CountsVersion, Error) ||
         !P4WriteGameScene(Scene, Stock, FString(), nullptr, Error) ||
         !P4WriteGameScene(Floor, Scene, Plan.World, Counts, Error))
         return Fail(FString());
+    FloorCounts = Counts;
 
     // The starting Pikmin. A challenge has one player, whose second map is empty. In a battle the second player
     // starts with the same Pikmin unless the form gives them others.

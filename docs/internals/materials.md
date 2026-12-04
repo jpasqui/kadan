@@ -82,3 +82,61 @@ Volumetric and high-quality lightmaps also use different formulas for bent-norma
 - The disk formula uses these View bytes: 3072 (direction), 3168 (luminance), 3200 (cosine of half
   the apex angle), 3248 (camera origin), 3264 (planet center), 3368 and 3372 (bottom and top
   radius) and 3436 (capture mask). Byte 3200 is part of the formula, not a material setting.
+
+## Parameter collections differ between game builds
+
+`MPC_Env` has seven scalars in 1.1.1 and nine in 2.0.0 (Nintendo Switch): 2.0.0 adds
+`TranslucencyProjectionShadowIndex` and `EffectPhotoModeFadeOpacity` after the seven. A collection's
+buffer holds its scalars four to a row, then its vectors, so every vector of `MPC_Env` is 16 bytes
+later in 2.0.0 (`ShadowProjectionParams02` is at byte 96, not 80). The first seven scalars keep
+their bytes. Each build's shaders read their own layout, so find a collection parameter by its name
+in the collection the material names, not by a byte offset. Known by reading `MPC_Env` and
+`MPC_Camera` of both builds as Kadan imports them (`MPC_Camera` is the same in both). The game's
+other collections weren't compared.
+
+## Mesh sections the game doesn't draw
+
+When one LOD of a static mesh has a section whose material has the draw order GroundSoft, the game
+draws only that LOD's GroundSoft sections. `C4MaterialDrawOrder` is a setting of the master, and an
+instance can't override it.
+
+Export ships a creator's static mesh that has such a LOD as it is and names it in the export's
+notes. **What ships** names it too, on the row of a level or Blueprint of the creator's own. It
+isn't refused: the mod is valid, the game draws it by its own rule, and the rule is only partly
+known.
+
+- **Seen in the game (1.1.1 and 2.0.0, Eden, docked, by swapping materials on live components
+  through Tsuchi):** LOD 0 of the stock ground mesh `SM_stg_Area003_G_GroundM00` drew whole with
+  every slot on its GroundSoft instance, and whole with every slot on its `_LOD1` instance, whose
+  draw order is the default. With one slot on the `_LOD1` instance and the rest GroundSoft, that
+  slot's section wasn't drawn. With one slot GroundSoft and the rest on `_LOD1` instances, only
+  that slot's section was drawn. A tester's mesh with four slots on `_SoftOff` instances and one on
+  `MI_stg_Area003_G_Ground63` drew only the fifth, and drew whole with all five on GroundSoft
+  instances. Static and Movable components behaved the same.
+- **Seen on 2.0.0 only:** in the same mesh, otherwise GroundSoft, a slot wasn't drawn with an
+  instance of `M_stg_Wall_Opaque_00_Master`, `M_stg_Ground_Opaque_00_Master`,
+  `M_stg_Background_Masked_00_Master` (masked) or `M_stg_WaterSurface_Master` (translucent, draw
+  order XluUseSceneColor). Each of the four was drawn when it was on every slot.
+- **In the cooked 1.1.1 files:** none of the 525 ground meshes has a LOD that mixes GroundSoft with
+  another draw order. Their LOD 0 is all GroundSoft or all default, and their lower LODs are all
+  default, so the rule is about one LOD, not the whole mesh. The plain instances, such as
+  `MI_stg_Area003_G_Ground60`, have `M_stg_Ground_Layer_Soft_Opaque_00_Master`, which sets
+  GroundSoft. The `_SoftOff`, `_LOD1` and `_LOD2` instances have
+  `M_stg_Ground_Layer_Opaque_00_Master`, which doesn't. The game's ground Blueprints, such as
+  `MDL_stg_Area003_G_GroundM26`, keep the `_SoftOff` instances on a second mesh component.
+- **Not the cause:** `bC4MaterialParam11`. In the 1.1.1 files the `_SoftOff` instances override it
+  on and the `_LOD1` instances leave it off, and in the game both go undrawn beside a GroundSoft
+  slot (1.1.1 and 2.0.0). What the flag does is unknown.
+- **Inferred:** that the draw order is the setting that decides. The masters tested differ in more
+  than it. Kadan goes by the draw order because five masters without GroundSoft behaved alike.
+- **Unknown:** why the renderer does this, and whether it holds for skeletal meshes, which Kadan
+  doesn't check.
+
+The export reads the master of each of the game's materials from the game's own cooked package,
+because the project's copy can be wrong or missing. The mod's own masters are read from Kadan's
+settings, which is what Kadan cooks. When a draw order can't be read, the notes say so. **What
+ships** reads the project's copies only and says nothing of a LOD with a master it holds no
+settings for, so it can miss what the export's notes say.
+
+A component that keeps its Blueprint template's mesh and materials is checked in that Blueprint, so
+the game's Blueprints placed in a level get no note.

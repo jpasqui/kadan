@@ -18,6 +18,8 @@ private:
     FDelegateHandle MapHandle;
     FDelegateHandle LayersHandle;
     FDelegateHandle LevelAddedHandle;
+    FDelegateHandle EnvironmentChangedHandle;
+    FDelegateHandle EnvironmentUndoneHandle;
     FDelegateHandle PreSaveHandle;
     FDelegateHandle PostSaveHandle;
     FDelegateHandle ActorAddedHandle;

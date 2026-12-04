@@ -28,13 +28,14 @@ CORE_TESTS = (
     'new_level_test.cpp',
     'cooked_name_sort_test.cpp', 'export_container_test.cpp', 'export_contract_test.cpp', 'export_package_test.cpp',
     'export_registry_test.cpp', 'game_builds_test.cpp', 'lighting_sun_test.cpp', 'lighting_registry_test.cpp',
-    'material_source_complements_test.cpp', 'material_source_runtime_textures_test.cpp',
+    'material_not_drawn_test.cpp', 'material_source_complements_test.cpp', 'material_source_runtime_textures_test.cpp',
     'material_source_shadow_dispatch_test.cpp', 'material_source_shadow_factor_test.cpp',
     'material_source_shadow_span_test.cpp', 'mesh_collision_fidelity_test.cpp', 'mesh_nav_collision_test.cpp',
     'native_custom_backend_archive_test.cpp', 'navigation_boundary_test.cpp', 'navigation_cook_test.cpp',
-    'new_map_census_test.cpp',
+    'navigation_stock_test.cpp', 'new_map_census_test.cpp',
     'ampere_encode_test.cpp', 'own_sage_payload_test.cpp',
     'package_compare_test.cpp', 'package_index_test.cpp', 'physics_body_test.cpp', 'placement_params_test.cpp', 'quality_test.cpp', 'gate_wall_test.cpp', 'build_wall_test.cpp',
+    'geyser_link_test.cpp', 'navigation_link_match_test.cpp',
     'static_mesh_facts_test.cpp', 'table_edit_export_test.cpp',
 )
 # Tests that link the compiler, staged as the plugin builds it (tools/native_custom_backend_sources.py).
@@ -44,10 +45,10 @@ MORE_CORE_TESTS = (
     'custom_material_archive_test.cpp', 'custom_material_opaque_test.cpp', 'light_function_export_test.cpp',
     'material_cancel_poll_test.cpp', 'material_collection_prerequisites_test.cpp',
     'material_eye_adaptation_generic_test.cpp', 'material_family_registry_test.cpp', 'material_game_reads_test.cpp',
-    'material_graph_canon_test.cpp', 'material_recovery_parity_test.cpp', 'material_source_usage_test.cpp',
-    'original_inventory_test.cpp', 'particle_cutout_test.cpp', 'physics_asset_native_test.cpp',
-    'registry_input_lease_unavailable_test.cpp', 'registry_source_contract_test.cpp', 'sage_varyings_test.cpp',
-    'table_row_comparison_test.cpp', 'wwise_inventory_test.cpp', 'wwise_pcm_test.cpp',
+    'material_graph_canon_test.cpp', 'material_light_function_test.cpp', 'material_recovery_parity_test.cpp',
+    'material_source_usage_test.cpp', 'original_inventory_test.cpp', 'particle_cutout_test.cpp',
+    'physics_asset_native_test.cpp', 'registry_input_lease_unavailable_test.cpp', 'registry_source_contract_test.cpp',
+    'sage_varyings_test.cpp', 'table_row_comparison_test.cpp', 'wwise_inventory_test.cpp', 'wwise_pcm_test.cpp',
 )
 # The tests/*_test.cpp programs the gate does not run, each with the reason. The gate runs a program without
 # arguments and links only the C++ library.
