@@ -214,6 +214,8 @@ struct FBuildScene
 {
     UWorld* World = nullptr;
     const TMap<ULevel*, bool>* LevelVariants = nullptr;
+    // Show leaves a sublevel that is not loaded out instead of refusing the build.
+    bool bLoadedOnly = false;
     TArray<TPair<ULevel*, bool>> Shown;
     TArray<TPair<UActorComponent*, bool>> Navigation;
     ~FBuildScene() { Restore(); }
@@ -241,7 +243,7 @@ struct FBuildScene
             const bool Wanted = !P4IsOlimarNavigationLevel(Package) || HeroLevels;
             if (!Level)
             {
-                if (!Wanted)
+                if (!Wanted || bLoadedOnly)
                     continue;
                 Error = FString::Printf(
                     TEXT(
@@ -861,6 +863,14 @@ bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& 
             : nullptr;
         if (System && System->GetClass() == GameNavigationSystemClass())
         {
+            // The editor registers nothing in a sublevel it hides, so the build would leave out its ground and its
+            // objects' links. Hidden sublevels are shown for the build and hidden again after it. One the map has not
+            // loaded stays out of the build.
+            FBuildScene Scene;
+            Scene.World = World;
+            Scene.bLoadedOnly = true;
+            if (!Scene.Show(false, Why))
+                return false;
             // An export reads the map without the editor's previews of the game's objects. The navigation is
             // built with them in, as the game's editor built it with the objects constructed.
             FP4ResumeNativePreviews Previews;
