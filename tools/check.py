@@ -45,10 +45,10 @@ MORE_CORE_TESTS = (
     'custom_material_archive_test.cpp', 'custom_material_opaque_test.cpp', 'light_function_export_test.cpp',
     'material_cancel_poll_test.cpp', 'material_collection_prerequisites_test.cpp',
     'material_eye_adaptation_generic_test.cpp', 'material_family_registry_test.cpp', 'material_game_reads_test.cpp',
-    'material_graph_canon_test.cpp', 'material_recovery_parity_test.cpp', 'material_source_usage_test.cpp',
-    'original_inventory_test.cpp', 'particle_cutout_test.cpp', 'physics_asset_native_test.cpp',
-    'registry_input_lease_unavailable_test.cpp', 'registry_source_contract_test.cpp', 'sage_varyings_test.cpp',
-    'table_row_comparison_test.cpp', 'wwise_inventory_test.cpp', 'wwise_pcm_test.cpp',
+    'material_graph_canon_test.cpp', 'material_light_function_test.cpp', 'material_recovery_parity_test.cpp',
+    'material_source_usage_test.cpp', 'original_inventory_test.cpp', 'particle_cutout_test.cpp',
+    'physics_asset_native_test.cpp', 'registry_input_lease_unavailable_test.cpp', 'registry_source_contract_test.cpp',
+    'sage_varyings_test.cpp', 'table_row_comparison_test.cpp', 'wwise_inventory_test.cpp', 'wwise_pcm_test.cpp',
 )
 # The tests/*_test.cpp programs the gate does not run, each with the reason. The gate runs a program without
 # arguments and links only the C++ library.

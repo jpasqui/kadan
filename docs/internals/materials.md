@@ -83,6 +83,17 @@ Volumetric and high-quality lightmaps also use different formulas for bent-norma
   the apex angle), 3248 (camera origin), 3264 (planet center), 3368 and 3372 (bottom and top
   radius) and 3436 (capture mask). Byte 3200 is part of the formula, not a material setting.
 
+## Parameter collections differ between game builds
+
+`MPC_Env` has seven scalars in 1.1.1 and nine in 2.0.0 (Nintendo Switch): 2.0.0 adds
+`TranslucencyProjectionShadowIndex` and `EffectPhotoModeFadeOpacity` after the seven. A collection's
+buffer holds its scalars four to a row, then its vectors, so every vector of `MPC_Env` is 16 bytes
+later in 2.0.0 (`ShadowProjectionParams02` is at byte 96, not 80). The first seven scalars keep
+their bytes. Each build's shaders read their own layout, so find a collection parameter by its name
+in the collection the material names, not by a byte offset. Known by reading `MPC_Env` and
+`MPC_Camera` of both builds as Kadan imports them (`MPC_Camera` is the same in both). The game's
+other collections weren't compared.
+
 ## Mesh sections the game doesn't draw
 
 When one LOD of a static mesh has a section whose material has the draw order GroundSoft, the game
