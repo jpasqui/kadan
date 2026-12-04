@@ -150,7 +150,12 @@ the glow source from its name and number.
   the captains don't. Kadan gives a stage `APL_<key>` beside its scene, with one list for all its
   objects, and leaves them out of the cooked level, as for areas. The stock cooked levels still hold
   every listed object as a level actor with its row's placement number. How the game treats those
-  copies is **still unknown**. No Kadan stage has been played with its list yet.
+  copies is **still unknown**. A Kadan battle played on 2.0.0 had its objects where its rows put them.
+- **Battle camps are numbered.** In `DDB_AI001_P` and `DDB_AI002_P` (1.1.1 files), the camp under
+  team A's Onion has `AreaBaseCamp.BaseCampId` 0 and team B's has 1. The camp class
+  (`GOnyonCampBase`) gives 0, and the component's own default isn't 0. On 2.0.0, a Kadan battle
+  with both camps at 0 started team A's captain and both Onions at team B's camp. New level gives
+  the second camp 1. A creator who places camps by hand has to number them.
 - **Title battles have a second list.** `DDB_AI001_P` and `DDB_AI002_P` also name
   `ActorPlacementInfoListAssetForLVS`, a copy of their objects with other placement numbers. When a
   flag, presumably the title-screen battle's, is set, `FUN_01bff640` reads that list alone if it is

@@ -129,8 +129,11 @@ inline Recipe RecipeFor(Kind K) {
         R.Actors.push_back(Make(kOnion, "Objects", -700, 0, kGround, -90, {{"TeamIdEditor", "A"}}, "first team's Onion"));
         R.Actors.push_back(Make(kOnion, "Objects", 700, 0, kGround, 90, {{"TeamIdEditor", "B"}, {"DemoBindName", "GOnyon2"}},
             "second team's Onion"));
+        // The game's battles number their camps: 0 under the first team's Onion, 1 under the second's. The class
+        // gives 0, and with two camps 0 the game started both teams at one camp.
         R.Actors.push_back(Make(kOnionCamp, "Objects", -700, 0, kGround, -90, {}, "first team's camp"));
-        R.Actors.push_back(Make(kOnionCamp, "Objects", 700, 0, kGround, 90, {}, "second team's camp"));
+        R.Actors.push_back(Make(kOnionCamp, "Objects", 700, 0, kGround, 90, {{"AreaBaseCamp.BaseCampId", "1"}},
+            "second team's camp"));
     }
     // A cave's floor leads on: a hole on each floor but the last, and the way out on the last.
     if (K == Kind::CaveFloor)

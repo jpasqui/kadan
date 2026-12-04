@@ -40,6 +40,12 @@ int main() {
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
     CHECK(Battle.WorldSettings[0].second == "YYB2");
+    // Each team's camp has its own number, as in the game's battles: the second team's is 1, the first keeps the
+    // class's 0.
+    for (const Actor& A : Battle.Actors)
+        if (A.Class == kOnionCamp)
+            CHECK(A.X < 0 ? A.Properties.empty()
+                          : A.Properties == (std::vector<std::pair<std::string, std::string>>{{"AreaBaseCamp.BaseCampId", "1"}}));
     // The base stands on the starter floor, whose top is kGround: a camp's own ground is at its origin, and the
     // captain starts 10 cm above the camp. With the heights of the game's own level the base hung 50 cm above it.
     for (Kind K : {Kind::Area, Kind::Challenge, Kind::HubBattle, Kind::TitleBattle, Kind::NightArea, Kind::CaveFloor,

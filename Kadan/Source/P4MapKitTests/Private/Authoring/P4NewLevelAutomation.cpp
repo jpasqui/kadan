@@ -10,7 +10,9 @@
 #include "P4ModDescriptor.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
+#include "P4PlacementExport.h"
 #include "P4MapKitCore/new_level.h"
+#include "P4MapKitCore/placement_params.h"
 #include "AssetRegistryModule.h"
 #include "CollisionQueryParams.h"
 #include "Components/LightComponent.h"
@@ -22,6 +24,8 @@
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/PointLight.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -614,6 +618,128 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
                 P4MakeNewLevel(EP4LevelKind::Area, Mod, TEXT("eve"), Options, Third, Error)))
             TestEqual(TEXT("It takes no number of a level already in the mod"), Third.World, Areas + TEXT("Area009/Area009_P"));
         TestTrue(TEXT("The level in the old folder stays where it is"), FPackageName::DoesPackageExist(Old));
+    }
+    return !HasAnyErrors();
+}
+
+// New level for a Dandori Battle numbers each team's camp, as the game's battles do: 0 under the first team's Onion,
+// 1 under the second's. The camp class gives 0, and with two camps 0 the game started both teams at one camp. The
+// second camp's row carries its number in its AI blob; the first's has no blob, so the game gives it the class's 0.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NewLevelBattleTest, "P4MapKit.Kadan.NewLevelBattle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4NewLevelBattleTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UClass* RuleParent = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    UClass* GActor = FindObject<UClass>(nullptr, *(Game + TEXT("GActor")));
+    UClass* CampPart = FindObject<UClass>(nullptr, *(Game + TEXT("AreaBaseCampComponent")));
+    if (!RuleParent || !GActor || !CampPart || !GEditor)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    GiveLooseTablesARowType();
+    namespace NL = P4MapKit::NewLevel;
+    namespace P = P4MapKit::Placement;
+    const NL::Recipe Recipe = NL::RecipeFor(NL::Kind::HubBattle);
+    TArray<TUniquePtr<FStandIn>> StandIns;
+    TSet<FString> Done;
+    StandInsFor(Recipe, true, RuleParent, GActor, Done, StandIns);
+    StandInsFor(Recipe, false, RuleParent, GActor, Done, StandIns);
+    // A stand-in camp gets the game's camp part, under the name and with the number the game's camp class
+    // (GOnyonCampBase) gives it: 0, which is not the part's own default.
+    const FString CampPackage = FPackageName::ObjectPathToPackageName(UTF8_TO_TCHAR(NL::kOnionCamp));
+    FIntProperty* CampId = FindFProperty<FIntProperty>(CampPart, TEXT("BaseCampId"));
+    if (!TestNotNull(TEXT("The game's camp part has a camp number"), CampId))
+        return false;
+    for (const TUniquePtr<FStandIn>& StandIn : StandIns)
+        if (StandIn->Made && StandIn->Package->GetName() == CampPackage)
+        {
+            USimpleConstructionScript* Script = StandIn->Made->SimpleConstructionScript;
+            USCS_Node* Node = Script->CreateNode(CampPart, TEXT("AreaBaseCamp"));
+            CampId->SetPropertyValue_InContainer(Node->ComponentTemplate, 0);
+            Script->AddNode(Node);
+            FKismetEditorUtilities::CompileBlueprint(StandIn->Made);
+        }
+
+    FP4ModDescriptor Mod;
+    Mod.Id = TEXT("test.newlevelbattle");
+    Mod.Name = TEXT("New level battle test");
+    Mod.Version = TEXT("1.0.0");
+    FP4ModNames Names;
+    FString Error;
+    if (!TestTrue(TEXT("The mod has a content folder"), P4ModDerivedNames(Mod, Names, Error)))
+        return false;
+    if (!TestTrue(TEXT("Nothing is left of an earlier run"), RemoveTestMod(Names.PackageRoot)))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        TestTrue(TEXT("The test leaves nothing behind"), RemoveTestMod(Names.PackageRoot));
+    };
+    FP4NewLevelOptions Options;
+    Options.Open = false;
+    Options.ImportClasses = false;
+    Options.AskToSave = false;
+    FP4NewLevelResult Made;
+    if (!TestTrue(TEXT("New level makes a battle: ") + Error,
+            P4MakeNewLevel(EP4LevelKind::HubBattle, Mod, TEXT("arena"), Options, Made, Error)))
+        return false;
+    const FString Problems = FString::Join(Made.Problems, TEXT(" | "));
+    TestFalse(TEXT("The camps' numbers are set: ") + Problems, Problems.Contains(TEXT("BaseCampId")));
+    UWorld* World = GEditor->GetEditorWorldContext().World();
+    if (!TestTrue(TEXT("The new battle is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
+        return false;
+    UClass* Camp = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kOnionCamp), nullptr, LOAD_NoWarn | LOAD_Quiet);
+    TArray<AActor*> Camps;
+    for (ULevel* Level : World->GetLevels())
+        if (Level && FPackageName::GetShortName(Level->GetOutermost()->GetName()) == TEXT("Arena_Objects"))
+            for (AActor* Actor : Level->Actors)
+                if (IsValid(Actor) && Camp && Actor->IsA(Camp))
+                    Camps.Add(Actor);
+    if (!TestEqual(TEXT("The battle has two camps"), Camps.Num(), 2))
+        return false;
+    Camps.Sort([](const AActor& A, const AActor& B) { return A.GetActorLocation().X < B.GetActorLocation().X; });
+    const auto Number = [&](const AActor* Actor)
+    {
+        for (const UActorComponent* Part : Actor->GetComponents())
+            if (Part && Part->GetFName() == TEXT("AreaBaseCamp") && Part->IsA(CampPart))
+                return FString::FromInt(CampId->GetPropertyValue_InContainer(Part));
+        return FString(TEXT("no camp part"));
+    };
+    TestEqual(TEXT("The first team's camp, under its Onion at -700, is number 0"), Number(Camps[0]), FString(TEXT("0")));
+    TestEqual(TEXT("The second team's camp, at 700, is number 1"), Number(Camps[1]), FString(TEXT("1")));
+
+    FP4PlacementList List;
+    ON_SCOPE_EXIT
+    {
+        P4ReleasePlacementList(List);
+    };
+    if (!TestTrue(TEXT("The camps' placement list is built: ") + Error,
+            P4BuildPlacementList(Mod.Id, Names.PackageRoot + TEXT("/Out"), Made.World, Camps, List, Error)))
+        return false;
+    const auto RowOf = [&](const AActor* Actor)
+    { return List.Rows.FindByPredicate([&](const FP4PlacementRow& Row) { return Row.Actor == Actor->GetName(); }); };
+    const FP4PlacementRow* First = RowOf(Camps[0]);
+    const FP4PlacementRow* Second = RowOf(Camps[1]);
+    if (!TestTrue(TEXT("Each camp has a row"), First && Second))
+        return false;
+    TestFalse(TEXT("The first camp's row has no AI blob, so the game gives it the class's 0"),
+        First->Blobs.Contains(TEXT("AI.Static")));
+    if (!TestTrue(TEXT("The second camp's row has an AI blob"), Second->Blobs.Contains(TEXT("AI.Static"))))
+        return false;
+    const TArray<uint8>& Bytes = Second->Blobs[TEXT("AI.Static")];
+    P::Context Chain;
+    Chain.ComponentChain = {"AreaBaseCampComponent", "ObjectAIComponent", "CarrotAIComponent"};
+    P::Blob Read;
+    std::string Why;
+    if (TestTrue(TEXT("The blob reads whole: ") + FString(UTF8_TO_TCHAR(Why.c_str())),
+            P::Decode(P::Slot::AIStatic, Chain, std::vector<uint8>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()),
+                P::RowVersion, Read, Why) && Read.Exact()))
+    {
+        std::vector<std::string> Lines;
+        P::Flatten(Read.Root, "", Lines);
+        TestTrue(TEXT("The blob holds camp number 1"),
+            std::find(Lines.begin(), Lines.end(), "AreaBaseCampComponent.BaseCampId=1") != Lines.end());
     }
     return !HasAnyErrors();
 }
