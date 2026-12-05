@@ -79,21 +79,29 @@ inline Recipe RecipeFor(Kind K) {
     if (K == Kind::NightArea) R.Sublevels.push_back(kNightPart);
     const bool Battle = K == Kind::HubBattle || K == Kind::TitleBattle;
     // The environment and sky the game's own level of the kind uses.
-    std::string EnvDay, EnvNight, SkyMaterial;
+    std::string EnvDay, EnvNight, SkyMaterial, SkyLightSourceType, SkyLightCubemap;
     if (IsCave(K)) {
         EnvDay = Object("/Game/Carrot4/Core/Graphics/GraphicsEnv/Cave/Cave_Soil/EP_Cave_Soil_Bright");
         SkyMaterial = Object("/Game/Carrot4/MasterMaterial/Unique/Black/M_Black_Master");
+        SkyLightCubemap = Object("/Game/Carrot4/Terrain/Cave/Type/Common/HDRI/Textures/TC_stg_Common_Panorama02_Small_HDR");
     } else if (IsArea(K)) {
         EnvDay = Object("/Game/Carrot4/Core/Graphics/GraphicsEnv/Area/Area001/EP_Area001_Day");
         EnvNight = Object("/Game/Carrot4/Core/Graphics/GraphicsEnv/Area/Area001/EP_Area001_Night");
         SkyMaterial = Object("/Game/Carrot4/Terrain/Sky/Area_Common/MI_stg_Area_Common_Day_Sky_Panning_Clouds2");
+        SkyLightSourceType = "SLS_CapturedScene";
     } else {
         EnvDay = Object(Battle ? "/Game/Carrot4/Core/Graphics/GraphicsEnv/Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright"
                                : "/Game/Carrot4/Core/Graphics/GraphicsEnv/Cave/Cave_Blocks/Base/EP_Cave_Blocks_Bright");
         SkyMaterial = Object("/Game/Carrot4/Terrain/Cave/Type/Blocks/Common/Materials/MI_stg_Blocks_Panorama01_Day");
+        SkyLightSourceType = "SLS_CapturedScene";
     }
     std::vector<std::pair<std::string, std::string>> Env{{"EnvParamSceneDay", EnvDay}};
     if (!EnvNight.empty()) Env.push_back({"EnvParamSceneNight", EnvNight});
+    // BP_EnvController's class default is SLS_SpecifiedCubemap with no cubemap. On arrival the game builds its
+    // sky-light cache before ApplyLevelEnvironment reads EnvParamSceneDay, so captured-scene levels must save
+    // SkyLight.SourceType = SLS_CapturedScene (and cubemap caves save SkyLight.Cubemap), as the stock maps do.
+    if (!SkyLightSourceType.empty()) Env.push_back({"SkyLight.SourceType", SkyLightSourceType});
+    if (!SkyLightCubemap.empty()) Env.push_back({"SkyLight.Cubemap", SkyLightCubemap});
     R.Actors.push_back(Make(kEnv, "", 0, 0, 0, 0, Env, "environment controller"));
     R.Actors.push_back(Make(kSky, "", 0, 0, 0, 0, {{"SkyMaterial", SkyMaterial}}, "sky"));
     // The game rule, with the settings the game's own level gives it.

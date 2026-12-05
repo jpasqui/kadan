@@ -1412,6 +1412,7 @@ bool FP4ExportRun::CookOwnPackages()
                 // not placed, is as the game's own levels hold it. The ones left out above are left alone.
                 FP4CookMovableRoots Movable(Cast<UWorld>(Asset));
                 FP4CookGateWalls Walls(Cast<UWorld>(Asset));
+                FP4CookEnvSkyLightSource EnvSkyLight(Cast<UWorld>(Asset));
                 Cooked = CookObject(Asset, Stage, Error);
                 if (Cooked)
                 {

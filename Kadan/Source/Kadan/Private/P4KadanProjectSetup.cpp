@@ -553,7 +553,7 @@ EP4LevelKind LevelKind(int32 Kind)
 } // namespace
 
 FString UP4AuthoringTools::NativeNewLevel(
-    int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation, int32 Floors)
+    int32 Kind, const FString& ModId, const FString& Id, bool BuildNavigation, int32 Floors, const FString& BaseLevel)
 {
     FP4NewLevelResult Result;
     FString Error;
@@ -563,6 +563,7 @@ FString UP4AuthoringTools::NativeNewLevel(
     FP4NewLevelOptions Options;
     Options.Open = BuildNavigation;
     Options.Floors = Floors;
+    Options.BaseLevel = BaseLevel;
     const bool Valid = P4MakeNewLevel(LevelKind(Kind), Mod, Id, Options, Result, Error);
     return NewLevelJson(Valid, Error, Result);
 }
@@ -590,11 +591,16 @@ FString UP4AuthoringTools::NativeSetGroundType(AActor* Actor, const FString& Typ
     return P4SetCreatorGroundType(Actor, Chosen, Error) ? FString() : Error;
 }
 
-FString UP4AuthoringTools::NativeSetUpLevel(int32 Kind, bool BuildNavigation)
+FString UP4AuthoringTools::NativeSetUpLevel(
+    int32 Kind, bool BuildNavigation, const FString& BaseLevel, bool UpdateExistingEnvironment)
 {
     FP4NewLevelResult Result;
     FString Error;
+    FP4SetUpLevelOptions Options;
+    Options.BuildNavigation = BuildNavigation;
+    Options.BaseLevel = BaseLevel;
+    Options.UpdateExistingEnvironment = UpdateExistingEnvironment;
     const bool Valid = P4SetUpLevel(GEditor ? GEditor->GetEditorWorldContext().World() : nullptr, LevelKind(Kind),
-        BuildNavigation, Result, Error);
+        Options, Result, Error);
     return NewLevelJson(Valid, Error, Result);
 }
