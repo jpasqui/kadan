@@ -299,3 +299,4 @@ core/new_cave.h
 core/cave_info.h
 core/explore_counts.h
 core/new_level.h
+core/level_template.h

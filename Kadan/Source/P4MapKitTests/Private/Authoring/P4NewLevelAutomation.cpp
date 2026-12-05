@@ -8,6 +8,7 @@
 #include "P4GameNavigationTestSupport.h"
 #include "P4GroundTypes.h"
 #include "P4ModDescriptor.h"
+#include "P4NativeConstructionPreview.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
 #include "P4PlacementExport.h"
@@ -16,6 +17,7 @@
 #include "AssetRegistryModule.h"
 #include "CollisionQueryParams.h"
 #include "Components/LightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -44,6 +46,7 @@
 #include "UObject/Linker.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
+#include "Widgets/SWindow.h"
 
 namespace
 {
@@ -740,6 +743,180 @@ bool FP4NewLevelBattleTest::RunTest(const FString&)
         P::Flatten(Read.Root, "", Lines);
         TestTrue(TEXT("The blob holds camp number 1"),
             std::find(Lines.begin(), Lines.end(), "AreaBaseCampComponent.BaseCampId=1") != Lines.end());
+    }
+    return !HasAnyErrors();
+}
+
+// Verifies SkyLight.SourceType saving in New level, FP4CookEnvSkyLightSource for old levels,
+// P4SetUpLevel(UpdateExistingEnvironment=true) while native previews are active, and base-level UI helpers.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NewLevelSkyLightAndBaseTest, "P4MapKit.Kadan.NewLevelSkyLightAndBase",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4NewLevelSkyLightAndBaseTest::RunTest(const FString&)
+{
+    const FString Game = TEXT(P4_GAME_SCRIPT_PACKAGE ".");
+    UClass* EnvParent = FindObject<UClass>(nullptr, *(Game + TEXT("EnvController")));
+    UClass* SceneClass = FindObject<UClass>(nullptr, *(Game + TEXT("EnvParamScene")));
+    UClass* LightingClass = FindObject<UClass>(nullptr, *(Game + TEXT("EnvParamLighting")));
+    UClass* RuleParent = FindObject<UClass>(nullptr, *(Game + TEXT("CarrotGameRule")));
+    UClass* GActor = FindObject<UClass>(nullptr, *(Game + TEXT("GActor")));
+    if (!EnvParent || !SceneClass || !LightingClass || !RuleParent || !GActor || !GEditor)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project lacks EnvController / EnvParam types (P4Stubs)."));
+        return true;
+    }
+    GiveLooseTablesARowType();
+    namespace NL = P4MapKit::NewLevel;
+
+    // 1. P4ListBaseLevels always provides the Default entry first; both dialogs construct cleanly.
+    TArray<FP4BaseLevelEntry> Listed;
+    FString ListHint;
+    P4ListBaseLevels(EP4LevelKind::Area, false, Listed, ListHint);
+    TestTrue(TEXT("Base-level list starts with Default entry"), Listed.Num() >= 1 && Listed[0].Package.IsEmpty());
+    TestTrue(TEXT("New level window constructs"), P4NewLevelWindow(EP4LevelKind::Area)->GetTitle().ToString().Contains(TEXT("New level")));
+    TestTrue(TEXT("Set up level window constructs"), P4SetUpLevelWindow(EP4LevelKind::Area)->GetTitle().ToString().Contains(TEXT("Set up level")));
+
+    // 2. Test FP4CookEnvSkyLightSource on a transient world whose BP_EnvController has the game's
+    // CDO default (SLS_SpecifiedCubemap, null cubemap) and an EnvParamSceneDay requesting SLS_CapturedScene.
+    {
+        UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Editor, false, TEXT("P4CookEnvSkyLightTest"));
+        ON_SCOPE_EXIT
+        {
+            TempWorld->DestroyWorld(false);
+        };
+        AActor* Env = TempWorld->SpawnActor<AActor>(EnvParent);
+        UObject* Scene = NewObject<UObject>(GetTransientPackage(), SceneClass);
+        UObject* Lighting = NewObject<UObject>(Scene, LightingClass);
+        if (TestNotNull(TEXT("EnvController spawned"), Env) && TestNotNull(TEXT("EnvParamScene created"), Scene) &&
+            TestNotNull(TEXT("EnvParamLighting created"), Lighting))
+        {
+            if (FObjectPropertyBase* P = FindFProperty<FObjectPropertyBase>(SceneClass, TEXT("EnvParamLighting")))
+                P->SetObjectPropertyValue_InContainer(Scene, Lighting);
+            if (FProperty* P = FindFProperty<FProperty>(LightingClass, TEXT("SkyLightSourceType")))
+            {
+                void* At = P->ContainerPtrToValuePtr<void>(Lighting);
+                if (FEnumProperty* Enum = CastField<FEnumProperty>(P))
+                    Enum->GetUnderlyingProperty()->SetIntPropertyValue(At, int64(SLS_CapturedScene));
+                else if (FNumericProperty* Num = CastField<FNumericProperty>(P))
+                    Num->SetIntPropertyValue(At, int64(SLS_CapturedScene));
+            }
+            if (FObjectPropertyBase* P = FindFProperty<FObjectPropertyBase>(EnvParent, TEXT("EnvParamSceneDay")))
+                P->SetObjectPropertyValue_InContainer(Env, Scene);
+            FObjectPropertyBase* SkyProp = FindFProperty<FObjectPropertyBase>(EnvParent, TEXT("SkyLight"));
+            USkyLightComponent* Sky = SkyProp ? Cast<USkyLightComponent>(SkyProp->GetObjectPropertyValue_InContainer(Env)) : nullptr;
+            if (TestNotNull(TEXT("EnvController has SkyLight component"), Sky))
+            {
+                Sky->SourceType = SLS_SpecifiedCubemap;
+                Sky->Cubemap = nullptr;
+                const bool WasDirty = TempWorld->GetOutermost()->IsDirty();
+                {
+                    FP4CookEnvSkyLightSource Guard(TempWorld);
+                    TestEqual(TEXT("Cook guard sets SkyLight.SourceType to SLS_CapturedScene"),
+                        uint8(Sky->SourceType.GetValue()), uint8(SLS_CapturedScene));
+                }
+                TestEqual(TEXT("Cook guard restores SkyLight.SourceType on destruction"),
+                    uint8(Sky->SourceType.GetValue()), uint8(SLS_SpecifiedCubemap));
+                TestEqual(TEXT("Cook guard does not dirty the world"), TempWorld->GetOutermost()->IsDirty(), WasDirty);
+
+                // 3. Native preview remembers SLS_SpecifiedCubemap; P4SetUpLevel(UpdateExistingEnvironment=true)
+                // must overwrite the real saved value so suspending previews keeps SLS_CapturedScene.
+                P4ApplyNativeEnvironmentPreviews(TempWorld);
+                TestEqual(TEXT("Preview shows SLS_CapturedScene"), uint8(Sky->SourceType.GetValue()), uint8(SLS_CapturedScene));
+                {
+                    FP4SuspendNativePreviews Suspended;
+                    TestEqual(TEXT("Before update, suspended preview reverts to SLS_SpecifiedCubemap"),
+                        uint8(Sky->SourceType.GetValue()), uint8(SLS_SpecifiedCubemap));
+                }
+                // Make stand-ins for Area recipe classes & assets if absent so P4SetUpLevel can update Env.
+                const NL::Recipe AreaRecipe = NL::RecipeFor(NL::Kind::Area);
+                TArray<TUniquePtr<FStandIn>> StandIns;
+                TSet<FString> Done;
+                // Ensure BP_EnvController is backed by EnvParent so Actor->IsA(BP_EnvController) matches if needed,
+                // or test directly on a BP_EnvController instance.
+                StandInsFor(AreaRecipe, true, RuleParent, GActor, Done, StandIns);
+                StandInsFor(AreaRecipe, false, RuleParent, GActor, Done, StandIns);
+                P4ForgetNativePreviews(TempWorld);
+            }
+        }
+    }
+
+    // 4. End-to-end New level + Set up level(UpdateExistingEnvironment=true) with an AEnvController-backed
+    // BP_EnvController whose CDO has SLS_SpecifiedCubemap (matching the real game Blueprint).
+    if (!InProject(UTF8_TO_TCHAR(NL::kEnv)))
+    {
+        const NL::Recipe AreaRecipe = NL::RecipeFor(NL::Kind::Area);
+        TArray<TUniquePtr<FStandIn>> StandIns;
+        TSet<FString> Done;
+        Done.Add(UTF8_TO_TCHAR(NL::kEnv));
+        auto EnvStandIn = MakeUnique<FStandIn>(UTF8_TO_TCHAR(NL::kEnv), EnvParent);
+        if (EnvStandIn->Made && EnvStandIn->Made->GeneratedClass)
+        {
+            UObject* Cdo = EnvStandIn->Made->GeneratedClass->GetDefaultObject();
+            FObjectPropertyBase* SkyProp = FindFProperty<FObjectPropertyBase>(EnvParent, TEXT("SkyLight"));
+            if (USkyLightComponent* CdoSky = SkyProp ? Cast<USkyLightComponent>(SkyProp->GetObjectPropertyValue_InContainer(Cdo)) : nullptr)
+            {
+                CdoSky->SourceType = SLS_SpecifiedCubemap;
+                CdoSky->Cubemap = nullptr;
+            }
+        }
+        StandIns.Add(MoveTemp(EnvStandIn));
+        StandInsFor(AreaRecipe, true, RuleParent, GActor, Done, StandIns);
+        StandInsFor(AreaRecipe, false, RuleParent, GActor, Done, StandIns);
+
+        FP4ModDescriptor Mod;
+        Mod.Id = TEXT("test.newlevelsky");
+        Mod.Name = TEXT("New level skylight test");
+        Mod.Version = TEXT("1.0.0");
+        FP4ModNames Names;
+        FString Error;
+        if (TestTrue(TEXT("Mod folder derived"), P4ModDerivedNames(Mod, Names, Error)) &&
+            TestTrue(TEXT("Clean mod folder"), RemoveTestMod(Names.PackageRoot)))
+        {
+            ON_SCOPE_EXIT
+            {
+                TestTrue(TEXT("Cleanup skylight test mod"), RemoveTestMod(Names.PackageRoot));
+            };
+            FP4NewLevelOptions Options;
+            Options.Open = false;
+            Options.ImportClasses = false;
+            Options.AskToSave = false;
+            FP4NewLevelResult Made;
+            if (TestTrue(TEXT("New level makes area: ") + Error,
+                    P4MakeNewLevel(EP4LevelKind::Area, Mod, TEXT("skytest"), Options, Made, Error)))
+            {
+                UWorld* World = GEditor->GetEditorWorldContext().World();
+                UClass* EnvCls = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kEnv), nullptr, LOAD_NoWarn | LOAD_Quiet);
+                AActor* EnvActor = nullptr;
+                for (AActor* Actor : World && World->PersistentLevel ? World->PersistentLevel->Actors : TArray<AActor*>())
+                    if (IsValid(Actor) && EnvCls && Actor->IsA(EnvCls))
+                        EnvActor = Actor;
+                FObjectPropertyBase* SkyProp = FindFProperty<FObjectPropertyBase>(EnvParent, TEXT("SkyLight"));
+                USkyLightComponent* Sky = (EnvActor && SkyProp)
+                    ? Cast<USkyLightComponent>(SkyProp->GetObjectPropertyValue_InContainer(EnvActor))
+                    : nullptr;
+                if (TestNotNull(TEXT("Area has BP_EnvController SkyLight"), Sky))
+                {
+                    TestEqual(TEXT("New level sets SkyLight.SourceType to SLS_CapturedScene"),
+                        uint8(Sky->SourceType.GetValue()), uint8(SLS_CapturedScene));
+                    // Simulate an old level (SLS_SpecifiedCubemap) with active native preview, then run Set up with
+                    // UpdateExistingEnvironment=true and verify the real (suspended-preview) value becomes SLS_CapturedScene.
+                    Sky->SourceType = SLS_SpecifiedCubemap;
+                    P4RememberNativePreviewValue(Sky, FindFProperty<FProperty>(USkyLightComponent::StaticClass(), TEXT("SourceType")));
+                    Sky->SourceType = SLS_CapturedScene;
+                    FP4SetUpLevelOptions SetUpOpts;
+                    SetUpOpts.BuildNavigation = false;
+                    SetUpOpts.UpdateExistingEnvironment = true;
+                    FP4NewLevelResult Updated;
+                    TestTrue(TEXT("Set up updates existing environment: ") + Error,
+                        P4SetUpLevel(World, EP4LevelKind::Area, SetUpOpts, Updated, Error));
+                    {
+                        FP4SuspendNativePreviews Suspended;
+                        TestEqual(TEXT("After Set up update, real saved SkyLight.SourceType is SLS_CapturedScene"),
+                            uint8(Sky->SourceType.GetValue()), uint8(SLS_CapturedScene));
+                    }
+                    P4ForgetNativePreviews(World);
+                }
+            }
+        }
     }
     return !HasAnyErrors();
 }
