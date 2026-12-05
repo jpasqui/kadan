@@ -78,7 +78,7 @@ MADE = ('Binaries', 'Intermediate', 'DerivedDataCache')   # push and fetch leave
 RUNS = 'private/remote-runs'                        # in the mirror: one folder per background run
 FETCHED = 'private/desktop-results'                 # on the laptop: where fetch puts what it brings
 FETCH_LIMIT = 500 * 2**20                           # fetch refuses more than this
-SPARE = 20 * 2**30                                  # push leaves this much of the desktop's disk free
+SPARE = 1 * 2**30                                   # push leaves this much of the desktop's disk free
 ENVIRONMENT = {'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
 
 
