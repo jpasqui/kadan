@@ -65,6 +65,17 @@ The game makes none of a level's placed objects when
 object generators as built either, so Tsuchi's lists would never be added. Every new area, cave
 floor and Dandori stage therefore names its own `APL_` asset, but only in the cooked copy.
 
+**That asset is named after the level** (`APL_Area005_P`, `APL_Grotto_F00_P`), as the game's are
+(`APL_Cave003_F00_P`). The game names each object it makes from a level's lists by the `APL_`
+asset's name, less `APL_` and `_P` (1.1.1 code at `0x1C02960`). It puts to sleep (hidden, without
+collision, frozen where placed) the objects whose name isn't the current sublevel's (`0x1ECDEB0`).
+The ship is exempt. Kadan 0.4.4 named a stage's and a cave floor's after their scene keys
+(`APL_CaveSP_<mod>_<stage>`, `APL_Cave_<mod>_<cave>_F00`). On 2.0.0 a challenge then showed only its
+ship and Pikmin, and a cave floor's treasures, camp and hole were hidden at their placed height.
+Named after the level, both showed and fell to the floor, seen in the game on 2.0.0. So the current
+sublevel is presumably the level's name less `_P`, on a cave floor too. That would also be why a
+stage's sublevels' names must contain it.
+
 Objects used both day and night must be in **the level's own list**, not one Tsuchi gives through
 `maps`. Tsuchi's lists arrive after the world starts. Seen on 1.1.1, with the base moved away from
 the origin:
@@ -147,10 +158,11 @@ the glow source from its name and number.
   stock row changed the goal, but clearing the actor's table after loading was too late to tell.
 - **Stages name their own placement lists.** `Cave029_F00_P` names `APL_Cave029_F00_P`, whose
   lists hold its creatures, objects and NPC, one per sublevel. The ship, camps and Onions have rows;
-  the captains don't. Kadan gives a stage `APL_<key>` beside its scene, with one list for all its
-  objects, and leaves them out of the cooked level, as for areas. The stock cooked levels still hold
-  every listed object as a level actor with its row's placement number. How the game treats those
-  copies is **still unknown**. A Kadan battle played on 2.0.0 had its objects where its rows put them.
+  the captains don't. The stock cooked levels also hold every listed object as a level actor, but on
+  2.0.0 `CaveSP003_F00` (which opened `Cave003_F00_P`) didn't load its Objects, Teki or NPC
+  sublevels: everything came from the lists, seen in the game. Kadan gives a stage one list for all
+  its objects and leaves them out of the cooked level, as for areas. The list of lists is named
+  after the level, as above.
 - **Battle camps are numbered.** In `DDB_AI001_P` and `DDB_AI002_P` (1.1.1 files), the camp under
   team A's Onion has `AreaBaseCamp.BaseCampId` 0 and team B's has 1. The camp class
   (`GOnyonCampBase`) gives 0, and the component's own default isn't 0. On 2.0.0, a Kadan battle

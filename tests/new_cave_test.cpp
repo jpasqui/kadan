@@ -36,8 +36,9 @@ int main() {
     CHECK(N.Scene == "/Game/Mods/example_course/Caves/hollow/SD_Cave_example_course_hollow.SD_Cave_example_course_hollow");
     CHECK(N.Floors.size() == 2 && N.Floors[1].Key == "Cave_example_course_hollow_F01");
     CHECK(N.Floors[0].CountsPackage == "/Game/Mods/example_course/Caves/hollow/APN_Cave_example_course_hollow_F00");
-    CHECK(N.Floors[0].Lists == "/Game/Mods/example_course/Caves/hollow/APL_Cave_example_course_hollow_F00."
-                               "APL_Cave_example_course_hollow_F00");
+    // Each floor's own list of placement lists is named after its level, in the floor's folder.
+    CHECK(N.Floors[0].Lists == "/Game/Mods/example_course/Caves/hollow/F00/APL_Hollow_F00_P.APL_Hollow_F00_P");
+    CHECK(N.Floors[1].ListsPackage == "/Game/Mods/example_course/Caves/hollow/F01/APL_Hollow_F01_P");
     CHECK(N.Floors[0].World == In.Floors[0] && N.Floors[1].ListFolder == "/Game/Mods/example_course/Caves/hollow/F01");
     CHECK(N.MenuRow == N.Key && N.MenuTable == "/Game/Mods/example_course/Caves/hollow/DT_Cave_example_course_hollow_Menu."
                                                "DT_Cave_example_course_hollow_Menu");
@@ -66,6 +67,9 @@ int main() {
     CHECK(Plan(In, N, E) && N.Floors.back().Key == N.Key + "_F15");
     In.Floors = {"/Game/Mods/example_course/Caves/A_P", "/Game/Mods/example_course/Caves/a_p"};
     CHECK(!Plan(In, N, E) && E.Code == "cave-floors");
+    // Two floors' levels of one name in different folders keep lists of their own.
+    In.Floors = {"/Game/Mods/example_course/Caves/Upper/Floor_P", "/Game/Mods/example_course/Caves/Lower/Floor_P"};
+    CHECK(Plan(In, N, E) && N.Floors[0].ListsPackage != N.Floors[1].ListsPackage);
     In = Hollow();
     In.Area = "course";
     CHECK(!Plan(In, N, E) && E.Code == "cave-area");

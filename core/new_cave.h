@@ -33,8 +33,8 @@ struct Floor {
     std::string Key;                    // <cave key>_F00: what an entrance's or a hole's ToLevelName names
     std::string ScenePackage, Scene;    // SD_<key>, its parent the cave's scene, opening World
     std::string CountsPackage, Counts;  // APN_<key>, what the floor holds
-    std::string ListsPackage, Lists;    // APL_<key>: the floor's own list of placement lists, empty
     std::string ListFolder;             // where the floor's placement list goes
+    std::string ListsPackage, Lists;    // APL_<level>, in ListFolder: the floor's own list of placement lists, empty
 };
 
 // What Kadan generates for a cave, and where. Every path is in the cave's folder of the mod's content.
@@ -97,9 +97,12 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
         F.Scene = Object(F.ScenePackage);
         F.CountsPackage = Here + "/APN_" + F.Key;
         F.Counts = Object(F.CountsPackage);
-        F.ListsPackage = Here + "/APL_" + F.Key;
-        F.Lists = Object(F.ListsPackage);
         F.ListFolder = Here + "/F" + Two(I);
+        // Named after the floor's level, as the game's are (APL_Cave003_F00_P): the game names every object it makes
+        // from these lists by this name without APL_ and _P, and puts to sleep those not named as the level is. In the
+        // floor's own folder, since two floors' levels may share a name.
+        F.ListsPackage = F.ListFolder + "/APL_" + DandoriStage::Leaf(F.World);
+        F.Lists = Object(F.ListsPackage);
         N.Floors.push_back(std::move(F));
     }
     N.MenuPackage = Here + "/DT_" + Key + "_Menu";
