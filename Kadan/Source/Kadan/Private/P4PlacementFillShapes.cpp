@@ -314,6 +314,31 @@ bool TerrainMaterial(const FFillView& From, UObject*, const P::Field& Field, P::
     return true;
 }
 
+// FutakuchiAdultAIComponent (0x01098e80 / 0x01099060): above 0x202303159, VacuumHalfHeight is serialized only when
+// the actor's CID is FutakuchiAdult (not YukiFutakuchiAdult). Returning false lets Fill fall back to the variant
+// without VacuumHalfHeight for YukiFutakuchiAdult.
+bool FutakuchiVacuumHalfHeight(
+    const FFillView& From, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    if (!From.Actor || !Owner)
+    {
+        Error = TEXT("no actor or AI owner");
+        return false;
+    }
+    const FNameProperty* CidProp = FindFProperty<FNameProperty>(From.Actor->GetClass(), TEXT("CID"));
+    const FName Cid = CidProp ? CidProp->GetPropertyValue_InContainer(From.Actor) : NAME_None;
+    if (Cid != FName(TEXT("FutakuchiAdult")))
+    {
+        Error = TEXT("actor CID is not FutakuchiAdult");
+        return false;
+    }
+    UActorComponent* OwnerComp = Cast<UActorComponent>(Owner);
+    UObject* Source = OwnerComp ? From.Values(OwnerComp) : Owner;
+    FProperty* Leaf = nullptr;
+    void* Data = nullptr;
+    return Resolve(Source, Wide(Field.Name), Leaf, Data, Error) && ToValue(Leaf, Data, *Field.Of, Out, Error);
+}
+
 const FFillerKind Kinds[] = {
     {TEXT("spline_points"), &SplinePoints},
     {TEXT("tagged_box_extent"), &TaggedBoxExtent},
@@ -324,6 +349,7 @@ const FFillerKind Kinds[] = {
     {TEXT("component_property"), &ComponentProperty},
     {TEXT("crystal_lives"), &CrystalLives},
     {TEXT("terrain_material"), &TerrainMaterial},
+    {TEXT("futakuchi_vacuum_half_height"), &FutakuchiVacuumHalfHeight},
 };
 } // namespace
 

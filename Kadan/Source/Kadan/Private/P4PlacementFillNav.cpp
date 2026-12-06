@@ -1,7 +1,10 @@
 // Fillers of placement row blobs (P4PlacementFillers.h): places and nav links.
 #include "P4PlacementFillers.h"
+#include "P4MapKitCore/placeable_preview.h"
 #include "AI/Navigation/NavLinkDefinition.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "NavLinkComponent.h"
 
 namespace P4PlacementDetail
@@ -220,6 +223,64 @@ bool BoxRelative(const FFillView& From, UObject*, const P::Field& Field, P::Valu
     return true;
 }
 
+// nav_link_first_right: the Right point of the first link of the actor's first nav link component
+// (CirculatorAIComponent 0x01450c20).
+bool NavLinkFirstRight(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    const TArray<UActorComponent*> Found = ComponentsFor(From.Actor, Field);
+    if (Found.Num() == 0)
+    {
+        Error = FString::Printf(TEXT("the actor has no %s"), *Wanted(Field));
+        return false;
+    }
+    const UNavLinkComponent* Links = Cast<UNavLinkComponent>(From.Values(Found[0]));
+    if (!Links || Links->Links.Num() < 1)
+    {
+        Error = !Links ? FString::Printf(TEXT("the actor's %s is not a nav link component"), *Wanted(Field))
+                       : FString::Printf(TEXT("the actor's %s has no nav links"), *Wanted(Field));
+        return false;
+    }
+    SetVec(Out, Links->Links[0].Right);
+    return true;
+}
+
+// world_transform: the world transform (rotation quat, translation, scale) of the actor's first matching scene
+// component (WasurenagusaAIComponent 0x01561cd0, OoAshibaKinokoAIComponent 0x01473c20).
+bool WorldTransform(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, false, Error);
+    if (!Scene)
+        return false;
+    P::Value* Rotation = Out.Find("Rotation");
+    P::Value* Translation = Out.Find("Translation");
+    P::Value* Scale = Out.Find("Scale3D");
+    if (!Rotation || !Translation || !Scale)
+    {
+        Error = TEXT("not a transform");
+        return false;
+    }
+    const FTransform World = From.World(Scene);
+    SetQuat(*Rotation, World.GetRotation());
+    SetVec(*Translation, World.GetTranslation());
+    SetVec(*Scale, World.GetScale3D());
+    return true;
+}
+
+// relative_rotation: the relative rotation (Pitch, Yaw, Roll) of the actor's first matching scene component
+// (MoveAssistAIComponent 0x014bf8d8).
+bool RelativeRotation(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    USceneComponent* Scene = SceneComponentFor(From.Actor, Field, false, Error);
+    if (!Scene)
+        return false;
+    const USceneComponent* Own = Cast<USceneComponent>(From.Values(Scene));
+    const FRotator Rot = (Own ? Own : Scene)->GetRelativeRotation();
+    Out.Words[0] = P::Value::FloatBits(Rot.Pitch);
+    Out.Words[1] = P::Value::FloatBits(Rot.Yaw);
+    Out.Words[2] = P::Value::FloatBits(Rot.Roll);
+    return true;
+}
+
 // world_locations_by_name_prefix: the world locations of every component on the actor whose name starts with
 // fill_name (case-insensitive, any component class), in component order, with no count (UTrampolineAIComponent,
 // Pikmin 4 1.1.1, 0x014a16d0).
@@ -250,13 +311,63 @@ bool WorldLocationsByNamePrefix(const FFillView& From, UObject*, const P::Field&
     return true;
 }
 
+// oo_ashiba_kinoko_head_location: AOoAshibaKinokoActor::OnConstruction (1.1.1, 0x01472d20) moves every non-capsule
+// UPrimitiveComponent tagged NavBox or Col_AF_Head to (0, 0, GrowHeight + CollisionOffset), and the serializer
+// (0x014737d0) writes one vector per matching component. Refuse actors whose matching primitive count is not 2.
+bool OoAshibaKinokoHeadLocation(const FFillView& From, UObject* Owner, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    if (!SceneComponentFor(From.Actor, Field, true, Error))
+        return false;
+    int32 Matching = 0;
+    TInlineComponentArray<UPrimitiveComponent*> Primitives(From.Actor);
+    for (const UPrimitiveComponent* Part : Primitives)
+    {
+        if (!Part || Cast<UCapsuleComponent>(Part))
+            continue;
+        if (Part->ComponentHasTag(FName(TEXT("NavBox"))) || Part->ComponentHasTag(FName(TEXT("Col_AF_Head"))))
+            ++Matching;
+    }
+    if (Matching != 2)
+    {
+        Error = FString::Printf(
+            TEXT("expected 2 non-capsule primitives tagged NavBox or Col_AF_Head, found %d"), Matching);
+        return false;
+    }
+    UActorComponent* OwnerComp = Cast<UActorComponent>(Owner);
+    const UObject* Source = OwnerComp ? From.Values(OwnerComp) : Owner;
+    const FStructProperty* ParamProp = Source
+        ? FindFProperty<FStructProperty>(Source->GetClass(), TEXT("OoAshibaKinokoAIParameter"))
+        : nullptr;
+    if (!ParamProp)
+    {
+        Error = TEXT("the owner has no OoAshibaKinokoAIParameter");
+        return false;
+    }
+    const void* Param = ParamProp->ContainerPtrToValuePtr<void>(Source);
+    const FFloatProperty* GrowProp = FindFProperty<FFloatProperty>(ParamProp->Struct, TEXT("GrowHeight"));
+    const FFloatProperty* OffsetProp = FindFProperty<FFloatProperty>(ParamProp->Struct, TEXT("CollisionOffset"));
+    if (!GrowProp || !OffsetProp)
+    {
+        Error = TEXT("OoAshibaKinokoAIParameter has no GrowHeight or CollisionOffset");
+        return false;
+    }
+    const auto Pos = P4MapKit::PlaceablePreview::OoAshibaKinokoHeadLocation(
+        GrowProp->GetPropertyValue_InContainer(Param), OffsetProp->GetPropertyValue_InContainer(Param));
+    SetVec(Out, FVector(Pos.X, Pos.Y, Pos.Z));
+    return true;
+}
+
 const FFillerKind Kinds[] = {
     {TEXT("world_location"), &WorldLocation},
     {TEXT("world_location_or_zero"), &WorldLocationOrZero},
     {TEXT("world_locations_by_name_prefix"), &WorldLocationsByNamePrefix},
     {TEXT("relative_location"), &RelativeLocation},
+    {TEXT("relative_rotation"), &RelativeRotation},
+    {TEXT("world_transform"), &WorldTransform},
+    {TEXT("oo_ashiba_kinoko_head_location"), &OoAshibaKinokoHeadLocation},
     {TEXT("nav_links"), &NavLinks},
     {TEXT("nav_link_place"), &NavLinkPlace},
+    {TEXT("nav_link_first_right"), &NavLinkFirstRight},
     {TEXT("box_relative"), &BoxRelative},
 };
 } // namespace
