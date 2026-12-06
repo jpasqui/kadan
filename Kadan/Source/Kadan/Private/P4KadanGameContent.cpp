@@ -199,15 +199,26 @@ void ReleaseLoadedSince(const TSet<FObjectKey>& Before)
 // Game assets read per collection: about a gigabyte of loaded textures or meshes at most.
 constexpr int32 ReleaseEvery = 128;
 
-// Only a game texture of the same size can hold the same pixels: its registry entry has the size (UTexture2D's
-// "Dimensions", its source's logical size), so others are not loaded to be read. Empty when every one is read.
-FString TextureSizeTag(const UObject* Asset)
+// Only a game texture of the same size can hold the same pixels, and only a game static mesh with the same LOD0
+// triangle and vertex counts can hold the same MeshDescription: the asset registry holds those tags ("Dimensions",
+// "Triangles", "Vertices"), so others are not loaded to be read. Empty when every one is read.
+FString AssetShapeTag(const UObject* Asset)
 {
-    const UTexture2D* Texture = Cast<UTexture2D>(Asset);
-    if (!Texture || Texture->GetClass() != UTexture2D::StaticClass() || !Texture->Source.IsValid())
-        return FString();
-    const FIntPoint Size = Texture->Source.GetLogicalSize();
-    return FString::Printf(TEXT("%dx%d"), Size.X, Size.Y);
+    if (const UTexture2D* Texture = Cast<UTexture2D>(Asset))
+    {
+        if (Texture->GetClass() != UTexture2D::StaticClass() || !Texture->Source.IsValid())
+            return FString();
+        const FIntPoint Size = Texture->Source.GetLogicalSize();
+        return FString::Printf(TEXT("%dx%d"), Size.X, Size.Y);
+    }
+    if (const UStaticMesh* Mesh = Cast<UStaticMesh>(Asset))
+    {
+        if (Mesh->GetClass() != UStaticMesh::StaticClass() || !Mesh->RenderData || !Mesh->RenderData->LODResources.Num())
+            return FString();
+        const FStaticMeshLODResources& Lod = Mesh->RenderData->LODResources[0];
+        return FString::Printf(TEXT("%d:%d"), Lod.GetNumTriangles(), Lod.GetNumVertices());
+    }
+    return FString();
 }
 
 void Gather(FGameDigests& State, UClass* Kind, const FString& SizeTag, UObject* Asking)
@@ -237,6 +248,17 @@ void Gather(FGameDigests& State, UClass* Kind, const FString& SizeTag, UObject* 
             FString Dimensions;
             if (Data.GetTagValue(FName(TEXT("Dimensions")), Dimensions) && !Dimensions.IsEmpty() &&
                 Dimensions != SizeTag)
+            {
+                ++Skipped;
+                continue;
+            }
+        }
+        else if (!SizeTag.IsEmpty() && Data.AssetClass == UStaticMesh::StaticClass()->GetFName())
+        {
+            FString Triangles, Vertices;
+            if (Data.GetTagValue(FName(TEXT("Triangles")), Triangles) && !Triangles.IsEmpty() &&
+                Data.GetTagValue(FName(TEXT("Vertices")), Vertices) && !Vertices.IsEmpty() &&
+                (Triangles + TEXT(":") + Vertices) != SizeTag)
             {
                 ++Skipped;
                 continue;
@@ -334,7 +356,7 @@ void P4PrepareGameContentMatches(const TArray<UObject*>& Assets)
         UClass* Kind = IsValid(Asset) ? ComparedKind(Asset) : nullptr;
         if (Kind)
         {
-            Gather(State, Kind, TextureSizeTag(Asset), Asset);
+            Gather(State, Kind, AssetShapeTag(Asset), Asset);
         }
     }
 }
@@ -368,7 +390,7 @@ bool P4FindGameContentMatch(UObject* Asset, FString& GamePackage)
     FGameDigests& State = Digests();
     if (!State.Loaded)
         Load(State);
-    Gather(State, Kind, TextureSizeTag(Asset), Asset);
+    Gather(State, Kind, AssetShapeTag(Asset), Asset);
     const FString* Found = State.ByDigest.Find(Digest);
     if (!Found || *Found == Asset->GetOutermost()->GetName())
         return false;

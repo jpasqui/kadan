@@ -31,7 +31,19 @@ KADAN_API int64 P4KadanImportGeneration();
 class KADAN_API FP4KadanImportSourceScope
 {
 public:
+    struct FPaths
+    {
+        FString Package, Header, Body;
+    };
+    struct FPreparedBase
+    {
+        TMap<FName, FPaths> Paths;
+        TSet<FName> Ambiguous;
+    };
+    static TSharedPtr<const FPreparedBase> PrepareBase(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources);
     explicit FP4KadanImportSourceScope(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources);
+    FP4KadanImportSourceScope(
+        const TSharedPtr<const FPreparedBase>& InBase, const TArray<TSharedPtr<FP4KadanSourceAsset>>& Overrides);
     ~FP4KadanImportSourceScope();
     void AddSources(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources);
     FP4KadanImportSourceScope(const FP4KadanImportSourceScope&) = delete;
@@ -44,10 +56,7 @@ private:
         TFunctionRef<FString(const FP4KadanSourceBinding&)> Make, FString& Out, FString& Error);
     // The import's kept read of a bound source, read first when it has none in this import.
     static const FP4KadanSourceBinding* Bound(const FString& Package, FString& Error);
-    struct FPaths
-    {
-        FString Package, Header, Body;
-    };
+    TSharedPtr<const FPreparedBase> Base;
     TMap<FName, FPaths> Paths;
     TSet<FName> Ambiguous;
     FP4KadanImportSourceScope* Previous = nullptr;

@@ -80,12 +80,13 @@ bool ExistingReal(const FString& Package)
     FString Filename;
     if (!FPackageName::TryConvertLongPackageNameToFilename(Package, Filename))
         return false;
-    if (!FPackageName::DoesPackageExist(Package))
+    IFileManager& Files = IFileManager::Get();
+    if (!Files.FileExists(*(Filename + FPackageName::GetAssetPackageExtension())) &&
+        !Files.FileExists(*(Filename + FPackageName::GetMapPackageExtension())))
         return false;
     TArray<FAssetData> Assets;
-    FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry")
-        .Get()
-        .GetAssetsByPackageName(FName(*Package), Assets, false);
+    static IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+    Registry.GetAssetsByPackageName(FName(*Package), Assets, false);
     for (const FAssetData& Asset : Assets)
     {
         FString Marker;
@@ -229,18 +230,55 @@ bool P4KadanReadContainerIndex(
             return true;
         }
     }
+    const FString RetocFull = FPaths::ConvertRelativePathToFull(Settings.Retoc);
+    const FString PaksFull = FPaths::ConvertRelativePathToFull(Settings.GamePaks);
+    const bool InputsPresent =
+        !Settings.Retoc.IsEmpty() && !Settings.GamePaks.IsEmpty() && IFileManager::Get().FileExists(*RetocFull) &&
+        IFileManager::Get().DirectoryExists(*PaksFull);
+    const FString DiskCache = InputsPresent
+        ? FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("Kadan/RegistryCache"),
+              TEXT("cidx-") + FMD5::HashAnsiString(*Key) + TEXT(".txt"))
+        : FString();
+    if (!DiskCache.IsEmpty())
+    {
+        TArray<uint8> Cached;
+        if (FFileHelper::LoadFileToArray(Cached, *DiskCache, FILEREAD_Silent) && Cached.Num() > 0 &&
+            !Cached.Contains(uint8(0)))
+        {
+            Cached.Add(0);
+            FString CachedError;
+            if (Index.Read(UTF8_TO_TCHAR(reinterpret_cast<const ANSICHAR*>(Cached.GetData())), CachedError))
+            {
+                Error.Reset();
+                if (FromCache)
+                    *FromCache = true;
+                FScopeLock Lock(&Guard);
+                Read.Add(Key, Index);
+                return true;
+            }
+        }
+    }
     TArray<uint8> Listing;
-    if (!P4RunExportTool(FPaths::ConvertRelativePathToFull(Settings.Retoc),
-            {TEXT("list"), FPaths::ConvertRelativePathToFull(Settings.GamePaks), TEXT("--path")}, 600, Listing, Error))
+    if (!P4RunExportTool(RetocFull, {TEXT("list"), PaksFull, TEXT("--path")}, 600, Listing, Error))
         return false;
     if (Listing.Contains(uint8(0)))
     {
         Error = TEXT("The container index contains a null byte.");
         return false;
     }
+    const TArray<uint8> RawListing = Listing;
     Listing.Add(0);
     if (!Index.Read(UTF8_TO_TCHAR(reinterpret_cast<const ANSICHAR*>(Listing.GetData())), Error))
         return false;
+    if (!DiskCache.IsEmpty() && RawListing.Num() > 0)
+    {
+        const FString Temporary =
+            DiskCache + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(DiskCache), true);
+        if (FFileHelper::SaveArrayToFile(RawListing, *Temporary) &&
+            !IFileManager::Get().Move(*DiskCache, *Temporary, true, true))
+            IFileManager::Get().Delete(*Temporary, false, true, true);
+    }
     FScopeLock Lock(&Guard);
     Read.Add(Key, Index);
     return true;
@@ -377,6 +415,160 @@ bool P4KadanConvertOriginal(const FP4KadanImportSettings& Settings, const FP4Kad
     return ConvertOriginalInCache(Settings, Index, Package, Into, P4KadanConversionCache(Settings), Error, FromCache);
 }
 
+namespace
+{
+struct FScannedFileResult
+{
+    TSharedPtr<FP4KadanSourceAsset> Asset;
+    FString Problem;
+};
+
+FScannedFileResult ScanSinglePackageFile(const FString& File)
+{
+    FScannedFileResult Out;
+    const int64 HeaderSize = IFileManager::Get().FileSize(*File);
+    const FString Body = FPaths::ChangeExtension(File, TEXT("uexp"));
+    const int64 BodySize = IFileManager::Get().FileSize(*Body);
+    TArray<uint8> Header;
+    if (HeaderSize < 0 || HeaderSize > 64 * 1024 * 1024 ||
+        !FFileHelper::LoadFileToArray(Header, *File, FILEREAD_Silent))
+    {
+        Out.Problem = FPaths::GetCleanFilename(File) + TEXT(" cannot be read.");
+        return Out;
+    }
+    const auto Read = P4MapKit::ReadPackageHeader(
+        std::vector<uint8_t>(Header.GetData(), Header.GetData() + Header.Num()),
+        std::size_t(FMath::Max<int64>(0, BodySize)));
+    if (!Read.Error.Code.empty())
+    {
+        UE_LOG(LogTemp, Display, TEXT("Kadan package scan %s %s"), *File, UTF8_TO_TCHAR(Read.Error.Code.c_str()));
+        Out.Problem = FPaths::GetCleanFilename(File) + TEXT(" is not a game package this import reads.");
+        return Out;
+    }
+    auto Asset = MakeShared<FP4KadanSourceAsset>();
+    Asset->Package = UTF8_TO_TCHAR(Read.Package.c_str());
+    if (!P4IsContentPackageIgnoringCase(Asset->Package))
+        return Out;
+    if (!FPackageName::IsValidLongPackageName(Asset->Package))
+    {
+        Out.Problem = Asset->Package + TEXT(" is not a valid package name.");
+        return Out;
+    }
+    Asset->Header = File;
+    Asset->Body = Body;
+    Asset->SourceBytes = HeaderSize + FMath::Max<int64>(0, BodySize);
+    for (const TCHAR* Extension : {TEXT("ubulk"), TEXT("uptnl")})
+        Asset->SourceBytes += FMath::Max<int64>(
+            0, IFileManager::Get().FileSize(*FPaths::ChangeExtension(File, Extension)));
+    // The asset named like its package decides the kind. A map also holds its level Blueprint's class
+    // (<map>_C), so a class named that way only decides when no asset has the package's name.
+    const FString Leaf = FPackageName::GetLongPackageAssetName(Asset->Package);
+    FString FirstKind, ClassKind;
+    for (const auto& Export : Read.Exports)
+    {
+        if (Export.Outer != 0)
+            continue;
+        std::string Class;
+        if (!Read.Reference(Export.Class, Class))
+            continue;
+        FString Kind = UTF8_TO_TCHAR(Class.c_str());
+        int32 Dot = INDEX_NONE;
+        if (Kind.FindLastChar(TEXT('.'), Dot))
+            Kind = Kind.Mid(Dot + 1);
+        const FString Name = UTF8_TO_TCHAR(Export.Name.c_str());
+        if (FirstKind.IsEmpty())
+            FirstKind = KindName(Kind);
+        if (Name == Leaf)
+        {
+            Asset->Kind = KindName(Kind);
+            break;
+        }
+        if (ClassKind.IsEmpty() && Name == Leaf + TEXT("_C"))
+            ClassKind = KindName(Kind);
+    }
+    if (Asset->Kind.IsEmpty())
+        Asset->Kind = ClassKind.IsEmpty() ? FirstKind : ClassKind;
+    TSet<FName> HardIdentities, SoftIdentities;
+    for (const auto& Import : Read.Imports)
+    {
+        const FString Name = UTF8_TO_TCHAR(Import.Name.c_str());
+        const FName Identity(*Name);
+        if (Import.Outer == 0 && P4IsContentPackageIgnoringCase(Name) && Identity != FName(*Asset->Package) &&
+            !HardIdentities.Contains(Identity))
+        {
+            HardIdentities.Add(Identity);
+            Asset->Dependencies.Add(Name);
+        }
+    }
+    for (const std::string& Soft : Read.SoftPackageReferences)
+    {
+        const FString Name = UTF8_TO_TCHAR(Soft.c_str());
+        const FName Identity(*Name);
+        if (!P4IsValidContentPackageIgnoringCase(Name) || Identity == FName(*Asset->Package) ||
+            HardIdentities.Contains(Identity) || SoftIdentities.Contains(Identity))
+            continue;
+        SoftIdentities.Add(Identity);
+        Asset->Dependencies.Add(Name);
+        Asset->SoftDependencies.Add(Name);
+    }
+    Asset->Dependencies.Sort();
+    Asset->SoftDependencies.Sort();
+    if (Asset->Kind.IsEmpty())
+        Asset->Kind = TEXT("Unknown");
+    Out.Asset = MoveTemp(Asset);
+    return Out;
+}
+} // namespace
+
+namespace P4KadanImport
+{
+bool ScanPackageFiles(const TArray<FString>& Files, TArray<TSharedPtr<FP4KadanSourceAsset>>& Assets,
+    TArray<FString>& Problems)
+{
+    Assets.Empty();
+    Problems.Empty();
+    if (Files.Num() == 0)
+        return true;
+    TArray<FString> Sorted = Files;
+    Sorted.Sort();
+    TArray<FScannedFileResult> Results;
+    Results.SetNum(Sorted.Num());
+    if (Sorted.Num() >= 8)
+    {
+        ParallelFor(Sorted.Num(),
+            [&](int32 Index) { Results[Index] = ScanSinglePackageFile(Sorted[Index]); },
+            EParallelForFlags::Unbalanced);
+    }
+    else
+    {
+        for (int32 Index = 0; Index < Sorted.Num(); ++Index)
+            Results[Index] = ScanSinglePackageFile(Sorted[Index]);
+    }
+    TSet<FName> Seen;
+    Assets.Reserve(Sorted.Num());
+    for (FScannedFileResult& One : Results)
+    {
+        if (!One.Problem.IsEmpty())
+        {
+            Problems.Add(MoveTemp(One.Problem));
+            continue;
+        }
+        if (!One.Asset.IsValid())
+            continue;
+        const FName Key(*One.Asset->Package);
+        if (Seen.Contains(Key))
+        {
+            Problems.Add(One.Asset->Package +
+                TEXT(" is in the folder twice. Choose a folder with one copy of the game."));
+            continue;
+        }
+        Seen.Add(Key);
+        Assets.Add(MoveTemp(One.Asset));
+    }
+    return true;
+}
+} // namespace P4KadanImport
+
 bool P4KadanScanGame(const FString& Folder, TArray<TSharedPtr<FP4KadanSourceAsset>>& Assets, TArray<FString>& Problems)
 {
     Assets.Empty();
@@ -399,110 +591,50 @@ bool P4KadanScanGame(const FString& Folder, TArray<TSharedPtr<FP4KadanSourceAsse
     if (!IsRunningCommandlet())
         Progress.MakeDialog(true);
     TSet<FName> Seen;
-    for (const FString& File : Files)
+    Assets.Reserve(Files.Num());
+    constexpr int32 BatchSize = 256;
+    TArray<FScannedFileResult> BatchResults;
+    for (int32 Start = 0; Start < Files.Num(); Start += BatchSize)
     {
-        Progress.EnterProgressFrame(1.f, FText::FromString(FPaths::GetCleanFilename(File)));
         if (Progress.ShouldCancel())
         {
             Problems.Add(TEXT("The package scan was cancelled. The packages read so far are still listed."));
             return false;
         }
-        const int64 HeaderSize = IFileManager::Get().FileSize(*File);
-        const FString Body = FPaths::ChangeExtension(File, TEXT("uexp"));
-        const int64 BodySize = IFileManager::Get().FileSize(*Body);
-        TArray<uint8> Header;
-        if (HeaderSize < 0 || HeaderSize > 64 * 1024 * 1024 ||
-            !FFileHelper::LoadFileToArray(Header, *File, FILEREAD_Silent))
+        const int32 Count = FMath::Min(BatchSize, Files.Num() - Start);
+        Progress.EnterProgressFrame(float(Count), FText::FromString(FPaths::GetCleanFilename(Files[Start])));
+        BatchResults.Reset();
+        BatchResults.SetNum(Count);
+        if (Count >= 8)
         {
-            Problems.Add(FPaths::GetCleanFilename(File) + TEXT(" cannot be read."));
-            continue;
+            ParallelFor(Count,
+                [&](int32 Offset) { BatchResults[Offset] = ScanSinglePackageFile(Files[Start + Offset]); },
+                EParallelForFlags::Unbalanced);
         }
-        const auto Read = P4MapKit::ReadPackageHeader(
-            std::vector<uint8_t>(Header.GetData(), Header.GetData() + Header.Num()),
-            std::size_t(FMath::Max<int64>(0, BodySize)));
-        if (!Read.Error.Code.empty())
+        else
         {
-            UE_LOG(LogTemp, Display, TEXT("Kadan package scan %s %s"), *File, UTF8_TO_TCHAR(Read.Error.Code.c_str()));
-            Problems.Add(FPaths::GetCleanFilename(File) + TEXT(" is not a game package this import reads."));
-            continue;
+            for (int32 Offset = 0; Offset < Count; ++Offset)
+                BatchResults[Offset] = ScanSinglePackageFile(Files[Start + Offset]);
         }
-        auto Asset = MakeShared<FP4KadanSourceAsset>();
-        Asset->Package = UTF8_TO_TCHAR(Read.Package.c_str());
-        if (!P4IsContentPackageIgnoringCase(Asset->Package))
-            continue;
-        if (!FPackageName::IsValidLongPackageName(Asset->Package))
+        for (FScannedFileResult& One : BatchResults)
         {
-            Problems.Add(Asset->Package + TEXT(" is not a valid package name."));
-            continue;
-        }
-        if (Seen.Contains(FName(*Asset->Package)))
-        {
-            Problems.Add(Asset->Package + TEXT(" is in the folder twice. Choose a folder with one copy of the game."));
-            continue;
-        }
-        Seen.Add(FName(*Asset->Package));
-        Asset->Header = File;
-        Asset->Body = Body;
-        Asset->SourceBytes = HeaderSize + FMath::Max<int64>(0, BodySize);
-        for (const TCHAR* Extension : {TEXT("ubulk"), TEXT("uptnl")})
-            Asset->SourceBytes += FMath::Max<int64>(
-                0, IFileManager::Get().FileSize(*FPaths::ChangeExtension(File, Extension)));
-        // The asset named like its package decides the kind. A map also holds its level Blueprint's class
-        // (<map>_C), so a class named that way only decides when no asset has the package's name.
-        const FString Leaf = FPackageName::GetLongPackageAssetName(Asset->Package);
-        FString FirstKind, ClassKind;
-        for (const auto& Export : Read.Exports)
-        {
-            if (Export.Outer != 0)
-                continue;
-            std::string Class;
-            if (!Read.Reference(Export.Class, Class))
-                continue;
-            FString Kind = UTF8_TO_TCHAR(Class.c_str());
-            int32 Dot = INDEX_NONE;
-            if (Kind.FindLastChar(TEXT('.'), Dot))
-                Kind = Kind.Mid(Dot + 1);
-            const FString Name = UTF8_TO_TCHAR(Export.Name.c_str());
-            if (FirstKind.IsEmpty())
-                FirstKind = KindName(Kind);
-            if (Name == Leaf)
+            if (!One.Problem.IsEmpty())
             {
-                Asset->Kind = KindName(Kind);
-                break;
-            }
-            if (ClassKind.IsEmpty() && Name == Leaf + TEXT("_C"))
-                ClassKind = KindName(Kind);
-        }
-        if (Asset->Kind.IsEmpty())
-            Asset->Kind = ClassKind.IsEmpty() ? FirstKind : ClassKind;
-        TSet<FName> HardIdentities, SoftIdentities;
-        for (const auto& Import : Read.Imports)
-        {
-            const FString Name = UTF8_TO_TCHAR(Import.Name.c_str());
-            const FName Identity(*Name);
-            if (Import.Outer == 0 && P4IsContentPackageIgnoringCase(Name) && Identity != FName(*Asset->Package) &&
-                !HardIdentities.Contains(Identity))
-            {
-                HardIdentities.Add(Identity);
-                Asset->Dependencies.Add(Name);
-            }
-        }
-        for (const std::string& Soft : Read.SoftPackageReferences)
-        {
-            const FString Name = UTF8_TO_TCHAR(Soft.c_str());
-            const FName Identity(*Name);
-            if (!P4IsValidContentPackageIgnoringCase(Name) || Identity == FName(*Asset->Package) ||
-                HardIdentities.Contains(Identity) || SoftIdentities.Contains(Identity))
+                Problems.Add(MoveTemp(One.Problem));
                 continue;
-            SoftIdentities.Add(Identity);
-            Asset->Dependencies.Add(Name);
-            Asset->SoftDependencies.Add(Name);
+            }
+            if (!One.Asset.IsValid())
+                continue;
+            const FName Key(*One.Asset->Package);
+            if (Seen.Contains(Key))
+            {
+                Problems.Add(One.Asset->Package +
+                    TEXT(" is in the folder twice. Choose a folder with one copy of the game."));
+                continue;
+            }
+            Seen.Add(Key);
+            Assets.Add(MoveTemp(One.Asset));
         }
-        Asset->Dependencies.Sort();
-        Asset->SoftDependencies.Sort();
-        if (Asset->Kind.IsEmpty())
-            Asset->Kind = TEXT("Unknown");
-        Assets.Add(Asset);
     }
     return true;
 }

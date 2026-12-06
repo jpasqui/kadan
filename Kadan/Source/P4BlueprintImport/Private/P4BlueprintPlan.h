@@ -18,6 +18,19 @@ namespace P4Plan
 	// The plan of a file, or null with the reason.
 	TSharedPtr<FJsonObject> Load(const FString& File, FString& Why);
 
+	// Evicts a cached plan once its Blueprint row has finished saving, keeping commit memory bounded.
+	void Evict(const FString& File);
+	void ClearCache();
+
+	// Caches parsed import plans in memory for the lifetime of one Blueprint run (validated by file size and mtime).
+	struct FCacheScope
+	{
+		FCacheScope();
+		~FCacheScope();
+		FCacheScope(const FCacheScope&) = delete;
+		FCacheScope& operator=(const FCacheScope&) = delete;
+	};
+
 	// A set of flags, which a plan writes as hexadecimal text ("0x1C"). 0 when the field is not there.
 	uint64 Flags(const TSharedPtr<FJsonObject>& Record, const TCHAR* Field);
 

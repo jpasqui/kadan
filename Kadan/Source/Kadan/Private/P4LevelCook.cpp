@@ -8,9 +8,401 @@
 #include "P4MapKitCore/export_package.h"
 #include "P4MapKitCore/cooked_name_sort.h"
 #include "P4OriginalNavigationMesh.h"
+#include "GenericPlatform/GenericPlatformFile.h"
+#include "HAL/PlatformFilemanager.h"
+#include "Misc/ScopeRWLock.h"
+#include "Templates/Atomic.h"
 
 namespace P4LevelContent
 {
+namespace
+{
+// Ephemeral diagnostic cooks (P4LevelContent::Cooked) write, read back, and immediately delete thousands of
+// tiny .uasset/.uexp files during an import. Redirecting only our private LevelCompareMem/ directory to an
+// in-memory IPlatformFile avoids NTFS CreateFile/Delete overhead and real-time antivirus scans on every file
+// while keeping GEditor->SavePackage's exact cooked bytes unchanged.
+class FMemoryCookReadHandle final : public IFileHandle
+{
+public:
+    explicit FMemoryCookReadHandle(TArray<uint8> InBytes) : Bytes(MoveTemp(InBytes)) {}
+    virtual int64 Tell() override { return Pos; }
+    virtual bool Seek(int64 NewPosition) override
+    {
+        if (NewPosition < 0 || NewPosition > Bytes.Num())
+            return false;
+        Pos = NewPosition;
+        return true;
+    }
+    virtual bool SeekFromEnd(int64 NewPositionRelativeToEnd = 0) override
+    {
+        return Seek(Bytes.Num() + NewPositionRelativeToEnd);
+    }
+    virtual bool Read(uint8* Destination, int64 BytesToRead) override
+    {
+        if (BytesToRead < 0 || Pos + BytesToRead > Bytes.Num())
+            return false;
+        if (BytesToRead > 0)
+            FMemory::Memcpy(Destination, Bytes.GetData() + Pos, BytesToRead);
+        Pos += BytesToRead;
+        return true;
+    }
+    virtual bool Write(const uint8*, int64) override { return false; }
+    virtual bool Flush(const bool) override { return true; }
+    virtual bool Truncate(int64) override { return false; }
+    virtual int64 Size() override { return Bytes.Num(); }
+
+private:
+    TArray<uint8> Bytes;
+    int64 Pos = 0;
+};
+
+class FMemoryCookWriteHandle final : public IFileHandle
+{
+public:
+    FMemoryCookWriteHandle(
+        FString InKey, TMap<FString, TArray<uint8>>& InFiles, FRWLock& InLock, TArray<uint8> Initial, bool bAppend)
+        : Key(MoveTemp(InKey)), Files(InFiles), Lock(InLock), Bytes(MoveTemp(Initial)), Pos(bAppend ? Bytes.Num() : 0)
+    {}
+    virtual ~FMemoryCookWriteHandle() override { Commit(); }
+    virtual int64 Tell() override { return Pos; }
+    virtual bool Seek(int64 NewPosition) override
+    {
+        if (NewPosition < 0)
+            return false;
+        Pos = NewPosition;
+        return true;
+    }
+    virtual bool SeekFromEnd(int64 NewPositionRelativeToEnd = 0) override
+    {
+        return Seek(Bytes.Num() + NewPositionRelativeToEnd);
+    }
+    virtual bool Read(uint8* Destination, int64 BytesToRead) override
+    {
+        if (BytesToRead < 0 || Pos + BytesToRead > Bytes.Num())
+            return false;
+        if (BytesToRead > 0)
+            FMemory::Memcpy(Destination, Bytes.GetData() + Pos, BytesToRead);
+        Pos += BytesToRead;
+        return true;
+    }
+    virtual bool Write(const uint8* Source, int64 BytesToWrite) override
+    {
+        if (BytesToWrite < 0)
+            return false;
+        if (BytesToWrite == 0)
+            return true;
+        const int64 End = Pos + BytesToWrite;
+        if (End > Bytes.Num())
+            Bytes.SetNumZeroed(int32(End), false);
+        FMemory::Memcpy(Bytes.GetData() + Pos, Source, BytesToWrite);
+        Pos = End;
+        return true;
+    }
+    virtual bool Flush(const bool) override
+    {
+        Commit();
+        return true;
+    }
+    virtual bool Truncate(int64 NewSize) override
+    {
+        if (NewSize < 0)
+            return false;
+        Bytes.SetNumZeroed(int32(NewSize), false);
+        Pos = FMath::Min(Pos, NewSize);
+        return true;
+    }
+    virtual int64 Size() override { return Bytes.Num(); }
+
+private:
+    void Commit()
+    {
+        FWriteScopeLock Write(Lock);
+        Files.Add(Key, Bytes);
+    }
+    FString Key;
+    TMap<FString, TArray<uint8>>& Files;
+    FRWLock& Lock;
+    TArray<uint8> Bytes;
+    int64 Pos = 0;
+};
+
+class FMemoryCookPlatformFile final : public IPlatformFile
+{
+public:
+    IPlatformFile* Lower = nullptr;
+    FString Root;
+    FString SavedRoot;
+    TAtomic<int32> ActiveCookDepth{0};
+    mutable FRWLock Lock;
+    TMap<FString, TArray<uint8>> Files;
+
+    static FString NormalizePath(const TCHAR* Filename)
+    {
+        FString Full = FPaths::ConvertRelativePathToFull(Filename);
+        FPaths::NormalizeFilename(Full);
+        return Full;
+    }
+
+    bool Owns(const TCHAR* Filename, FString& OutKey) const
+    {
+        if (!Filename || !*Filename)
+            return false;
+        // Fast reject: avoid full path normalization for unrelated paths.
+        const bool bMaybeMem = FCString::Stristr(Filename, TEXT("LevelCompareMem")) != nullptr;
+        const bool bMaybeTmp = !bMaybeMem && ActiveCookDepth.Load() > 0 && IsInGameThread() &&
+            FCString::Stristr(Filename, TEXT(".tmp")) != nullptr;
+        if (!bMaybeMem && !bMaybeTmp)
+            return false;
+        FString Full = NormalizePath(Filename);
+        if (bMaybeMem)
+        {
+            if (!Full.StartsWith(Root, ESearchCase::IgnoreCase))
+                return false;
+        }
+        else if (!Full.StartsWith(SavedRoot, ESearchCase::IgnoreCase) ||
+            !Full.EndsWith(TEXT(".tmp"), ESearchCase::IgnoreCase))
+            return false;
+        OutKey = Full.ToLower();
+        return true;
+    }
+
+    virtual bool ShouldBeUsed(IPlatformFile*, const TCHAR*) const override { return true; }
+    virtual bool Initialize(IPlatformFile* Inner, const TCHAR*) override
+    {
+        Lower = Inner;
+        return true;
+    }
+    virtual IPlatformFile* GetLowerLevel() override { return Lower; }
+    virtual void SetLowerLevel(IPlatformFile* NewLowerLevel) override { Lower = NewLowerLevel; }
+    virtual const TCHAR* GetName() const override { return TEXT("KadanMemoryCook"); }
+
+    virtual bool FileExists(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+        {
+            FReadScopeLock Read(Lock);
+            return Files.Contains(Key);
+        }
+        return Lower->FileExists(Filename);
+    }
+    virtual int64 FileSize(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+        {
+            FReadScopeLock Read(Lock);
+            const TArray<uint8>* Found = Files.Find(Key);
+            return Found ? int64(Found->Num()) : INDEX_NONE;
+        }
+        return Lower->FileSize(Filename);
+    }
+    virtual bool DeleteFile(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+        {
+            FWriteScopeLock Write(Lock);
+            return Files.Remove(Key) > 0;
+        }
+        return Lower->DeleteFile(Filename);
+    }
+    virtual bool IsReadOnly(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+            return false;
+        return Lower->IsReadOnly(Filename);
+    }
+    virtual bool MoveFile(const TCHAR* To, const TCHAR* From) override
+    {
+        FString ToKey, FromKey;
+        const bool bTo = Owns(To, ToKey), bFrom = Owns(From, FromKey);
+        if (bTo && bFrom)
+        {
+            FWriteScopeLock Write(Lock);
+            TArray<uint8> Bytes;
+            if (!Files.RemoveAndCopyValue(FromKey, Bytes))
+                return false;
+            Files.Add(ToKey, MoveTemp(Bytes));
+            return true;
+        }
+        if (bTo && !bFrom)
+        {
+            TUniquePtr<IFileHandle> Reader(Lower->OpenRead(From));
+            if (!Reader)
+                return false;
+            const int64 Len = Reader->Size();
+            if (Len < 0 || Len > MAX_int32)
+                return false;
+            TArray<uint8> Bytes;
+            Bytes.SetNumUninitialized(int32(Len));
+            if (Len > 0 && !Reader->Read(Bytes.GetData(), Len))
+                return false;
+            Reader.Reset();
+            {
+                FWriteScopeLock Write(Lock);
+                Files.Add(ToKey, MoveTemp(Bytes));
+            }
+            Lower->DeleteFile(From);
+            return true;
+        }
+        if (!bTo && bFrom)
+        {
+            TArray<uint8> Bytes;
+            {
+                FWriteScopeLock Write(Lock);
+                if (!Files.RemoveAndCopyValue(FromKey, Bytes))
+                    return false;
+            }
+            TUniquePtr<IFileHandle> Writer(Lower->OpenWrite(To));
+            if (!Writer)
+                return false;
+            return Bytes.Num() == 0 || Writer->Write(Bytes.GetData(), Bytes.Num());
+        }
+        return Lower->MoveFile(To, From);
+    }
+    virtual bool SetReadOnly(const TCHAR* Filename, bool bNewReadOnlyValue) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+            return true;
+        return Lower->SetReadOnly(Filename, bNewReadOnlyValue);
+    }
+    virtual FDateTime GetTimeStamp(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+            return FDateTime::UtcNow();
+        return Lower->GetTimeStamp(Filename);
+    }
+    virtual void SetTimeStamp(const TCHAR* Filename, FDateTime DateTime) override
+    {
+        FString Key;
+        if (!Owns(Filename, Key))
+            Lower->SetTimeStamp(Filename, DateTime);
+    }
+    virtual FDateTime GetAccessTimeStamp(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+            return FDateTime::UtcNow();
+        return Lower->GetAccessTimeStamp(Filename);
+    }
+    virtual FString GetFilenameOnDisk(const TCHAR* Filename) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+            return NormalizePath(Filename);
+        return Lower->GetFilenameOnDisk(Filename);
+    }
+    virtual IFileHandle* OpenRead(const TCHAR* Filename, bool bAllowWrite = false) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+        {
+            FReadScopeLock Read(Lock);
+            const TArray<uint8>* Found = Files.Find(Key);
+            return Found ? new FMemoryCookReadHandle(*Found) : nullptr;
+        }
+        return Lower->OpenRead(Filename, bAllowWrite);
+    }
+    virtual IFileHandle* OpenWrite(
+        const TCHAR* Filename, bool bAppend = false, bool bAllowRead = false) override
+    {
+        FString Key;
+        if (Owns(Filename, Key))
+        {
+            TArray<uint8> Initial;
+            if (bAppend)
+            {
+                FReadScopeLock Read(Lock);
+                if (const TArray<uint8>* Found = Files.Find(Key))
+                    Initial = *Found;
+            }
+            return new FMemoryCookWriteHandle(Key, Files, Lock, MoveTemp(Initial), bAppend);
+        }
+        return Lower->OpenWrite(Filename, bAppend, bAllowRead);
+    }
+    virtual bool DirectoryExists(const TCHAR* Directory) override
+    {
+        FString Key;
+        if (Owns(Directory, Key))
+            return true;
+        return Lower->DirectoryExists(Directory);
+    }
+    virtual bool CreateDirectory(const TCHAR* Directory) override
+    {
+        FString Key;
+        if (Owns(Directory, Key))
+            return true;
+        return Lower->CreateDirectory(Directory);
+    }
+    virtual bool DeleteDirectory(const TCHAR* Directory) override
+    {
+        FString Key;
+        if (Owns(Directory, Key))
+            return true;
+        return Lower->DeleteDirectory(Directory);
+    }
+    virtual FFileStatData GetStatData(const TCHAR* FilenameOrDirectory) override
+    {
+        FString Key;
+        if (Owns(FilenameOrDirectory, Key))
+        {
+            FReadScopeLock Read(Lock);
+            if (const TArray<uint8>* Found = Files.Find(Key))
+                return FFileStatData(FDateTime::UtcNow(), FDateTime::UtcNow(), FDateTime::UtcNow(),
+                    int64(Found->Num()), false, false);
+            return FFileStatData(FDateTime::UtcNow(), FDateTime::UtcNow(), FDateTime::UtcNow(), 0, true, false);
+        }
+        return Lower->GetStatData(FilenameOrDirectory);
+    }
+    virtual bool IterateDirectory(const TCHAR* Directory, FDirectoryVisitor& Visitor) override
+    {
+        FString Key;
+        if (Owns(Directory, Key))
+            return true;
+        return Lower->IterateDirectory(Directory, Visitor);
+    }
+    virtual bool IterateDirectoryStat(const TCHAR* Directory, FDirectoryStatVisitor& Visitor) override
+    {
+        FString Key;
+        if (Owns(Directory, Key))
+            return true;
+        return Lower->IterateDirectoryStat(Directory, Visitor);
+    }
+    bool TakeBytes(const FString& Filename, TArray<uint8>& Out)
+    {
+        FString Key;
+        if (!Owns(*Filename, Key))
+            return false;
+        FWriteScopeLock Write(Lock);
+        return Files.RemoveAndCopyValue(Key, Out);
+    }
+};
+
+FMemoryCookPlatformFile* EnsureMemoryCookPlatformFile(FString& OutRoot)
+{
+    static FMemoryCookPlatformFile* Instance = nullptr;
+    if (!Instance)
+    {
+        Instance = new FMemoryCookPlatformFile();
+        Instance->Root = FMemoryCookPlatformFile::NormalizePath(
+            *(FPaths::ProjectSavedDir() / TEXT("P4MapKit/LevelCompareMem")));
+        if (!Instance->Root.EndsWith(TEXT("/")))
+            Instance->Root += TEXT("/");
+        Instance->SavedRoot = FMemoryCookPlatformFile::NormalizePath(*FPaths::ProjectSavedDir());
+        if (!Instance->SavedRoot.EndsWith(TEXT("/")))
+            Instance->SavedRoot += TEXT("/");
+        IPlatformFile& Current = FPlatformFileManager::Get().GetPlatformFile();
+        Instance->Initialize(&Current, TEXT(""));
+        FPlatformFileManager::Get().SetPlatformFile(*Instance);
+    }
+    OutRoot = Instance->Root;
+    return Instance;
+}
+} //namespace
 struct FIntrinsicCookSlots
 {
     FString Class, Property;
@@ -201,7 +593,11 @@ bool Cooked(UObject* World, bool Map, FFile& Out, FString& Error, const FString&
             Error = Source.GetErrorDetail();
             return false;
         }
-        const FString Base = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("P4MapKit/LevelCompare")) /
+        const bool KeepCompare = !KeepAt.IsEmpty() ||
+            !FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_KEEP_LEVEL_COMPARE")).IsEmpty();
+        FString MemRoot;
+        FMemoryCookPlatformFile* MemFs = KeepCompare ? nullptr : EnsureMemoryCookPlatformFile(MemRoot);
+        const FString Base = (MemFs ? MemRoot : FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("P4MapKit/LevelCompare"))) /
             FGuid::NewGuid().ToString(EGuidFormats::Digits);
         // A cook marks a package as one without editor data before it saves it, and the save leaves that out.
         if (!Target->HasEditorOnlyData())
@@ -269,6 +665,13 @@ bool Cooked(UObject* World, bool Map, FFile& Out, FString& Error, const FString&
             // are taken out, as that sort would.
             if (SavedLevel)
                 SavedLevel->Actors.RemoveAll([](const AActor* Actor) { return !Actor || Actor->IsPendingKill(); });
+            if (MemFs)
+                ++MemFs->ActiveCookDepth;
+            ON_SCOPE_EXIT
+            {
+                if (MemFs)
+                    --MemFs->ActiveCookDepth;
+            };
             Saved = GEditor->SavePackage(Package, From, From ? RF_Standalone : RF_Public, *(Base + Head), GError, nullptr,
                 false, true,
                 SAVE_KeepGUID | SAVE_KeepDirty | SAVE_Unversioned | SAVE_NoError | SAVE_Async |
@@ -276,17 +679,28 @@ bool Cooked(UObject* World, bool Map, FFile& Out, FString& Error, const FString&
                 Target, FDateTime::MinValue(), false);
         }
         ClearMaterialCooks();
-        // A cook writes a package as two files, the header and the objects, and it writes them from another
-        // thread.
+        // A cook writes a package as two files, the header and the objects.
         const bool Restored = Source.AwaitAndRestore(Error);
         TArray<uint8> Header, Body;
-        const bool Split = IFileManager::Get().FileExists(*(Base + TEXT(".uexp")));
-        const bool Loaded = Saved && Split && FFileHelper::LoadFileToArray(Header, *(Base + Head), FILEREAD_Silent) &&
-            FFileHelper::LoadFileToArray(Body, *(Base + TEXT(".uexp")), FILEREAD_Silent);
-        // The files are thrown away. They are left where they are when the environment asks for it, to look at.
-        if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_KEEP_LEVEL_COMPARE")).IsEmpty())
-            for (const TCHAR* Suffix : {Head, TEXT(".uexp"), TEXT(".ubulk")})
-                IFileManager::Get().Delete(*(Base + Suffix), false, true, true);
+        bool Split = false, Loaded = false;
+        if (MemFs)
+        {
+            TArray<uint8> UnusedBulk;
+            Split = MemFs->TakeBytes(Base + TEXT(".uexp"), Body);
+            const bool GotHead = MemFs->TakeBytes(Base + Head, Header);
+            MemFs->TakeBytes(Base + TEXT(".ubulk"), UnusedBulk);
+            Loaded = Saved && Split && GotHead;
+        }
+        else
+        {
+            Split = IFileManager::Get().FileExists(*(Base + TEXT(".uexp")));
+            Loaded = Saved && Split && FFileHelper::LoadFileToArray(Header, *(Base + Head), FILEREAD_Silent) &&
+                FFileHelper::LoadFileToArray(Body, *(Base + TEXT(".uexp")), FILEREAD_Silent);
+            // The files are thrown away. They are left where they are when the environment asks for it, to look at.
+            if (FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_KEEP_LEVEL_COMPARE")).IsEmpty())
+                for (const TCHAR* Suffix : {Head, TEXT(".uexp"), TEXT(".ubulk")})
+                    IFileManager::Get().Delete(*(Base + Suffix), false, true, true);
+        }
         if (!Restored)
             return false;
         if (!Loaded)

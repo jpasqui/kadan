@@ -4,7 +4,12 @@
 #include "P4GameBuild.h"
 #include "P4ExportContainer.h"
 #include "P4ExportProgress.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "MaterialShared.h"
 #include "Misc/FeedbackContext.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/UObjectGlobals.h"
 
 using namespace P4KadanImport;
 
@@ -45,6 +50,33 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
         Out.Problems.Add(ReimportScope.Error);
         return Out;
     }
+
+    // Cancel background D3D11 shader compilation queued by PostLoad when loading imported materials
+    // and instances during bulk import so ShaderCompileWorker processes do not saturate CPU/commit.
+    FDelegateHandle CancelLoadedMaterialShaders;
+    if (!GUsingNullRHI)
+    {
+        CancelLoadedMaterialShaders = FCoreUObjectDelegates::OnAssetLoaded.AddLambda(
+            [](UObject* Asset)
+            {
+                if (UMaterial* Material = Cast<UMaterial>(Asset))
+                {
+                    Material->CancelOutstandingCompilation();
+                }
+                else if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Asset))
+                {
+                    for (int32 Quality = 0; Quality < EMaterialQualityLevel::Num; ++Quality)
+                        if (FMaterialResource* Resource =
+                                Instance->GetMaterialResource(GMaxRHIFeatureLevel, EMaterialQualityLevel::Type(Quality)))
+                            Resource->CancelCompilation();
+                }
+            });
+    }
+    ON_SCOPE_EXIT
+    {
+        if (CancelLoadedMaterialShaders.IsValid())
+            FCoreUObjectDelegates::OnAssetLoaded.Remove(CancelLoadedMaterialShaders);
+    };
 
     Result->SetObjectField(TEXT("assets"), Replies);
     Result->SetBoolField(TEXT("allow_game_backed_levels"), Settings.AllowGameBackedLevels);
@@ -223,6 +255,7 @@ void FP4KadanImportRun::CountProgress()
 
 void FP4KadanImportRun::ImportAssets()
 {
+    PrestageMaterialFamilies(AssetsToImport);
     for (const auto& Asset : AssetsToImport)
     {
         Progress->EnterProgressFrame(1.f, FText::FromString(Asset->Package));
@@ -297,13 +330,13 @@ void FP4KadanImportRun::ImportAssets()
 // grown by some gigabytes, the saved packages this run loaded are let go. An asset still needed stays through what
 // refers to it, and one needed later loads again from its saved file. Classes and levels stay: other objects are built
 // on them. Changed packages and packages loaded before the run are left as they are.
-void FP4KadanImportRun::ReleaseFinishedAssets()
+void FP4KadanImportRun::ReleaseFinishedAssets(bool Force)
 {
     constexpr double GigaBytes = 1024.0 * 1024.0 * 1024.0;
     // Sooner when the computer is running out.
     const double GrowthBeforeRelease = (double(P4AvailableCommitBytes()) < 8.0 * GigaBytes ? 0.5 : 2.0) * GigaBytes;
     const double Used = double(FPlatformMemory::GetStats().UsedPhysical);
-    if (Used - MemoryAtLastRelease < GrowthBeforeRelease || IsGarbageCollecting() || GIsSavingPackage || IsAsyncLoading())
+    if ((!Force && Used - MemoryAtLastRelease < GrowthBeforeRelease) || IsGarbageCollecting() || GIsSavingPackage || IsAsyncLoading())
         return;
     const double Started = FPlatformTime::Seconds();
     TArray<TWeakObjectPtr<UObject>> Cleared;

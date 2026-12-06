@@ -125,18 +125,126 @@ bool HashRegistryRows(const P4MapKit::Material::FMaterialParentRegistry& Rows, F
     return P4HashByteStream([&](const TFunction<bool(const uint8*, int32)>& Update)
         { return P4RegistryLease::CanonicalRows(Rows, Update); }, Digest);
 }
+bool FileIdentityStamp(const FString& Path, FString& OutStamp)
+{
+    const HANDLE H = CreateFileW(*Path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (H == INVALID_HANDLE_VALUE)
+        return false;
+    BY_HANDLE_FILE_INFORMATION I{};
+    const bool Known = GetFileInformationByHandle(H, &I) != 0;
+    CloseHandle(H);
+    if (!Known)
+        return false;
+    OutStamp = FString::Printf(TEXT("%u|%u|%u|%u|%u|%u|%u"), I.dwVolumeSerialNumber, I.nFileIndexHigh, I.nFileIndexLow,
+        I.nFileSizeHigh, I.nFileSizeLow, I.ftLastWriteTime.dwHighDateTime, I.ftLastWriteTime.dwLowDateTime);
+    return true;
+}
+bool HashToolFileCached(const FString& Path, FString& OutDigest)
+{
+    FString Stamp;
+    if (!FileIdentityStamp(Path, Stamp))
+        return false;
+    static FCriticalSection ToolHashLock;
+    static TMap<FString, TPair<FString, FString>> ToolHashes;
+    {
+        FScopeLock Lock(&ToolHashLock);
+        if (const auto* Found = ToolHashes.Find(Path))
+            if (Found->Key == Stamp)
+            {
+                OutDigest = Found->Value;
+                return true;
+            }
+    }
+    int64 Size = 0;
+    FString Digest;
+    if (!P4HashFile(Path, int64(512) * 1024 * 1024, Size, Digest) || Size <= 0)
+        return false;
+    FString AfterStamp;
+    if (FileIdentityStamp(Path, AfterStamp) && AfterStamp == Stamp)
+    {
+        FScopeLock Lock(&ToolHashLock);
+        if (ToolHashes.Num() > 32)
+            ToolHashes.Empty();
+        ToolHashes.Add(Path, TPair<FString, FString>(AfterStamp, Digest));
+    }
+    OutDigest = MoveTemp(Digest);
+    return true;
+}
+struct FParsedRegistryCache
+{
+    FString CacheFile, CacheStamp, RawDigest, RowsDigest, RowsError;
+    TArray<FString> Names;
+    bool bHasMaterials = false;
+    P4MapKit::Material::FMaterialParentRegistry Materials;
+};
+FCriticalSection ParsedRegistryCacheLock;
+FParsedRegistryCache ParsedRegistryCache;
 #endif
 } //namespace
 
 struct FP4CurrentGameRegistry::FImpl
 {
     FP4ExportContainerTools Tools;
-    FString Paks, RawDigest, RetocDigest, RepakDigest, RowsDigest, RowsError, Epoch;
+    FString Paks, RawDigest, RetocDigest, RepakDigest, Epoch, CacheFile, CacheStamp;
     TArray<FString> Containers, Names;
     TArray<TUniquePtr<P4RegistryLease::FInput>> Inputs;
-    P4MapKit::Material::FMaterialParentRegistry Materials;
+    mutable FCriticalSection MaterialsLock;
+    mutable bool bMaterialsReady = false;
+    mutable FString RowsDigest, RowsError;
+    mutable P4MapKit::Material::FMaterialParentRegistry Materials;
     // The import that last found the inputs and containers unchanged: they stay so while it runs.
     mutable int64 Checked = 0;
+    void EnsureMaterials() const
+    {
+        FScopeLock Lock(&MaterialsLock);
+        if (bMaterialsReady)
+            return;
+        bMaterialsReady = true;
+#if PLATFORM_WINDOWS
+        {
+            FScopeLock CacheLock(&ParsedRegistryCacheLock);
+            if (ParsedRegistryCache.bHasMaterials && !CacheFile.IsEmpty() &&
+                ParsedRegistryCache.CacheFile == CacheFile && ParsedRegistryCache.CacheStamp == CacheStamp)
+            {
+                Materials = ParsedRegistryCache.Materials;
+                RowsDigest = ParsedRegistryCache.RowsDigest;
+                RowsError = ParsedRegistryCache.RowsError;
+                return;
+            }
+        }
+        TArray<uint8> Stream;
+        FString IgnoredDigest;
+        if (CacheFile.IsEmpty() || !ReadRegistryCache(CacheFile, IgnoredDigest, Stream))
+        {
+            RowsError = TEXT("Cannot read cached material registry rows");
+            return;
+        }
+        bool MaterialOkay = true;
+        for (int32 At = 0; At < Stream.Num() && MaterialOkay; At += 1024 * 1024)
+        {
+            const int32 Size = FMath::Min(1024 * 1024, Stream.Num() - At);
+            MaterialOkay = Materials.Feed(Stream.GetData() + At, Size);
+        }
+        if (MaterialOkay)
+            MaterialOkay = Materials.Finish();
+        if (!MaterialOkay)
+            RowsError = UTF8_TO_TCHAR(Materials.Error().c_str());
+        else if (!HashRegistryRows(Materials, RowsDigest))
+            RowsError = TEXT("Cannot bind canonical material registry rows");
+        FString NowStamp;
+        if (FileIdentityStamp(CacheFile, NowStamp) && NowStamp == CacheStamp)
+        {
+            FScopeLock CacheLock(&ParsedRegistryCacheLock);
+            if (ParsedRegistryCache.CacheFile == CacheFile && ParsedRegistryCache.CacheStamp == CacheStamp)
+            {
+                ParsedRegistryCache.Materials = Materials;
+                ParsedRegistryCache.RowsDigest = RowsDigest;
+                ParsedRegistryCache.RowsError = RowsError;
+                ParsedRegistryCache.bHasMaterials = true;
+            }
+        }
+#endif
+    }
     bool Current(FString& Error) const
     {
         const int64 Import = IsInGameThread() ? P4KadanImportGeneration() : 0;
@@ -186,10 +294,12 @@ const FString& FP4CurrentGameRegistry::RepakSha256() const
 }
 const FString& FP4CurrentGameRegistry::MaterialRowsSha256() const
 {
+    Impl->EnsureMaterials();
     return Impl->RowsDigest;
 }
 const FString& FP4CurrentGameRegistry::MaterialError() const
 {
+    Impl->EnsureMaterials();
     return Impl->RowsError;
 }
 const FString& FP4CurrentGameRegistry::LeaseEpoch() const
@@ -225,6 +335,7 @@ bool FP4CurrentGameRegistry::MaterialPackages(
     Instances.Reset();
     if (!Impl->Current(Error))
         return false;
+    Impl->EnsureMaterials();
     if (!Impl->RowsError.IsEmpty())
     {
         Error = Impl->RowsError;
@@ -248,6 +359,7 @@ bool FP4CurrentGameRegistry::Family(
     Out = {};
     if (!Impl->Current(Error))
         return false;
+    Impl->EnsureMaterials();
     if (!Impl->RowsError.IsEmpty())
     {
         Error = Impl->RowsError;
@@ -330,9 +442,8 @@ bool P4ReadCurrentGameRegistryImpl(const FP4ExportContainerTools& Tools, const F
             return false;
     if (!Lease(Result->Tools.Retoc) || !Lease(Result->Tools.Repak))
         return false;
-    int64 ToolSize = 0;
-    if (!P4HashFile(Result->Tools.Retoc, int64(512) * 1024 * 1024, ToolSize, Result->RetocDigest) || ToolSize <= 0 ||
-        !P4HashFile(Result->Tools.Repak, int64(512) * 1024 * 1024, ToolSize, Result->RepakDigest) || ToolSize <= 0)
+    if (!HashToolFileCached(Result->Tools.Retoc, Result->RetocDigest) ||
+        !HashToolFileCached(Result->Tools.Repak, Result->RepakDigest))
     {
         Error = TEXT("Registry tool bytes are unreadable or exceed their bound");
         return false;
@@ -340,18 +451,41 @@ bool P4ReadCurrentGameRegistryImpl(const FP4ExportContainerTools& Tools, const F
     const FString CacheFile = RegistryCacheFile(
         Result->Paks / (P4GameContainerIn(Result->Paks) + TEXT(".pak")), Result->RetocDigest, Result->RepakDigest);
     {
+        FString CacheStamp;
+        if (!CacheFile.IsEmpty() && FileIdentityStamp(CacheFile, CacheStamp))
+        {
+            FScopeLock CacheLock(&ParsedRegistryCacheLock);
+            if (ParsedRegistryCache.CacheFile == CacheFile && ParsedRegistryCache.CacheStamp == CacheStamp &&
+                ParsedRegistryCache.Names.Num() > 0 && Result->Current(Error))
+            {
+                Result->CacheFile = CacheFile;
+                Result->CacheStamp = CacheStamp;
+                Result->RawDigest = ParsedRegistryCache.RawDigest;
+                Result->Names = ParsedRegistryCache.Names;
+                if (ParsedRegistryCache.bHasMaterials)
+                {
+                    Result->Materials = ParsedRegistryCache.Materials;
+                    Result->RowsDigest = ParsedRegistryCache.RowsDigest;
+                    Result->RowsError = ParsedRegistryCache.RowsError;
+                    Result->bMaterialsReady = true;
+                }
+                Result->Epoch = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+                FP4CurrentGameRegistryPtr Published(new FP4CurrentGameRegistry(MoveTemp(Result)));
+                Last = Published;
+                Out = MoveTemp(Published);
+                return true;
+            }
+        }
         TArray<uint8> Stream;
         FString RawDigest;
         if (!CacheFile.IsEmpty() && ReadRegistryCache(CacheFile, RawDigest, Stream))
         {
             P4MapKit::Export::RegistryPackageLines Names;
-            bool MaterialOkay = true, Fed = true;
+            bool Fed = true;
             for (int32 At = 0; At < Stream.Num() && Fed; At += 1024 * 1024)
             {
                 const int32 Size = FMath::Min(1024 * 1024, Stream.Num() - At);
                 Fed = Names.Feed(Stream.GetData() + At, Size);
-                if (Fed && MaterialOkay)
-                    MaterialOkay = Result->Materials.Feed(Stream.GetData() + At, Size);
             }
             if (!Fed || !Names.Finish() || !Result->Current(Error))
             {
@@ -367,15 +501,23 @@ bool P4ReadCurrentGameRegistryImpl(const FP4ExportContainerTools& Tools, const F
                 Lock.Unlock();
                 return P4AcquireCurrentGameRegistry(Tools, Paks, Work, Out, Error);
             }
+            Result->CacheFile = CacheFile;
+            Result->CacheStamp = CacheStamp;
             Result->RawDigest = RawDigest;
+            Result->Names.Reserve(int32(Names.Names.size()));
             for (const auto& Name : Names.Names)
                 Result->Names.Add(UTF8_TO_TCHAR(Name.c_str()));
-            if (MaterialOkay)
-                MaterialOkay = Result->Materials.Finish();
-            if (!MaterialOkay)
-                Result->RowsError = UTF8_TO_TCHAR(Result->Materials.Error().c_str());
-            else if (!HashRegistryRows(Result->Materials, Result->RowsDigest))
-                Result->RowsError = TEXT("Cannot bind canonical material registry rows");
+            if (!CacheStamp.IsEmpty())
+            {
+                FScopeLock CacheLock(&ParsedRegistryCacheLock);
+                ParsedRegistryCache.CacheFile = CacheFile;
+                ParsedRegistryCache.CacheStamp = CacheStamp;
+                ParsedRegistryCache.RawDigest = RawDigest;
+                ParsedRegistryCache.Names = Result->Names;
+                ParsedRegistryCache.bHasMaterials = false;
+                ParsedRegistryCache.RowsDigest.Reset();
+                ParsedRegistryCache.RowsError.Reset();
+            }
             Result->Epoch = FGuid::NewGuid().ToString(EGuidFormats::Digits);
             FP4CurrentGameRegistryPtr Published(new FP4CurrentGameRegistry(MoveTemp(Result)));
             Last = Published;
@@ -477,6 +619,7 @@ bool P4ReadCurrentGameRegistryImpl(const FP4ExportContainerTools& Tools, const F
         Result->RowsError = UTF8_TO_TCHAR(Result->Materials.Error().c_str());
     else if (!HashRegistryRows(Result->Materials, Result->RowsDigest))
         Result->RowsError = TEXT("Cannot bind canonical material registry rows");
+    Result->bMaterialsReady = true;
     Result->Epoch = FGuid::NewGuid().ToString(EGuidFormats::Digits);
     FP4CurrentGameRegistryPtr Published(new FP4CurrentGameRegistry(MoveTemp(Result)));
     Last = Published;
