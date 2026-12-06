@@ -99,7 +99,6 @@ struct FP4CreatorSourceAccess
 
 namespace
 {
-const FName SourceKey(TEXT("P4KadanCreatorSource"));
 TWeakObjectPtr<UImportSubsystem> ImportSubsystem;
 FDelegateHandle PreHandle, PostHandle;
 struct FAttempt
@@ -146,16 +145,6 @@ void Record(UObject* Asset, const TCHAR* Kind, const FString& Mode)
     UP4CreatorSourceData* Data = NewObject<UP4CreatorSourceData>(Asset);
     FP4CreatorSourceAccess::Set(*Data, *Asset, Kind, Mode);
     Owner->AddAssetUserData(Data);
-    // This text is a diagnostic of the operation, not a certificate or the duplicate/rename proof.
-    TSharedRef<FJsonObject> Value = MakeShared<FJsonObject>();
-    Value->SetNumberField(TEXT("format"), 1);
-    Value->SetStringField(TEXT("package"), Asset->GetOutermost()->GetName());
-    Value->SetStringField(TEXT("asset"), Asset->GetPathName());
-    Value->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
-    Value->SetStringField(TEXT("kind"), Kind);
-    Value->SetStringField(TEXT("source_mode"), Mode);
-    FString Text = P4CondensedJson(Value);
-    Asset->GetOutermost()->GetMetaData()->SetValue(Asset, SourceKey, *Text);
     Asset->MarkPackageDirty();
 }
 FString FullFilename(const FString& Filename)
@@ -309,7 +298,6 @@ void AfterImport(UFactory* Factory, UObject* Asset)
             Meta->SetValue(Asset, TEXT("P4BlueprintStandIn"), TEXT("1"));
         if (IInterface_AssetUserData* Owner = Cast<IInterface_AssetUserData>(Asset))
             Owner->RemoveUserDataOfClass(UP4CreatorSourceData::StaticClass());
-        Meta->RemoveValue(Asset, SourceKey);
         if (Attempt.HadGameSource)
             P4RecordKnownGameSource(Asset, Attempt.GameSourcePackage, Attempt.WasProxy);
         P4Kadan::TrackAssetSource(Asset);
@@ -337,7 +325,6 @@ void AfterImport(UFactory* Factory, UObject* Asset)
                 Record(Skeleton, TEXT("creator-file"), TEXT("fbx-skeleton-output"));
         }
     }
-    P4Kadan::AcceptCompletedCreatorSource(Asset);
     P4Kadan::TrackAssetSource(Asset);
 }
 } //namespace
@@ -525,8 +512,6 @@ void P4ForgetCreatorSourceDuringGameImport(UObject* Asset)
     if (!P4HasIntrinsicGameSource(Asset))
         if (IInterface_AssetUserData* Owner = Cast<IInterface_AssetUserData>(Asset))
             Owner->RemoveUserDataOfClass(UP4CreatorSourceData::StaticClass());
-    if (UMetaData* Meta = ExistingMetadata(Asset))
-        Meta->RemoveValue(Asset, SourceKey);
 }
 
 // Called only by the validated explicit instance constructor, after applying its inputs.

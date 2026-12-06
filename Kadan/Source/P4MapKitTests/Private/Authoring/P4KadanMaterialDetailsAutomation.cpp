@@ -47,7 +47,6 @@ bool FKadanMaterialDetails::RunTest(const FString&)
     Record.ComparisonSchema = TEXT("fixture");
     FString Error;
     if (!TestTrue(TEXT("The owned fixture is marked as an original"), P4MarkOriginalAsset(Material.Get(), Record, Error)) ||
-        !TestTrue(TEXT("The reference-only material can be edited"), P4Kadan::GetAssetPolicy(Material.Get()).AllowEdit) ||
         !TestTrue(TEXT("and it is still held only in part"), P4Kadan::GetAssetPolicy(Material.Get()).ReferenceOnly))
     {
         return false;

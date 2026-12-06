@@ -120,8 +120,7 @@ bool FP4RetainedAvatarReferencesTest::RunTest(const FString&)
             P4ExactNativeString(Imported.SourceDigest, One.Digest) &&
             Imported.Class == TEXT("/Script/Engine.ParticleSystem") && Imported.ReferenceOnly &&
             P4ReadOriginalRecord(Hold.Get(), Record, Error) && P4ExactNativeString(Record.SourceDigest, One.Digest) &&
-            Record.ReferenceOnly && Record.ReadOnly && Policy.Original && Policy.ReferenceOnly && Policy.AllowEdit &&
-            !Policy.StandIn;
+            Record.ReferenceOnly && Record.ReadOnly && Policy.Original && Policy.ReferenceOnly && !Policy.StandIn;
         // Nothing is locked: the reference-only object can be edited, and export refuses it.
         if (!TestTrue(
                 TEXT("The real source-backed typed object has editable reference-only provenance: ") + One.Package,

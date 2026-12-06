@@ -65,7 +65,6 @@ class FKadanModsPage
     TArray<TSharedPtr<FP4ExportSelectionRow>> ShippingRows;
     TSharedPtr<SListView<TSharedPtr<FP4ExportSelectionRow>>> ShippingList;
     TSharedRef<FP4KadanReceiptState> ExportReceipt = MakeShared<FP4KadanReceiptState>();
-    TMap<FName, FString> OtherPackageClaims;
     bool ExportReady = false, ReviewCurrent = false, HasReview = false;
     // Ship edited game levels whole instead of as lists of their changes.
     bool Native = false;

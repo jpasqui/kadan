@@ -361,7 +361,6 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
     Inventory = MoveTemp(Review.Inventory);
     ExportPreview = MoveTemp(Review.Selection);
     CreatorReview = MoveTemp(Review.Creator);
-    OtherPackageClaims = MoveTemp(Request.OtherPackageClaims);
     ExportSummary = FString::Printf(TEXT("%d items ship · %d use the game · %d need attention"), CreatorReview.Ships,
         CreatorReview.UsesGame, CreatorReview.Blockers.Num());
     for (const auto& Row : CreatorReview.Rows)

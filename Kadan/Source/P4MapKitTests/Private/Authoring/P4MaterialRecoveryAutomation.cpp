@@ -916,7 +916,7 @@ bool FP4MaterialRecoveryHeld57Test::RunTest(const FString&)
         Row->SetBoolField(TEXT("reference_only"), Policy.ReferenceOnly);
         Row->SetStringField(TEXT("identity_problem"), IdentityError);
         Row->SetBoolField(TEXT("compiled"), Compiled);
-        Row->SetBoolField(TEXT("read_only"), OriginalIdentity && !Policy.AllowEdit);
+        Row->SetBoolField(TEXT("read_only"), false);
         Row->SetStringField(TEXT("compiler_problem"), Why);
         Rows->SetObjectField(Name, Row);
         CompiledCount += Compiled;

@@ -72,7 +72,7 @@ public:
             Test->AddError(TEXT("The material-instance editor closed before capture."));
             return true;
         }
-        const bool Editable = P4Kadan::GetAssetPolicy(Instance).AllowEdit;
+        const bool Editable = true;
         if (Editable && !Filtered)
         {
             TSharedPtr<IDetailsView> Details;

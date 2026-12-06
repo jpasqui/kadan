@@ -201,7 +201,6 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
         TestEqual(Label + TEXT(" keeps the current proxy role"), P4HasIntrinsicGameProxy(Asset), Proxy);
         TestFalse(Label + TEXT(" does not become a creator source"), P4HasCreatorSource(Asset));
         const P4Kadan::FAssetPolicy Policy = P4Kadan::GetAssetPolicy(Asset);
-        TestTrue(Label + TEXT(" can be edited, incomplete or not"), Policy.AllowEdit);
         TestTrue(Label + TEXT(" a stand-in is held only in part, so export refuses it"), !Proxy || Policy.ReferenceOnly);
         TestEqual(Label + TEXT(" policy preserves proxy role"), Policy.StandIn, Proxy);
         IInterface_AssetUserData* Owner = Cast<IInterface_AssetUserData>(Asset);
@@ -229,10 +228,8 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
     {
         TestTrue(TEXT("Fresh actual FBX source is qualified"), P4HasCreatorSource(Mesh));
         Mesh = ImportFile(TEXT("Mesh"), true);
-        P4Kadan::FlushReadOnlyGuards();
         TestNotNull(TEXT("Actual reimport of a known creator mesh succeeds"), Mesh);
-        TestTrue(
-            TEXT("Actual creator mesh reimport retains positive source through guard flush"), P4HasCreatorSource(Mesh));
+        TestTrue(TEXT("Actual creator mesh reimport retains positive source"), P4HasCreatorSource(Mesh));
     }
     UObject* UnqualifiedMesh = nullptr;
     {
@@ -255,7 +252,6 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
         }
         TestFalse(TEXT("Publication-scoped mesh begins unqualified"), P4HasCreatorSource(UnqualifiedMesh));
         UnqualifiedMesh = ImportFile(TEXT("UnqualifiedMesh"), true);
-        P4Kadan::FlushReadOnlyGuards();
         TestNotNull(TEXT("Actual file reimport of occupied unqualified mesh returns an asset"), UnqualifiedMesh);
         TestFalse(TEXT("File reimport cannot qualify retained unknown collision/render payload"),
             P4HasCreatorSource(UnqualifiedMesh));
@@ -517,7 +513,6 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
         }
         // A real complete file replacement is positive even at a previously original path.
         Game = ImportFile(TEXT("GamePublication"), false);
-        P4Kadan::FlushReadOnlyGuards();
         if (TestNotNull(TEXT("Complete external replacement of original fixture succeeds"), Game))
         {
             TestTrue(
@@ -535,11 +530,7 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
                         P4HasCreatorSource(ReplacementCopy));
                     TestFalse(TEXT("Genuine replaced texture copy has no intrinsic negative role"),
                         P4HasIntrinsicGameSource(ReplacementCopy));
-                    TestTrue(TEXT("Genuine replaced texture copy has ordinary edit policy"),
-                        P4Kadan::GetAssetPolicy(ReplacementCopy).AllowEdit);
                     Cold(ReplacementCopy, true, TEXT("ReplacementCopy"));
-                    TestTrue(TEXT("Genuine replaced texture copy stays editable after reopen"),
-                        P4Kadan::GetAssetPolicy(ReplacementCopy).AllowEdit);
                     TestFalse(TEXT("Historic source metadata does not recreate negative copy origin"),
                         P4HasIntrinsicGameSource(ReplacementCopy));
                 }
@@ -579,7 +570,6 @@ bool FP4CreatorSourceTest::RunTest(const FString&)
         Negative(Proxy, Root + TEXT("/TextureProxy"), true, TEXT("Known texture-role proxy"));
     }
     Proxy = ImportFile(TEXT("TextureProxy"), false);
-    P4Kadan::FlushReadOnlyGuards();
     if (TestNotNull(TEXT("Complete external file replaces the synthetic stand-in texture role"), Proxy))
     {
         TestTrue(TEXT("Completed source replacement qualifies the former proxy"), P4HasCreatorSource(Proxy));

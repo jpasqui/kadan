@@ -6,7 +6,6 @@
 #include "P4MaterialReferenceContext.h"
 #include "P4OriginalRecord.h"
 #include "P4GameReplacement.h"
-#include "P4KadanGameContent.h"
 #include "Components/MeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -175,10 +174,6 @@ bool P4PreflightCreatorReferences(const FP4ModDescriptor& Mod, const FP4CreatorR
             Graphs.Add(Graph);
             GraphPaths.Add(Graph->GetPathName());
         }
-    // The game's content digests are read here, where every asset of the closure is retained, and garbage
-    // collected between reads. The availability checks below and the export after them read none.
-    P4PrepareGameContentMatches(Assets);
-    FP4GameContentGatherHold GatherHold;
     for (UObject* Asset : Assets)
     {
         const FP4ExportAvailability Availability = P4CreatorPreflightAvailability(Asset, Mod, CustomMaterials);

@@ -89,7 +89,7 @@ bool FP4ExportRun::Review()
         return Fail(Unsupported);
     if (!P4ReadExportGameInventory(Request.Tools, Request.GamePaksDirectory, Request.WorkDirectory, Inventory, Error))
         return Fail(Error);
-    if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Inventory, Request.OtherPackageClaims, Preview, Error))
+    if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Inventory, {}, Preview, Error))
         return Fail(Error);
     if (Preview.Refused.Num())
     {
@@ -587,9 +587,8 @@ bool FP4ExportRun::PreflightCreatorReferences()
         }
     }
     if (!P4PreflightCreatorReferences(
-            Request.Mod, CreatorReferences, &Inventory, Request.OtherPackageClaims, CustomMaterials, Own, Error))
+            Request.Mod, CreatorReferences, &Inventory, {}, CustomMaterials, Own, Error))
         return Fail(Error);
-    GatherHold.Emplace();
     for (const FString& Package : Own)
         if (P4ExportAssetAvailability(LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)), Request.Mod).Route ==
                 EP4ExportAssetRoute::CreatorLevel &&

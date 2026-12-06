@@ -327,10 +327,11 @@ namespace P4BlueprintRun
 					// Unreal excludes its read-only roots from this validator by default. Validate only
 					// the /Game rows we will touch, after protected-mount classification above.
 					if (!FPackageName::IsValidLongPackageName(Package)) { Error(Package + TEXT(": selected import has an invalid Unreal package name")); return false; }
-					// A reimport leaves a Blueprint the creator has edited since it was imported as it is, whether it
-					// was selected or a selected Blueprint needs it: rebuilding it would remove the creator's variables,
-					// nodes and defaults. The Blueprints that need it are made against its existing class.
-					if (Options.bReimport && EditedSinceImport(All[*Position]))
+					// A batch reimport leaves Blueprints the creator edited since import as they are, so reimporting
+					// a map does not wipe out their work. When the user explicitly selects only that single Blueprint
+					// to reimport, rebuild it from the game so they can restore the original.
+					const bool ExplicitSingleReimport = Options.bExactSelection && Options.Packages.Num() == 1 && Options.Packages.Contains(Package);
+					if (Options.bReimport && !ExplicitSingleReimport && EditedSinceImport(All[*Position]))
 					{
 						KeptEdits.Add(Package);
 						continue;

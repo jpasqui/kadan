@@ -440,7 +440,7 @@ void FCreateStage::AddAssetInspectionSteps()
         {
             auto Policy = P4Kadan::GetAssetPolicy(LoadObject<UTexture2D>(nullptr, *(Flow.BPackage + TEXT(".Texture"))));
             return Flow.Expect(
-                Policy.AllowEdit && Flow.VisibleText(TEXT("This asset can be edited."), true) &&
+                Flow.VisibleText(TEXT("This asset can be edited."), true) &&
                     (Policy.Reason.IsEmpty() || Flow.VisibleText(Policy.Reason, true)),
                 TEXT("Asset inspector does not display the native edit policy"));
         });
@@ -459,11 +459,7 @@ void FCreateStage::AddAssetInspectionSteps()
     Flow.Add(TEXT("Original inspection shows it can be edited"),
         [this]
         {
-            auto Policy = P4Kadan::GetAssetPolicy(LoadObject<UTexture2D>(nullptr,
-                *(Flow.TexturePackage + TEXT(".") + FPackageName::GetLongPackageAssetName(Flow.TexturePackage))));
-            return Flow.Expect(Policy.AllowEdit &&
-                    Flow.VisibleText(
-                        TEXT("This asset can be edited."), true),
+            return Flow.Expect(Flow.VisibleText(TEXT("This asset can be edited."), true),
                 TEXT("Original inspector omits the edit status"));
         });
     Flow.Add(TEXT("Capture actual original asset inspection"), [this] { return Flow.Screenshot(TEXT("asset")); });

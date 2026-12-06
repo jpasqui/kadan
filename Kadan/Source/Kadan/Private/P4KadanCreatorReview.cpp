@@ -91,53 +91,19 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
         if (Row.Disposition == EP4ExportDisposition::CreatorPackage)
         {
             const FP4ExportAvailability Availability = P4ExportAssetAvailability(Asset, Mod);
-            if (Availability.IsAvailable() && P4IsGameReplacement(Asset))
-                Row.Reason = Availability.Reason;
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorTexture)
-                Row.Reason = TEXT("Your texture is included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorData)
-                Row.Reason = Asset->IsA<UTexture>() ? TEXT("Your render target is included.")
-                                                    : TEXT("Your material parameter collection is included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorStaticMesh)
-                Row.Reason = TEXT("Your mesh and its collision are included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorMaterialInstance)
-                Row.Reason = TEXT("Your material instance is included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorMaterial)
-                Row.Reason = TEXT("Your material and its shader archive are included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorLevel && DestinationLevel(Cast<UWorld>(Asset)))
-                // A new area's or a Dandori stage's level ships whole, on its own: no game map loads it.
-                Row.Reason = Availability.Reason;
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorLevel)
-            {
-                if (Inventory && (!OpenMap || !Inventory->Contains(FName(*OpenMap->GetOutermost()->GetName()))))
-                {
-                    Row.Issue = EP4ExportIssueKind::PersistentMapRequired;
-                    Why = TEXT("Nothing in the mod tells the game how to open this level. For a new area, cave or ")
-                          TEXT("Dandori stage, make its form (right-click in the mod's folder: Miscellaneous > New ")
-                          TEXT("area, New cave or Dandori stage) and add the form to the mod. To have one of the ")
-                          TEXT("game's maps load it as a sublevel, open that game map.");
-                }
-                else
-                {
-                    Row.Reason = TEXT("Your level and its script are included.");
-                }
-            }
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorLighting)
-                Row.Reason = Availability.Reason;
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorSound)
-                Row.Reason = TEXT("Your sound is included in the mod's sound bank.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorSkinned)
-                Row.Reason = TEXT("Your skeletal asset is included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorBlueprint)
-                Row.Reason = TEXT("Your new Blueprint child class is included.");
-            else if (Availability.Route == EP4ExportAssetRoute::CreatorContent)
-                Row.Reason = Cast<UP4NewArea>(Asset) || Cast<UP4DandoriStage>(Asset) || Cast<UP4NewCave>(Asset)
-                    ? Availability.Reason
-                    : FString(TEXT("Your new treasure or creature is declared in the manifest."));
-            else
+            if (!Availability.IsAvailable())
                 Why = Availability.Reason;
-            if (Why.IsEmpty() && !Row.Reason.IsEmpty())
-                Row.Reason += NotDrawnNote(Asset, Availability);
+            else if (Availability.Route == EP4ExportAssetRoute::CreatorLevel && !DestinationLevel(Cast<UWorld>(Asset)) &&
+                Inventory && (!OpenMap || !Inventory->Contains(FName(*OpenMap->GetOutermost()->GetName()))))
+            {
+                Row.Issue = EP4ExportIssueKind::PersistentMapRequired;
+                Why = TEXT("Nothing in the mod tells the game how to open this level. For a new area, cave or ")
+                      TEXT("Dandori stage, make its form (right-click in the mod's folder: Miscellaneous > New ")
+                      TEXT("area, New cave or Dandori stage) and add the form to the mod. To have one of the ")
+                      TEXT("game's maps load it as a sublevel, open that game map.");
+            }
+            else
+                Row.Reason = Availability.Reason + NotDrawnNote(Asset, Availability);
         }
         else if (Preview.TableEditCandidates.Contains(Row.Package))
         {

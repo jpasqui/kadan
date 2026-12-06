@@ -241,22 +241,6 @@ bool P4MarkOriginalAsset(UObject* Asset, const FP4OriginalRecord& Record, FStrin
     P4Kadan::TrackAssetSource(Asset);
     return true;
 }
-bool P4CaptureOriginalRecord(UObject* Asset, FP4OriginalRecord Record, FString& Error)
-{
-    Error.Reset();
-    if (!IsValid(Asset) || Record.Package != Asset->GetOutermost()->GetName() ||
-        Record.Class != Asset->GetClass()->GetPathName())
-    {
-        Error = TEXT("original-record-asset-identity-differs");
-        return false;
-    }
-    return true;
-}
-bool P4CaptureValidatedOriginal(UObject*, FString& Error)
-{
-    Error.Reset();
-    return true;
-}
 bool P4MarkLegacyOriginalAsset(
     UObject* Asset, const TArray<FP4OriginalValueNote>& Notes, FString& Error, const FString& ComparisonSchema)
 {

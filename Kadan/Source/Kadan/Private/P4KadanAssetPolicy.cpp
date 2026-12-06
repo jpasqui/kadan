@@ -1,6 +1,5 @@
 #include "P4KadanAssetPolicy.h"
 #include "P4GameNames.h"
-#include "P4NativeCustomCompilerBridge.h"
 #include "Misc/App.h"
 #include "P4OriginalRecord.h"
 #include "P4CreatorSource.h"
@@ -18,7 +17,6 @@
 #include "Engine/TextureCube.h"
 #include "Engine/VolumeTexture.h"
 #include "Materials/MaterialInstance.h"
-#include "P4MapKitCore/custom_material_support.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "Engine/World.h"
@@ -31,10 +29,6 @@
 #include "IMaterialEditor.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionMaterialFunctionCall.h"
-#include "Materials/MaterialExpressionTextureSample.h"
-#include "Materials/MaterialFunctionInterface.h"
-#include "MaterialShared.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
@@ -60,140 +54,6 @@ TMap<TWeakObjectPtr<UObject>, FAssetPolicy> UIReadbacks;
 UAssetEditorSubsystem* Subsystem()
 {
     return GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
-}
-
-void Issue(FAssetPolicy& Out, const FString& Code, const FString& Reason, const FString& Subject = FString())
-{
-    for (const FAssetPolicyIssue& Existing : Out.Issues)
-        if (Existing.Code == Code && Existing.Subject == Subject)
-            return;
-    FAssetPolicyIssue Value;
-    Value.Code = Code;
-    Value.Reason = Reason;
-    Value.Subject = Subject;
-    Out.Issues.Add(MoveTemp(Value));
-}
-
-// Use the editor's unsaved preview copy so a new unsupported node appears before Apply.
-UMaterial* CurrentMaterial(UMaterial* Original)
-{
-    UAssetEditorSubsystem* Editors = Subsystem();
-    IAssetEditorInstance* Editor = Editors ? Editors->FindEditorForAsset(Original, false) : nullptr;
-    if (Editor && Editor->GetEditorName() == FName(TEXT("MaterialEditor")))
-        if (UMaterial* Preview = Cast<UMaterial>(static_cast<IMaterialEditor*>(Editor)->GetMaterialInterface()))
-            return Preview;
-    return Original;
-}
-
-void MaterialIssues(UMaterial* Material, FAssetPolicy& Out)
-{
-    using namespace P4MapKit::CustomMaterial;
-    // Export compiles a creator material with UE's own material translator for the game (P4UseSwitchShaderRoute):
-    // the graph, settings and nodes UE compiles are what it compiles. The checks below are those of Kadan's older
-    // emitter, which that export no longer uses; they named settings and nodes the export takes as they are.
-    if (P4UseSwitchShaderRoute())
-        return;
-    TArray<UMaterialExpression*> Pending = Material->Expressions;
-    TSet<UMaterialExpression*> Visited;
-    TSet<UMaterialFunctionInterface*> Functions;
-    unsigned TextureCount = 0;
-    for (int32 Index = 0; Index < Pending.Num(); ++Index)
-    {
-        UMaterialExpression* Expression = Pending[Index];
-        if (!IsValid(Expression) || Visited.Contains(Expression))
-            continue;
-        Visited.Add(Expression);
-        FString Type = Expression->GetClass()->GetName();
-        Type.RemoveFromStart(TEXT("MaterialExpression"));
-        const Availability Node = NodeAvailability(TCHAR_TO_UTF8(*Type));
-        if (!Node.available)
-            Issue(Out, UTF8_TO_TCHAR(Node.code.c_str()), UTF8_TO_TCHAR(Node.reason.c_str()), Type);
-        if (Cast<UMaterialExpressionTextureSample>(Expression))
-            ++TextureCount;
-        if (UMaterialExpressionMaterialFunctionCall* Call = Cast<UMaterialExpressionMaterialFunctionCall>(Expression))
-            if (Call->MaterialFunction && !Functions.Contains(Call->MaterialFunction))
-            {
-                Functions.Add(Call->MaterialFunction);
-                if (const TArray<UMaterialExpression*>* Expressions = Call->MaterialFunction->GetFunctionExpressions())
-                    Pending.Append(*Expressions);
-            }
-    }
-    if (Material->MaterialDomain == MD_Surface &&
-        (Material->GetBlendMode() == BLEND_Translucent || Material->GetBlendMode() == BLEND_Opaque ||
-            Material->GetBlendMode() == BLEND_Masked))
-    {
-        const FString GraphIssue = P4CreatorMaterialEditorGraphIssue(Material);
-        if (!GraphIssue.IsEmpty())
-            Issue(Out, TEXT("translucent-graph-unavailable"), GraphIssue, TEXT("Material settings"));
-        return;
-    }
-    RenderRequest Request; // Current graph and binding versions, production=true, lighting=game.
-    switch (Material->MaterialDomain)
-    {
-        case MD_Surface:
-            Request.domain = "Surface";
-            break;
-        case MD_DeferredDecal:
-            Request.domain = "DeferredDecal";
-            break;
-        case MD_LightFunction:
-            Request.domain = "LightFunction";
-            break;
-        case MD_PostProcess:
-            Request.domain = "PostProcess";
-            break;
-        case MD_UI:
-            Request.domain = "UI";
-            break;
-        default:
-            Request.domain = "Unsupported";
-            break;
-    }
-    switch (Material->GetBlendMode())
-    {
-        case BLEND_Opaque:
-            Request.blend = "Opaque";
-            break;
-        case BLEND_Masked:
-            Request.blend = "Masked";
-            break;
-        case BLEND_Translucent:
-            Request.blend = "Translucent";
-            break;
-        case BLEND_Additive:
-            Request.blend = "Additive";
-            break;
-        case BLEND_Modulate:
-            Request.blend = "Modulate";
-            break;
-        case BLEND_AlphaComposite:
-            Request.blend = "AlphaComposite";
-            break;
-        default:
-            Request.blend = "Unsupported";
-            break;
-    }
-    const FMaterialShadingModelField Models = Material->GetShadingModels();
-    Request.shading = Models.HasOnlyShadingModel(MSM_Unlit) ? "Unlit"
-        : Models.HasOnlyShadingModel(MSM_DefaultLit)        ? "DefaultLit"
-                                                            : "Unsupported";
-    Request.two_sided = Material->IsTwoSided();
-    Request.tangent_space_normal = Material->bTangentSpaceNormal;
-    Request.custom_texture_list = true;
-    Request.texture_count = TextureCount;
-    const Availability Render = RenderAvailability(Request);
-    if (!Render.available)
-        Issue(Out, UTF8_TO_TCHAR(Render.code.c_str()), UTF8_TO_TCHAR(Render.reason.c_str()), TEXT("Material settings"));
-    // The graph can be placed on an instanced mesh later. Surface that distinct pass
-    // limitation while editing a masked material rather than hiding it behind lighting.
-    if (Request.blend == "Masked")
-    {
-        Request.mesh = "instanced-static";
-        const Availability Instanced = RenderAvailability(Request);
-        if (!Instanced.available && Instanced.code != Render.code)
-            Issue(Out, UTF8_TO_TCHAR(Instanced.code.c_str()), UTF8_TO_TCHAR(Instanced.reason.c_str()),
-                TEXT("Instanced meshes"));
-    }
 }
 
 const FAssetPolicy& UIReadback(UObject* Asset)
@@ -234,14 +94,6 @@ FText Banner(const TWeakPtr<IMaterialEditor>& Editor)
     FString Text = Policy.Reason;
     if (!Policy.PreviewNotice.IsEmpty())
         Text += (Text.IsEmpty() ? TEXT("") : TEXT(" ")) + Policy.PreviewNotice;
-    for (const FAssetPolicyIssue& Problem : Policy.Issues)
-    {
-        if (!Text.IsEmpty())
-            Text += TEXT("\n");
-        if (!Problem.Subject.IsEmpty())
-            Text += Problem.Subject + TEXT(". ");
-        Text += Problem.Reason;
-    }
     return FText::FromString(Text);
 }
 
@@ -452,7 +304,6 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
     FAssetPolicy Out;
     if (!IsInGameThread() || !IsValid(Asset))
     {
-        Out.AllowEdit = false;
         Out.AllowPreview = false;
         Out.Reason = TEXT("Select an asset in the editor.");
         return Out;
@@ -477,23 +328,14 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
         NativeClass = Asset->GetClass();
     const bool GameClass = NativeClass && NativeClass->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE);
     Out.Original |= GameClass;
-    // Nothing is locked. ReferenceOnly is what export refuses: an asset the editor holds only part of, which
+    // ReferenceOnly is what export refuses: an asset the editor holds only part of, which
     // would reach the game without the rest. A recovered master's graph is held whole.
     Out.ReferenceOnly = Out.StandIn || IncompleteBlueprint ||
         (Out.Original && Record.ReferenceOnly && !IsRecoveredGameMaster(Record));
-    // "Replace with my own file" writes the game asset's package while it imports the creator's file.
-    if (P4IsReplacingGameAsset(Source))
-    {
-        Out.AllowEdit = true;
-        Out.ReferenceOnly = false;
-        Out.StandIn = false;
-        return Out;
-    }
     // A level's built lighting is what a lighting build of that level writes. The level is the creator's to edit, so a
     // lighting build in the editor saves into it. An export bakes the lighting a mod needs.
     if (Out.Original && Record.Kind == TEXT("built-lighting"))
     {
-        Out.AllowEdit = true;
         Out.ReferenceOnly = false;
         Out.Reason = TEXT("This is the built lighting of a game level. Build Lighting in the editor writes it, and "
                           "your export bakes the lighting your mod needs.");
@@ -533,11 +375,8 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
     }
     else if (P4HasCopiedGameData(Source))
     {
-        // A copy is the creator's (decided 2026-10-16). Review refuses it while it holds exactly the game's content.
-        Out.AllowEdit = true;
         Out.ReferenceOnly = false;
-        Out.Reason = TEXT(
-            "This is your copy of a game asset. Change it to make it yours. Review refuses a copy that is still the same as the game's.");
+        Out.Reason = TEXT("This is your copy of a game asset.");
     }
     else if (!Error.IsEmpty())
     {
@@ -573,11 +412,6 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
             ? TEXT("Export ships your edits to this game asset whole at the game's path, so everything that uses "
                    "it gets your version.")
             : TEXT("You can edit this game asset, but export has no route for its kind yet.");
-    }
-    if (UMaterial* Material = Cast<UMaterial>(Asset))
-    {
-        if (Out.AllowEdit)
-            MaterialIssues(CurrentMaterial(Material), Out);
     }
     Out.PreviewDiffers = PreviewDiffersFromGame(Asset);
     if (Out.PreviewDiffers)

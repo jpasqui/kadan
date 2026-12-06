@@ -7,14 +7,8 @@ struct FP4OriginalRecord;
 
 namespace P4Kadan
 {
-struct FAssetPolicyIssue
-{
-    FString Code, Reason, Subject;
-};
-
 struct FAssetPolicy
 {
-    bool AllowEdit = true;
     bool AllowPreview = true;
     bool Original = false;
     bool ReferenceOnly = false;
@@ -23,7 +17,6 @@ struct FAssetPolicy
     // stand-in values where the game reads the scene.
     bool PreviewDiffers = false;
     FString Reason, PreviewNotice;
-    TArray<FAssetPolicyIssue> Issues;
 };
 
 // Editor-thread snapshot. Reads provenance and the live material preview graph; never saves,
