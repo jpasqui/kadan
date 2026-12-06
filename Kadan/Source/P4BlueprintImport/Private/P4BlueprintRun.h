@@ -15,6 +15,8 @@ namespace P4BlueprintRun
 		bool bExactSelection = false;
 		int32 Limit = 0;
 		bool bReimport = false;
+		// Only true when the creator explicitly asked to reimport the selected Blueprint(s) to restore the game's original.
+		bool bForceReimportEdited = false;
 		TFunction<bool(const TMap<FName, UClass*>&, FString&)> AfterDeclaration;
 		TFunction<bool(const FString&,const TSharedPtr<FJsonObject>&,FString&)> ValidateWidgetSource;
 		// A map import: a game asset the project does not hold stays the game's and gets no stand-in.

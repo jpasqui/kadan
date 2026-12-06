@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 
 class UObject;
+struct FP4OriginalDiagnostic;
 
 // A whole package at a game asset's own path: a K9 creator texture/mesh, an edited recovered actor
 // Blueprint/material instance, or an edited game asset the editor holds whole (P4Kadan::HoldsWholeGameAsset) of a
@@ -18,11 +19,15 @@ struct FP4GameReplacement
 };
 
 // Whether this asset is an admitted whole replacement at its original path. A copy elsewhere is not
-// a replacement.
+// a replacement. When Diagnostic is provided, its baseline comparison is reused instead of running it again.
 KADAN_API bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out = nullptr);
+KADAN_API bool P4IsGameReplacement(
+    const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out = nullptr);
 // Whether export ships this replacement: a creator file always, an edited original only while it still
 // differs from its import or its kind has no comparison (Blueprints).
 KADAN_API bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out = nullptr);
+KADAN_API bool P4GameReplacementShips(
+    UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out = nullptr);
 // P4GameReplacementShips for a package's asset, loaded when it is not loaded yet.
 KADAN_API bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplacement* Out = nullptr);
 // Called at an authored edit notification, outside import/load/compile-on-load. Keeps a

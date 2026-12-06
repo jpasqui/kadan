@@ -62,11 +62,14 @@ bool HeldCandidate(const UObject* Asset, FP4OriginalRecord& Record)
 }
 
 // An edited held asset ships the whole package at the game's path when it differs from its import baseline.
-bool HeldReplacement(const UObject* Asset, FP4GameReplacement* Out)
+bool HeldReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     FP4OriginalRecord Record;
-    if (!HeldCandidate(Asset, Record) ||
-        P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison != EP4OriginalComparison::Different)
+    if (!HeldCandidate(Asset, Record))
+        return false;
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison;
+    if (Comparison != EP4OriginalComparison::Different)
         return false;
     if (Out)
     {
@@ -77,15 +80,18 @@ bool HeldReplacement(const UObject* Asset, FP4GameReplacement* Out)
     return true;
 }
 
-bool InstanceReplacement(const UObject* Asset, FP4GameReplacement* Out)
+bool InstanceReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     using namespace P4Kadan;
     if (GameAssetShipping(EGameAssetFamily::MaterialInstance) != EGameAssetShipping::WholePackage ||
         !IsRecoveredGameMaterialInstance(Asset))
         return false;
     const FString Package = Asset->GetOutermost()->GetName();
-    if (!P4IsContentPackageIgnoringCase(Package) || P4IsModFolderPackage(Package) ||
-        P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison != EP4OriginalComparison::Different)
+    if (!P4IsContentPackageIgnoringCase(Package) || P4IsModFolderPackage(Package))
+        return false;
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison;
+    if (Comparison != EP4OriginalComparison::Different)
         return false;
     if (Out)
     {
@@ -330,7 +336,7 @@ UObject* ReplaceMesh(UStaticMesh* Game, const FString& File, FString& Error)
 }
 } //namespace
 
-bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
+bool P4IsGameReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     if (Out)
         *Out = FP4GameReplacement();
@@ -338,11 +344,11 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
         return false;
     if (BlueprintReplacement(Asset, Out))
         return true;
-    if (InstanceReplacement(Asset, Out))
+    if (InstanceReplacement(Asset, Diagnostic, Out))
     {
         return true;
     }
-    if (HeldReplacement(Asset, Out))
+    if (HeldReplacement(Asset, Diagnostic, Out))
         return true;
     if (Asset->GetClass() != UTexture2D::StaticClass() && Asset->GetClass() != UStaticMesh::StaticClass())
         return false;
@@ -358,6 +364,11 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
     if (Out)
         *Out = MoveTemp(Value);
     return true;
+}
+
+bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
+{
+    return P4IsGameReplacement(Asset, nullptr, Out);
 }
 
 void P4RecordGameBlueprintEdit(UObject* Object)
@@ -386,12 +397,12 @@ bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplacement* Out)
     return Asset && P4GameReplacementShips(Asset, Out);
 }
 
-bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
+bool P4GameReplacementShips(UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     FP4GameReplacement Replacement;
     if (!Out)
         Out = &Replacement;
-    if (!P4IsGameReplacement(Asset, Out))
+    if (!P4IsGameReplacement(Asset, Diagnostic, Out))
     {
         return false;
     }
@@ -400,8 +411,9 @@ bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
     {
         return true;
     }
-    const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Asset);
-    if (Asset->GetOutermost()->IsDirty() || Compared.Comparison != EP4OriginalComparison::Equal)
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(Asset).Comparison;
+    if (Asset->GetOutermost()->IsDirty() || Comparison != EP4OriginalComparison::Equal)
     {
         return true;
     }
@@ -410,6 +422,11 @@ bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
         *Out = FP4GameReplacement();
     }
     return false;
+}
+
+bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
+{
+    return P4GameReplacementShips(Asset, nullptr, Out);
 }
 
 bool P4CanReplaceGameAsset(UObject* Asset, FString* Why)

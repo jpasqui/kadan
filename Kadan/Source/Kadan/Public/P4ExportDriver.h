@@ -12,7 +12,8 @@ struct FP4ExportAvailability
     FString Reason;
     bool IsAvailable() const { return Route != EP4ExportAssetRoute::Unavailable; }
 };
-// Cheap UI capability check: no cook, digest, game-container process or diagnostic.
+// Availability check for the UI and export: no cook or game-container process; compares original game assets against
+// their import baseline once to decide whether an edited whole asset ships.
 // Export still independently validates the exact selection, edits and final bytes.
 KADAN_API FP4ExportAvailability P4ExportAssetAvailability(UObject* Asset,const FP4ModDescriptor& Mod);
 // Why an edit of one of the game's levels cannot be exported, as a sentence naming the actor and the value.

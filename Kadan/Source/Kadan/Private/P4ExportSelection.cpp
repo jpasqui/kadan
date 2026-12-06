@@ -283,8 +283,12 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 continue;
             }
             const FP4OriginalStatus Status = P4QueryOriginalAsset(Object);
+            TOptional<FP4OriginalDiagnostic> Compared;
+            if (Status.IsOriginal())
+                Compared = P4DiagnoseOriginalAsset(Object);
+            const FP4OriginalDiagnostic* ComparedPtr = Compared.IsSet() ? &Compared.GetValue() : nullptr;
             // An edited game asset that is the same as its import again (after an undo) is unchanged.
-            const bool WholeReplacement = P4GameReplacementShips(Object);
+            const bool WholeReplacement = P4GameReplacementShips(Object, ComparedPtr);
             Replacement |= WholeReplacement;
             if (P4IsVerifiedStandIn(Object))
             {
@@ -307,14 +311,21 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 }
                 else
                 {
-                    const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Object);
-                    const bool Equal = Compared.Comparison == EP4OriginalComparison::Equal;
+                    const EP4OriginalComparison Cmp = Compared->Comparison;
+                    const bool Equal = Cmp == EP4OriginalComparison::Equal;
                     // A held asset can stay dirty after an edit is undone (a skeleton's socket).
                     const bool Dirty =
                         Object->GetOutermost()->IsDirty() && !(Equal && P4Kadan::HasWholeGameAssetRoute(Object));
                     AllUnchanged &= !Dirty && Equal;
-                    Changed |= Dirty || Compared.Comparison == EP4OriginalComparison::Different;
-                    NotCompared |= Compared.Comparison == EP4OriginalComparison::NotCompared;
+                    Changed |= Dirty || Cmp == EP4OriginalComparison::Different;
+                    NotCompared |= Cmp == EP4OriginalComparison::NotCompared;
+                    if (P4Kadan::IsRecoveredGameMaterialInstance(Object) &&
+                        (Cmp == EP4OriginalComparison::NotCompared || Cmp == EP4OriginalComparison::Unreadable) &&
+                        Row.Reason.IsEmpty())
+                    {
+                        Refuse(TEXT(
+                            "This game material instance's import baseline cannot be compared. Reimport it before exporting."));
+                    }
                     if (!Replacement && (Dirty || !Equal) && NotShipped.IsEmpty())
                         NotShipped = EditRefusal(Object);
                 }

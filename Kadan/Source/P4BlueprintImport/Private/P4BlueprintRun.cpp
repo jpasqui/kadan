@@ -328,10 +328,10 @@ namespace P4BlueprintRun
 					// the /Game rows we will touch, after protected-mount classification above.
 					if (!FPackageName::IsValidLongPackageName(Package)) { Error(Package + TEXT(": selected import has an invalid Unreal package name")); return false; }
 					// A batch reimport leaves Blueprints the creator edited since import as they are, so reimporting
-					// a map does not wipe out their work. When the user explicitly selects only that single Blueprint
-					// to reimport, rebuild it from the game so they can restore the original.
-					const bool ExplicitSingleReimport = Options.bExactSelection && Options.Packages.Num() == 1 && Options.Packages.Contains(Package);
-					if (Options.bReimport && !ExplicitSingleReimport && EditedSinceImport(All[*Position]))
+					// a map does not wipe out their work. Only an explicit single-Blueprint reimport request passes
+					// bForceReimportEdited to rebuild it from the game's files.
+					const bool ForceReimport = Options.bForceReimportEdited && Options.Packages.Contains(Package);
+					if (Options.bReimport && !ForceReimport && EditedSinceImport(All[*Position]))
 					{
 						KeptEdits.Add(Package);
 						continue;
@@ -673,7 +673,7 @@ FString UP4BlueprintImport::RunSelected(const FString& PlansDirectory, const FSt
 	return P4BlueprintRun::Run(Options);
 }
 
-FP4BlueprintImportRunResult UP4BlueprintImport::RunSelectedNative(const FString& PlansDirectory, const FString& ResultFile, const TArray<FString>& Packages, bool Reimport, const TFunction<bool(const TMap<FName, UClass*>&, FString&)>& AfterDeclaration, bool KeepAbsentAsTheGames,const TFunction<bool(const FString&,const TSharedPtr<FJsonObject>&,FString&)>& ValidateWidgetSource)
+FP4BlueprintImportRunResult UP4BlueprintImport::RunSelectedNative(const FString& PlansDirectory, const FString& ResultFile, const TArray<FString>& Packages, bool Reimport, const TFunction<bool(const TMap<FName, UClass*>&, FString&)>& AfterDeclaration, bool KeepAbsentAsTheGames,const TFunction<bool(const FString&,const TSharedPtr<FJsonObject>&,FString&)>& ValidateWidgetSource, bool ForceReimportEdited)
 {
 	P4BlueprintRun::FOptions Options;
 	Options.PlansDirectory = PlansDirectory;
@@ -681,6 +681,7 @@ FP4BlueprintImportRunResult UP4BlueprintImport::RunSelectedNative(const FString&
 	Options.bExactSelection = true;
 	for (const FString& Package : Packages) { Options.Packages.Add(Package); }
 	Options.bReimport = Reimport;
+	Options.bForceReimportEdited = ForceReimportEdited;
 	Options.AfterDeclaration = AfterDeclaration;
 	Options.ValidateWidgetSource = ValidateWidgetSource;
 	Options.bKeepAbsentAsTheGames = KeepAbsentAsTheGames;

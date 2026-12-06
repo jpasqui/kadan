@@ -346,9 +346,17 @@ bool FP4BlueprintReimportKeepsCreatorEdits::RunTest(const FString&)
         Named |= Warning.StartsWith(Fixture.Package(TEXT("Parent")) + TEXT(" keeps its existing content"));
     TestTrue(TEXT("the import's notes name the kept Blueprint"), Named);
 
-    // An explicit single-Blueprint reimport restores the game's original and clears the edit marker.
+    // A 1-Blueprint batch without ForceReimportEdited (e.g. a map import whose only Blueprint is an edited one)
+    // still preserves the creator's edit.
+    const auto BatchOne = UP4BlueprintImport::RunSelectedNative(
+        Fixture.Directory, FString(), {Fixture.Package(TEXT("Parent"))}, true, {}, true, {}, false);
+    TestTrue(TEXT("single-item map batch succeeds"), BatchOne.bOk);
+    TestTrue(TEXT("single-item map batch still skips edited Blueprint"),
+        BatchOne.KeptCreatorEdits.Contains(Fixture.Package(TEXT("Parent"))));
+
+    // An explicit single-Blueprint reimport (ForceReimportEdited = true) restores the game's original and clears the edit marker.
     const auto Restore = UP4BlueprintImport::RunSelectedNative(
-        Fixture.Directory, FString(), {Fixture.Package(TEXT("Parent"))}, true, {}, true);
+        Fixture.Directory, FString(), {Fixture.Package(TEXT("Parent"))}, true, {}, true, {}, true);
     if (!Restore.bOk) AddInfo(FString::Join(Restore.Errors, TEXT("\n")));
     TestTrue(TEXT("single-Blueprint reimport succeeds"), Restore.bOk);
     TestFalse(TEXT("single-Blueprint reimport does not skip the selected Blueprint"),

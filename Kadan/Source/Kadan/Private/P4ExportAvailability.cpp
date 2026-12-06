@@ -49,8 +49,12 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
     if (!P4ModDerivedNames(Mod, Names, Result.Reason))
         return Result;
     const FP4OriginalStatus Original = P4QueryOriginalAsset(Asset);
+    TOptional<FP4OriginalDiagnostic> Diagnostic;
+    if (Original.IsOriginal())
+        Diagnostic = P4DiagnoseOriginalAsset(Asset);
+    const FP4OriginalDiagnostic* DiagPtr = Diagnostic.IsSet() ? &Diagnostic.GetValue() : nullptr;
     FP4GameReplacement GameReplacement;
-    if (P4GameMaterialInstanceAvailability(Asset, Names.PackageRoot, CustomMaterials, Result))
+    if (P4GameMaterialInstanceAvailability(Asset, Names.PackageRoot, CustomMaterials, Result, DiagPtr))
     {
         return Result;
     }
@@ -65,10 +69,9 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         }
     }
     // An edited game asset the editor holds whole is cooked by its class's own route, at its game path.
-    const bool EditedGameAsset = Original.IsOriginal() && P4IsGameReplacement(Asset, &GameReplacement) &&
-        GameReplacement.Kind == TEXT("edited-game-asset");
-    if (Original.IsOriginal() && P4IsGameReplacement(Asset, &GameReplacement) &&
-        GameReplacement.Kind == TEXT("edited-game-actor-blueprint"))
+    const bool HasGameReplacement = Original.IsOriginal() && P4IsGameReplacement(Asset, DiagPtr, &GameReplacement);
+    const bool EditedGameAsset = HasGameReplacement && GameReplacement.Kind == TEXT("edited-game-asset");
+    if (HasGameReplacement && GameReplacement.Kind == TEXT("edited-game-actor-blueprint"))
     {
         const UBlueprint* Blueprint = CastChecked<UBlueprint>(Asset);
         if (Blueprint->Status == BS_Error)
@@ -146,7 +149,7 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
             }
     // The creator's file in place of the game's asset stays at the game's path (K9). Every other asset of the
     // creator's ships at the path it has, in any folder.
-    const bool Replacement = P4IsGameReplacement(Asset);
+    const bool Replacement = HasGameReplacement || P4IsGameReplacement(Asset, DiagPtr);
     if (P4IsGamePreviewSceneAsset(Asset))
     {
         Result.Route = EP4ExportAssetRoute::PreviewObject;
