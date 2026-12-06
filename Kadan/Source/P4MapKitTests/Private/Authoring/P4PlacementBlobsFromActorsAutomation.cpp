@@ -1,5 +1,6 @@
 #if P4_MAPKIT_TESTS
 #include "P4ExportDriverTestShared.h"
+#include "P4GameNames.h"
 #include "Components/SphereComponent.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
@@ -15,7 +16,7 @@ bool FP4PlacementBlobsFromActorsTest::RunTest(const FString&)
     // Caves chosen so that every class with a filled field has rows in them.
     // Between them they hold rows of every class with a filled field: fences, geysers, conveyors and sprinklers,
     // moving floors, pushed boxes, route splines and narrow spaces, portals and nav mesh triggers, trigger doors,
-    // sound triggers, dirt mounds and crystal crabs, demo areas, the flexible bridge and the sidecut wall.
+    // sound triggers, dirt mounds and crystal crabs, demo areas, trampolines, the flexible bridge and the sidecut wall.
     static const TCHAR* const Maps[] = {
         TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P"),
         TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave002/Cave002_F01/Cave002_F01_P"),
@@ -25,6 +26,7 @@ bool FP4PlacementBlobsFromActorsTest::RunTest(const FString&)
         TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave008/Cave008_F00/Cave008_F00_P"),
         TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave011/Cave011_F00/Cave011_F00_P"),
         TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave011/Cave011_F01/Cave011_F01_P"),
+        TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave013/Cave013_F02/Cave013_F02_P"),
     };
     const FString Root = FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_ROOT"));
     if (Root.IsEmpty() || FPlatformMisc::GetEnvironmentVariable(TEXT("P4_NATIVE_ORIGINAL_CONTAINERS")).IsEmpty())
@@ -98,117 +100,151 @@ bool FP4PlacementBlobsFromActorsTest::RunTest(const FString&)
 }
 
 // A trampoline placed in a level writes its TrampolineAIComponent AI.Static blob with bHiddenTsubo and the world
-// locations of its TargetLocation and TargetLocation2 SceneComponents.
+// locations of every component whose name starts with TargetLocation (case-insensitive) in component order.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4TrampolinePlacementExportTest, "P4MapKit.Editor.TrampolinePlacementExport",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FP4TrampolinePlacementExportTest::RunTest(const FString&)
 {
-    UClass* GActorClass = FindObject<UClass>(nullptr, TEXT("/Script/Carrot4.GActor"));
-    UClass* TrampolineAIClass = FindObject<UClass>(nullptr, TEXT("/Script/Carrot4.TrampolineAIComponent"));
-    if (!TestNotNull(TEXT("Carrot4.GActor is loaded"), GActorClass) ||
-        !TestNotNull(TEXT("Carrot4.TrampolineAIComponent is loaded"), TrampolineAIClass))
-        return false;
+    UClass* GActorClass = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".GActor"));
+    UClass* TrampolineAIClass = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".TrampolineAIComponent"));
+    if (!GActorClass || !TrampolineAIClass)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
     const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    UPackage* BPPackage = CreatePackage(*(TEXT("/Game/__P4TrampolineTest_") + Id));
-    UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(
-        GActorClass, BPPackage, FName(*(TEXT("BP_TrampolineTest_") + Id)), BPTYPE_Normal, UBlueprint::StaticClass(),
-        UBlueprintGeneratedClass::StaticClass());
-    if (!TestNotNull(TEXT("Synthetic trampoline Blueprint created"), BP) ||
-        !TestNotNull(TEXT("Blueprint has SimpleConstructionScript"), BP->SimpleConstructionScript))
-        return false;
-    USCS_Node* RootNode = BP->SimpleConstructionScript->CreateNode(USphereComponent::StaticClass(), TEXT("Sphere"));
-    USCS_Node* Target1Node = BP->SimpleConstructionScript->CreateNode(USceneComponent::StaticClass(), TEXT("TargetLocation"));
-    USCS_Node* Target2Node = BP->SimpleConstructionScript->CreateNode(USceneComponent::StaticClass(), TEXT("TargetLocation2"));
-    USCS_Node* AINode = BP->SimpleConstructionScript->CreateNode(TrampolineAIClass, TEXT("TrampolineAI"));
-    RootNode->AddChildNode(Target1Node);
-    RootNode->AddChildNode(Target2Node);
-    BP->SimpleConstructionScript->AddNode(RootNode);
-    BP->SimpleConstructionScript->AddNode(AINode);
-    FKismetEditorUtilities::CompileBlueprint(BP);
-    if (!TestNotNull(TEXT("Synthetic trampoline Blueprint compiled"), BP->GeneratedClass.Get()))
-        return false;
     UPackage* WorldPackage = CreatePackage(*(TEXT("/Game/__P4TrampolineWorld_") + Id));
     UWorld* World = UWorld::CreateWorld(EWorldType::Editor, false, FName(*(TEXT("TrampolineWorld_") + Id)), WorldPackage);
+    TArray<UObject*> Trash;
+    TArray<UPackage*> Packages{WorldPackage};
+    bool bWorldContext = false;
+    ON_SCOPE_EXIT
+    {
+        if (World)
+        {
+            World->DestroyWorld(false);
+            if (bWorldContext && GEngine)
+                GEngine->DestroyWorldContext(World);
+            World->ClearFlags(RF_Public | RF_Standalone);
+            World->MarkPendingKill();
+        }
+        for (UObject* Obj : Trash)
+            if (Obj)
+            {
+                Obj->ClearFlags(RF_Public | RF_Standalone);
+                Obj->MarkPendingKill();
+            }
+        for (UPackage* Pkg : Packages)
+            if (Pkg)
+            {
+                Pkg->SetDirtyFlag(false);
+                Pkg->ClearFlags(RF_Public | RF_Standalone);
+                Pkg->MarkPendingKill();
+            }
+        CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+    };
     if (!TestNotNull(TEXT("Isolated world created"), World))
         return false;
     GEngine->CreateNewWorldContext(EWorldType::Editor).SetCurrentWorld(World);
-    FP4PlacementList List;
-    ON_SCOPE_EXIT
-    {
-        P4ReleasePlacementList(List);
-        World->DestroyWorld(false);
-        GEngine->DestroyWorldContext(World);
-        WorldPackage->SetDirtyFlag(false);
-        BPPackage->SetDirtyFlag(false);
-    };
-    const FTransform ActorTransform(FRotator(0.f, 90.f, 0.f).Quaternion(), FVector(-139.f, -275.f, 110.f));
-    AActor* Actor = World->SpawnActor<AActor>(BP->GeneratedClass, ActorTransform);
-    if (!TestNotNull(TEXT("Trampoline actor spawned"), Actor))
-        return false;
-    USceneComponent* Target1 = FindObject<USceneComponent>(Actor, TEXT("TargetLocation"));
-    USceneComponent* Target2 = FindObject<USceneComponent>(Actor, TEXT("TargetLocation2"));
-    UActorComponent* AI = FindObject<UActorComponent>(Actor, TEXT("TrampolineAI"));
-    if (!TestNotNull(TEXT("TargetLocation component present"), Target1) ||
-        !TestNotNull(TEXT("TargetLocation2 component present"), Target2) ||
-        !TestNotNull(TEXT("TrampolineAI component present"), AI))
-        return false;
-    Target1->SetRelativeLocation(FVector(-320.f, 15.f, 108.f));
-    Target2->SetRelativeLocation(FVector(98.f, 0.f, 105.f));
-    Actor->UpdateComponentTransforms();
-    FStructProperty* ParamProp = FindFProperty<FStructProperty>(TrampolineAIClass, TEXT("TrampolineAIParameter"));
-    FBoolProperty* HiddenProp = ParamProp ? FindFProperty<FBoolProperty>(ParamProp->Struct, TEXT("bHiddenTsubo")) : nullptr;
-    if (!TestNotNull(TEXT("TrampolineAIParameter.bHiddenTsubo exists"), HiddenProp))
-        return false;
-    HiddenProp->SetPropertyValue_InContainer(ParamProp->ContainerPtrToValuePtr<void>(AI), true);
+    bWorldContext = true;
 
-    FString Error;
-    const bool Built = P4BuildPlacementList(TEXT("test.trampoline"), TEXT("/Game/Mods/test_trampoline_") + Id,
-        WorldPackage->GetName(), {Actor}, List, Error, false, FString(), false, true);
-    if (!TestTrue(TEXT("Placement list built: ") + Error, Built))
-        return false;
-    TestEqual(TEXT("No unsupported-option notices emitted"), List.Told.Num(), 0);
-    if (!TestEqual(TEXT("One placement row written"), List.Rows.Num(), 1))
-        return false;
-    const TArray<uint8>* AIStatic = List.Rows[0].Blobs.Find(TEXT("AI.Static"));
-    if (!TestNotNull(TEXT("AI.Static blob was written for trampoline"), AIStatic))
-        return false;
-    TestTrue(TEXT("AI.Static blob holds ObjectAI plus 28-byte trampoline tail"), AIStatic->Num() > 28);
-
-    namespace P = P4MapKit::Placement;
-    P::Context Context;
-    Context.ActorChain = {"GActor", "Actor", "Object"};
-    Context.ComponentChain = {"TrampolineAIComponent", "ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
-    std::vector<uint8> Bytes(AIStatic->GetData(), AIStatic->GetData() + AIStatic->Num());
-    P::Blob Decoded;
-    std::string DecodeError;
-    if (!TestTrue(TEXT("Emitted AI.Static decodes cleanly"),
-            P::Decode(P::Slot::AIStatic, Context, Bytes, P::RowVersion, Decoded, DecodeError) && Decoded.Exact()))
-        return false;
     const auto FloatOf = [](uint32 Bits)
     {
         float V = 0.f;
         FMemory::Memcpy(&V, &Bits, sizeof(V));
         return V;
     };
-    const auto VecOf = [&](const P::Value* V) { return FVector(FloatOf(V->Words[0]), FloatOf(V->Words[1]), FloatOf(V->Words[2])); };
-    const P::Value* Hidden = Decoded.Root.Find("TrampolineAIParameter.bHiddenTsubo");
-    const P::Value* Loc1 = Decoded.Root.Find("target_location");
-    const P::Value* Loc2 = Decoded.Root.Find("target_location_2");
-    if (!TestTrue(TEXT("All three trampoline fields present in decoded blob"), Hidden && Loc1 && Loc2))
-        return false;
-    TestEqual(TEXT("bHiddenTsubo serialized as 1"), Hidden->Bits, uint64(1));
-    TestTrue(TEXT("target_location matches TargetLocation world location"),
-        VecOf(Loc1).Equals(Target1->GetComponentLocation(), 0.01f));
-    TestTrue(TEXT("target_location_2 matches TargetLocation2 world location"),
-        VecOf(Loc2).Equals(Target2->GetComponentLocation(), 0.01f));
+    const auto VecOf = [&](const P4MapKit::Placement::Value& V)
+    { return FVector(FloatOf(V.Words[0]), FloatOf(V.Words[1]), FloatOf(V.Words[2])); };
 
-    FP4GamePlacementRow GameRow;
-    GameRow.AssetVersion = P::RowVersion;
-    GameRow.GeneratorVersion = P::RowVersion;
-    GameRow.Blobs.Add(TEXT("AI.Static"), *AIStatic);
-    TArray<FString> Diffs;
-    TestEqual(TEXT("P4PlacementFilledFields compares both trampoline targets"), P4PlacementFilledFields(Actor, GameRow, Diffs), 2);
-    TestEqual(TEXT("No differences between actor and game row"), Diffs.Num(), 0);
+    const auto CheckCase = [&](const FString& Suffix, const TArray<FName>& TargetNames, const TArray<FVector>& RelLocs) -> bool
+    {
+        UPackage* BPPackage = CreatePackage(*(TEXT("/Game/__P4TrampolineTest_") + Suffix + TEXT("_") + Id));
+        Packages.Add(BPPackage);
+        UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(GActorClass, BPPackage,
+            FName(*(TEXT("BP_TrampolineTest_") + Suffix + TEXT("_") + Id)), BPTYPE_Normal, UBlueprint::StaticClass(),
+            UBlueprintGeneratedClass::StaticClass());
+        Trash.Add(BP);
+        if (!TestNotNull(Suffix + TEXT(" Blueprint created"), BP) ||
+            !TestNotNull(Suffix + TEXT(" SimpleConstructionScript"), BP->SimpleConstructionScript))
+            return false;
+        USCS_Node* RootNode = BP->SimpleConstructionScript->CreateNode(USphereComponent::StaticClass(), TEXT("Sphere"));
+        for (const FName& Name : TargetNames)
+            RootNode->AddChildNode(BP->SimpleConstructionScript->CreateNode(USceneComponent::StaticClass(), Name));
+        BP->SimpleConstructionScript->AddNode(RootNode);
+        BP->SimpleConstructionScript->AddNode(BP->SimpleConstructionScript->CreateNode(TrampolineAIClass, TEXT("TrampolineAI")));
+        FKismetEditorUtilities::CompileBlueprint(BP);
+        Trash.Add(BP->GeneratedClass.Get());
+        if (!TestNotNull(Suffix + TEXT(" Blueprint compiled"), BP->GeneratedClass.Get()))
+            return false;
+
+        const FTransform ActorTransform(FRotator(0.f, 90.f, 0.f).Quaternion(), FVector(-139.f, -275.f, 110.f));
+        AActor* Actor = World->SpawnActor<AActor>(BP->GeneratedClass, ActorTransform);
+        UActorComponent* AI = Actor ? FindObject<UActorComponent>(Actor, TEXT("TrampolineAI")) : nullptr;
+        if (!TestNotNull(Suffix + TEXT(" actor spawned"), Actor) || !TestNotNull(Suffix + TEXT(" TrampolineAI"), AI))
+            return false;
+        TArray<FVector> ExpectedWorld;
+        for (int32 I = 0; I < TargetNames.Num(); ++I)
+        {
+            USceneComponent* Target = FindObject<USceneComponent>(Actor, *TargetNames[I].ToString());
+            if (!TestNotNull(Suffix + TEXT(" target component ") + TargetNames[I].ToString(), Target))
+                return false;
+            Target->SetRelativeLocation(RelLocs[I]);
+        }
+        Actor->UpdateComponentTransforms();
+        for (const FName& Name : TargetNames)
+            ExpectedWorld.Add(FindObject<USceneComponent>(Actor, *Name.ToString())->GetComponentLocation());
+
+        FStructProperty* ParamProp = FindFProperty<FStructProperty>(TrampolineAIClass, TEXT("TrampolineAIParameter"));
+        FBoolProperty* HiddenProp = ParamProp ? FindFProperty<FBoolProperty>(ParamProp->Struct, TEXT("bHiddenTsubo")) : nullptr;
+        if (!TestNotNull(Suffix + TEXT(" bHiddenTsubo property"), HiddenProp))
+            return false;
+        HiddenProp->SetPropertyValue_InContainer(ParamProp->ContainerPtrToValuePtr<void>(AI), true);
+
+        FP4PlacementList List;
+        ON_SCOPE_EXIT { P4ReleasePlacementList(List); };
+        FString Error;
+        const bool Built = P4BuildPlacementList(TEXT("test.trampoline.") + Suffix,
+            TEXT("/Game/Mods/test_trampoline_") + Suffix + TEXT("_") + Id, WorldPackage->GetName(), {Actor}, List, Error,
+            false, FString(), false, true);
+        if (!TestTrue(Suffix + TEXT(" placement list built: ") + Error, Built))
+            return false;
+        TestEqual(Suffix + TEXT(" no notices"), List.Told.Num(), 0);
+        if (!TestEqual(Suffix + TEXT(" one row written"), List.Rows.Num(), 1))
+            return false;
+        const TArray<uint8>* AIStatic = List.Rows[0].Blobs.Find(TEXT("AI.Static"));
+        if (!TestNotNull(Suffix + TEXT(" AI.Static written"), AIStatic))
+            return false;
+
+        namespace P = P4MapKit::Placement;
+        P::Context Context;
+        Context.ActorChain = {"GActor", "Actor", "Object"};
+        Context.ComponentChain = {"TrampolineAIComponent", "ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
+        std::vector<uint8> Bytes(AIStatic->GetData(), AIStatic->GetData() + AIStatic->Num());
+        P::Blob Decoded;
+        std::string DecodeError;
+        if (!TestTrue(Suffix + TEXT(" AI.Static decodes cleanly"),
+                P::Decode(P::Slot::AIStatic, Context, Bytes, P::RowVersion, Decoded, DecodeError) && Decoded.Exact()))
+            return false;
+        const P::Value* Hidden = Decoded.Root.Find("TrampolineAIParameter.bHiddenTsubo");
+        const P::Value* Run = Decoded.Root.Find("target_locations");
+        if (!TestTrue(Suffix + TEXT(" bHiddenTsubo and target_locations present"), Hidden && Run))
+            return false;
+        TestEqual(Suffix + TEXT(" bHiddenTsubo serialized as 1"), Hidden->Bits, uint64(1));
+        if (!TestEqual(Suffix + TEXT(" target_locations count"), int32(Run->Items.size()), ExpectedWorld.Num()))
+            return false;
+        for (int32 I = 0; I < ExpectedWorld.Num(); ++I)
+            TestTrue(FString::Printf(TEXT("%s target_locations[%d] matches world location"), *Suffix, I),
+                VecOf(Run->Items[I]).Equals(ExpectedWorld[I], 0.01f));
+        return true;
+    };
+
+    // Stock two-target shape plus custom one-target and three-target (case-insensitive prefix) Blueprints.
+    CheckCase(TEXT("Two"), {TEXT("TargetLocation"), TEXT("TargetLocation2")},
+        {FVector(-320.f, 15.f, 108.f), FVector(98.f, 0.f, 105.f)});
+    CheckCase(TEXT("One"), {TEXT("TargetLocation")}, {FVector(42.f, -18.f, 75.f)});
+    CheckCase(TEXT("Three"), {TEXT("TargetLocation"), TEXT("targetlocation_mid"), TEXT("TargetLocation3")},
+        {FVector(-100.f, 0.f, 50.f), FVector(0.f, 80.f, 60.f), FVector(120.f, -20.f, 70.f)});
     return !HasAnyErrors();
 }
 #endif

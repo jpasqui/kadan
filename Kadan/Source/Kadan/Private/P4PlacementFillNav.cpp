@@ -220,9 +220,40 @@ bool BoxRelative(const FFillView& From, UObject*, const P::Field& Field, P::Valu
     return true;
 }
 
+// world_locations_by_name_prefix: the world locations of every component on the actor whose name starts with
+// fill_name (case-insensitive, any component class), in component order, with no count (UTrampolineAIComponent,
+// Pikmin 4 1.1.1, 0x014a16d0).
+bool WorldLocationsByNamePrefix(const FFillView& From, UObject*, const P::Field& Field, P::Value& Out, FString& Error)
+{
+    if (!From.Actor || !Field.Of || !Field.Of->Item || Field.FillName.empty())
+    {
+        Error = TEXT("invalid prefix-run field");
+        return false;
+    }
+    const FString Prefix = Wide(Field.FillName);
+    Out.Items.clear();
+    TInlineComponentArray<UActorComponent*> Parts(From.Actor);
+    for (UActorComponent* Part : Parts)
+    {
+        if (!Part || !Part->GetName().StartsWith(Prefix, ESearchCase::IgnoreCase))
+            continue;
+        USceneComponent* Scene = SceneOf(Part);
+        if (!Scene)
+        {
+            Error = FString::Printf(TEXT("the actor's %s is not a scene component"), *Part->GetName());
+            return false;
+        }
+        P::Value Item = P::EmptyOf(*Field.Of->Item, P::RowVersion);
+        SetVec(Item, From.World(Scene).GetLocation());
+        Out.Items.push_back(std::move(Item));
+    }
+    return true;
+}
+
 const FFillerKind Kinds[] = {
     {TEXT("world_location"), &WorldLocation},
     {TEXT("world_location_or_zero"), &WorldLocationOrZero},
+    {TEXT("world_locations_by_name_prefix"), &WorldLocationsByNamePrefix},
     {TEXT("relative_location"), &RelativeLocation},
     {TEXT("nav_links"), &NavLinks},
     {TEXT("nav_link_place"), &NavLinkPlace},
