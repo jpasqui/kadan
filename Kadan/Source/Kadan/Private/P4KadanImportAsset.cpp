@@ -20,6 +20,7 @@ const TCHAR* const ReferenceOnlyReasons[] = {TEXT("asset-import-native-data-not-
 // Imports one package that is not a Blueprint. False when the import has to stop.
 bool FP4KadanImportRun::ImportOne(const TSharedPtr<FP4KadanSourceAsset>& Asset)
 {
+    VerifiedUsedResources.Remove(FName(*Asset->Package));
     if (CyclicAnimations.Contains(FName(*Asset->Package)) && !DeclareAnimationCycles())
     {
         FatalFailure = true;

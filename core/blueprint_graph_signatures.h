@@ -2,6 +2,8 @@
 #pragma once
 #include "blueprint_json.h"
 #include "blueprint_signature_unicode.h"
+#include <memory>
+#include <unordered_map>
 
 namespace P4MapKit
 {
@@ -11,6 +13,21 @@ namespace SignatureUnicode
 {
 inline std::string Lower(const std::string& Text)
 {
+    bool Ascii = true;
+    for (const unsigned char C : Text)
+        if (C >= 0x80)
+        {
+            Ascii = false;
+            break;
+        }
+    if (Ascii)
+    {
+        std::string Out = Text;
+        for (char& C : Out)
+            if (C >= 'A' && C <= 'Z')
+                C = static_cast<char>(C + ('a' - 'A'));
+        return Out;
+    }
     const auto& Maps = LowerMaps();
     const auto& Cased = CasedRanges();
     const auto& Ignored = IgnoredRanges();
@@ -100,14 +117,28 @@ public:
     using Sources = std::map<std::string, std::string>;
     using Loader = std::function<J(const std::string&)>;
     using Folder = std::function<std::string(const std::string&)>;
-    std::map<std::string, J> Native, Parents, Fields, Types, Enums;
+    struct SharedBase
+    {
+        std::map<std::string, J> Native, Parents, Fields, Types, Enums;
+        Sources Source;
+        std::map<std::string, std::string> Folded;
+        std::map<std::string, std::map<std::string, std::string>> ByOwner;
+        std::unordered_map<std::string, std::string> UniqueByName;
+        std::unordered_map<std::string, J> PreloadedDocs;
+    };
     std::set<std::string> Touched;
 
+    const std::map<std::string, J>& NativeMap() const { return Base->Native; }
+    const std::map<std::string, J>& ParentsMap() const { return Base->Parents; }
+    const std::map<std::string, J>& FieldsMap() const { return Base->Fields; }
+    const std::map<std::string, J>& TypesMap() const { return Base->Types; }
+    const std::map<std::string, J>& EnumsMap() const { return Base->Enums; }
+
 private:
-    Sources Source;
+    std::shared_ptr<const SharedBase> Base;
+    Sources LocalSource;
     Documents Docs;
-    std::map<std::string, std::string> Folded;
-    std::map<std::string, std::map<std::string, std::string>> ByOwner;
+    std::map<std::string, std::string> LocalFolded;
     Loader Load;
     Folder Fold;
     static bool Starts(const std::string& Text, const std::string& Prefix)
@@ -130,40 +161,49 @@ private:
         static const J Null;
         return Value.Has(Name) ? Value[Name] : Null;
     }
-    void Capture(const J& Reflection)
+    void Capture(SharedBase& Target, const J& Reflection)
     {
         std::vector<std::string> NativeOrder;
         for (const auto& Function : Reflection["functions"].Items)
         {
             const auto Path = Function["path"].S();
-            if (!Native.count(Path))
+            if (!Target.Native.count(Path))
                 NativeOrder.push_back(Path);
-            Native[Path] = Function;
+            Target.Native[Path] = Function;
         }
         for (const auto& Structure : Reflection["structures"].Items)
         {
             const auto Path = Structure["path"].S();
-            Parents[Path] = Maybe(Structure, "super_path");
+            Target.Parents[Path] = Maybe(Structure, "super_path");
             J Names = J::Array(), Detail = J::Object();
             for (const auto& Field : Structure["fields"].Items)
             {
                 Names.Items.emplace_back(Field["name"]);
                 Detail[Fold(Field["name"].S())] = Field["type_detail"];
             }
-            Fields[Path] = Names;
-            Types[Path] = Detail;
+            Target.Fields[Path] = std::move(Names);
+            Target.Types[Path] = std::move(Detail);
         }
         for (const auto& Enum : Reflection["enums"].Items)
         {
             J Values = J::Array();
             for (const auto& Value : Enum["values"].Items)
                 Values.Items.emplace_back(Value["name"]);
-            Enums[Enum["path"].S()] = Values;
+            Target.Enums[Enum["path"].S()] = std::move(Values);
         }
         for (const auto& Path : NativeOrder)
         {
             const auto Pair = OwnerName(Path);
-            ByOwner[Pair.first][Fold(Pair.second)] = Path;
+            Target.ByOwner[Pair.first][Fold(Pair.second)] = Path;
+        }
+        for (const auto& Owner : Target.ByOwner)
+        {
+            for (const auto& Entry : Owner.second)
+            {
+                auto Placed = Target.UniqueByName.emplace(Entry.first, Entry.second);
+                if (!Placed.second)
+                    Placed.first->second.clear();
+            }
         }
     }
 
@@ -206,24 +246,42 @@ public:
                              Folder FolderIn = SignatureUnicode::Lower)
         : Docs(DocumentsIn), Fold(std::move(FolderIn))
     {
-        Capture(Reflection);
+        auto Shared = std::make_shared<SharedBase>();
+        Capture(*Shared, Reflection);
         for (const auto& Document : DocumentsIn)
-            Source[Document.first] = Document.first;
+            Shared->Source[Document.first] = Document.first;
+        for (const auto& Name : Shared->Source)
+            Shared->Folded[Fold(Name.first)] = Name.second;
+        Base = std::move(Shared);
         Load = [DocumentsIn](const std::string& Key)
         {
             const auto Found = DocumentsIn.find(Key);
             return Found == DocumentsIn.end() ? J() : Found->second;
         };
-        for (const auto& Name : Source)
-            Folded[Fold(Name.first)] = Name.second;
     }
     GraphSignatures(const J& Reflection, const Sources& SourcesIn, Loader LoaderIn,
                     Folder FolderIn = SignatureUnicode::Lower)
-        : Source(SourcesIn), Load(std::move(LoaderIn)), Fold(std::move(FolderIn))
+        : Load(std::move(LoaderIn)), Fold(std::move(FolderIn))
     {
-        Capture(Reflection);
-        for (const auto& Name : Source)
-            Folded[Fold(Name.first)] = Name.second;
+        auto Shared = std::make_shared<SharedBase>();
+        Capture(*Shared, Reflection);
+        Shared->Source = SourcesIn;
+        for (const auto& Name : Shared->Source)
+            Shared->Folded[Fold(Name.first)] = Name.second;
+        Base = std::move(Shared);
+    }
+    GraphSignatures(const J& Reflection, const Sources& SourcesIn, Loader LoaderIn,
+                    std::unordered_map<std::string, J>&& PreloadedDocsIn,
+                    Folder FolderIn = SignatureUnicode::Lower)
+        : Load(std::move(LoaderIn)), Fold(std::move(FolderIn))
+    {
+        auto Shared = std::make_shared<SharedBase>();
+        Capture(*Shared, Reflection);
+        Shared->Source = SourcesIn;
+        for (const auto& Name : Shared->Source)
+            Shared->Folded[Fold(Name.first)] = Name.second;
+        Shared->PreloadedDocs = std::move(PreloadedDocsIn);
+        Base = std::move(Shared);
     }
     const J* Doc(const std::string& Name)
     {
@@ -231,25 +289,60 @@ public:
         if (Found == Docs.end())
         {
             std::string Token;
-            const auto Exact = Source.find(Name);
-            if (Exact != Source.end())
-                Token = Exact->second;
+            const auto LocalExact = LocalSource.find(Name);
+            if (LocalExact != LocalSource.end())
+                Token = LocalExact->second;
             else
             {
-                const auto Other = Folded.find(Fold(Name));
-                if (Other != Folded.end())
-                    Token = Other->second;
+                const auto Lower = Fold(Name);
+                const auto LocalOther = LocalFolded.find(Lower);
+                if (LocalOther != LocalFolded.end())
+                    Token = LocalOther->second;
+                else
+                {
+                    const auto Exact = Base->Source.find(Name);
+                    if (Exact != Base->Source.end())
+                        Token = Exact->second;
+                    else
+                    {
+                        const auto Other = Base->Folded.find(Lower);
+                        if (Other != Base->Folded.end())
+                            Token = Other->second;
+                    }
+                }
             }
-            const auto Installed = Docs.find(Token);
-            Found = Docs.emplace(Name, Token.empty()             ? J()
-                                       : Installed != Docs.end() ? Installed->second
-                                                                 : Load(Token))
-                        .first;
+            if (!Token.empty())
+            {
+                const auto Installed = Docs.find(Token);
+                if (Installed != Docs.end())
+                {
+                    if (!Installed->second.Truth())
+                        return nullptr;
+                    Touched.insert(Installed->second["package"].S());
+                    return &Installed->second;
+                }
+                const auto Preloaded = Base->PreloadedDocs.find(Token);
+                if (Preloaded != Base->PreloadedDocs.end())
+                {
+                    if (!Preloaded->second.Truth())
+                        return nullptr;
+                    Touched.insert(Preloaded->second["package"].S());
+                    return &Preloaded->second;
+                }
+            }
+            Found = Docs.emplace(Name, Token.empty() ? J() : Load(Token)).first;
         }
         if (!Found->second.Truth())
             return nullptr;
         Touched.insert(Found->second["package"].S());
         return &Found->second;
+    }
+    void ClearLocal()
+    {
+        Docs.clear();
+        LocalSource.clear();
+        LocalFolded.clear();
+        Touched.clear();
     }
     void PutDocument(const std::string& Name, const J& Document)
     {
@@ -262,8 +355,8 @@ public:
             else
                 ++At;
         Docs[Name] = std::move(Stable);
-        Source[Name] = Name;
-        Folded[Lower] = Name;
+        LocalSource[Name] = Name;
+        LocalFolded[Lower] = Name;
     }
     J OfRecord(const J& Record) const
     {
@@ -283,8 +376,8 @@ public:
     }
     J Get(const std::string& Path)
     {
-        const auto Record = Native.find(Path);
-        if (Record != Native.end())
+        const auto Record = Base->Native.find(Path);
+        if (Record != Base->Native.end())
         {
             J Parameters = J::Array();
             const J& Signature = Maybe(Record->second, "script_signature");
@@ -320,8 +413,8 @@ public:
             Out.push_back(Class);
             if (Starts(Class, "/Script/"))
             {
-                const auto Parent = Parents.find(Class);
-                Class = Parent == Parents.end() || !Parent->second.Truth() ? "" : Parent->second.S();
+                const auto Parent = Base->Parents.find(Class);
+                Class = Parent == Base->Parents.end() || !Parent->second.Truth() ? "" : Parent->second.S();
             }
             else
             {
@@ -338,8 +431,8 @@ public:
         {
             if (Starts(Owner, "/Script/"))
             {
-                const auto Found = ByOwner.find(Owner);
-                if (Found == ByOwner.end())
+                const auto Found = Base->ByOwner.find(Owner);
+                if (Found == Base->ByOwner.end())
                     continue;
                 const auto Path = Found->second.find(Fold(Name));
                 if (Path != Found->second.end())
@@ -366,19 +459,8 @@ public:
     }
     std::string Anywhere(const std::string& Name) const
     {
-        const auto Lower = Fold(Name);
-        std::string Out;
-        for (const auto& Owner : ByOwner)
-        {
-            const auto Found = Owner.second.find(Lower);
-            if (Found != Owner.second.end())
-            {
-                if (!Out.empty())
-                    return "";
-                Out = Found->second;
-            }
-        }
-        return Out;
+        const auto Found = Base->UniqueByName.find(Fold(Name));
+        return Found == Base->UniqueByName.end() ? std::string() : Found->second;
     }
 };
 }

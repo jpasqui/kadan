@@ -136,10 +136,36 @@ void FKadanModule::StartupModule()
         AfterEngineInit();
 }
 
+namespace
+{
+int32 PlaceActorRefreshSuspendDepth = 0;
+bool bPlaceActorRefreshDeferred = false;
+FKadanModule* ActiveKadanModule = nullptr;
+} // namespace
+
+FP4SuspendPlaceActorRefresh::FP4SuspendPlaceActorRefresh()
+{
+    if (IsInGameThread())
+        ++PlaceActorRefreshSuspendDepth;
+}
+
+FP4SuspendPlaceActorRefresh::~FP4SuspendPlaceActorRefresh()
+{
+    if (!IsInGameThread() || PlaceActorRefreshSuspendDepth <= 0)
+        return;
+    if (--PlaceActorRefreshSuspendDepth == 0 && bPlaceActorRefreshDeferred)
+    {
+        bPlaceActorRefreshDeferred = false;
+        if (ActiveKadanModule)
+            ActiveKadanModule->Refresh(false);
+    }
+}
+
 void FKadanModule::AfterEngineInit()
 {
     if (!GEditor)
         return;
+    ActiveKadanModule = this;
     P4StartEditorExposure();
     P4StartOriginalComponentReferences();
     P4Kadan::InitializeMutationGuards();
@@ -164,7 +190,16 @@ void FKadanModule::AfterEngineInit()
                 UP4AuthoringTools::EnsureActorRoot(Actor);
             });
     if (!BlueprintHandle.IsValid())
-        BlueprintHandle = GEditor->OnBlueprintCompiled().AddLambda([this]() { Refresh(); });
+        BlueprintHandle = GEditor->OnBlueprintCompiled().AddLambda(
+            [this]()
+            {
+                if (PlaceActorRefreshSuspendDepth > 0)
+                {
+                    bPlaceActorRefreshDeferred = true;
+                    return;
+                }
+                Refresh();
+            });
     P4StartOriginalLandscapeColorPreviews();
     P4StartGateWallPreviews();
     P4StartBuildObjectPreviews();
@@ -329,6 +364,8 @@ int32 FKadanModule::Refresh(bool bLoadAssets)
 
 void FKadanModule::ShutdownModule()
 {
+    if (ActiveKadanModule == this)
+        ActiveKadanModule = nullptr;
     P4UnregisterSwitchShaderCompiler();
     P4UnregisterMaterialGameSettings();
     P4UnregisterGameOptionsDetails();

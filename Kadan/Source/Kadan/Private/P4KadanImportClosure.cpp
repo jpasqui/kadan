@@ -210,11 +210,23 @@ TArray<TSharedPtr<FP4KadanSourceAsset>> FP4KadanImportRun::BringIn(const TArray<
             OriginalsReady = true;
         }
         ConvertFromContainers(Pending, Tried);
+        // Only scan the newly converted packages placed by this wave instead of re-reading all of Originals/.
+        TArray<FString> NewFiles;
+        NewFiles.Reserve(Pending.Num());
+        for (const FString& Package : Pending)
+        {
+            FString Relative, Ignored;
+            if (!ContainerIndex.Resolve(Package, Relative, Ignored))
+                continue;
+            const FString Placed = Originals / Relative;
+            if (IFileManager::Get().FileExists(*Placed))
+                NewFiles.Add(Placed);
+        }
         Pending.Reset();
         TArray<TSharedPtr<FP4KadanSourceAsset>> Found;
         TArray<FString> ScanProblems;
         const double ScanStarted = FPlatformTime::Seconds();
-        const bool Scanned = P4KadanScanGame(Originals, Found, ScanProblems);
+        const bool Scanned = ScanPackageFiles(NewFiles, Found, ScanProblems);
         Spent(TEXT("converted package scan"), ScanStarted);
         if (!Scanned)
             break;
@@ -333,18 +345,38 @@ void FP4KadanImportRun::ConvertFromContainers(const TArray<FString>& Pending, TS
     int32 Kept = 0;
     if (!ConversionCache.IsEmpty())
     {
-        TArray<FString> Missing;
-        for (const FString& Package : Pending)
+        TArray<FString> ResolvedPaths;
+        ResolvedPaths.SetNum(Pending.Num());
+        TArray<uint8> ReadyFlags;
+        ReadyFlags.Init(0, Pending.Num());
+        for (int32 Index = 0; Index < Pending.Num(); ++Index)
         {
             FString Path, Ignored;
-            if (!ContainerIndex.Resolve(Package, Path, Ignored))
+            if (ContainerIndex.Resolve(Pending[Index], Path, Ignored))
+                ResolvedPaths[Index] = MoveTemp(Path);
+        }
+        ParallelFor(Pending.Num(),
+            [&](int32 Index)
+            {
+                if (ResolvedPaths[Index].IsEmpty())
+                    return;
+                FString Ignored;
+                if (P4KadanExtractedPackageReady(ConversionCache / ResolvedPaths[Index], Pending[Index], Ignored))
+                    ReadyFlags[Index] = 1;
+            },
+            Pending.Num() < 32 ? EParallelForFlags::ForceSingleThread : EParallelForFlags::Unbalanced);
+        TArray<FString> Missing;
+        for (int32 Index = 0; Index < Pending.Num(); ++Index)
+        {
+            if (ResolvedPaths[Index].IsEmpty())
                 continue;
-            if (P4KadanExtractedPackageReady(ConversionCache / Path, Package, Ignored))
+            if (ReadyFlags[Index])
                 ++Kept;
             else
-                Missing.Add(Path);
+                Missing.Add(ResolvedPaths[Index]);
         }
-        const int32 Batches = FMath::Min(Lanes, Missing.Num());
+        // Only fan out across multiple retoc processes when the batch is large enough to amortize startup.
+        const int32 Batches = Missing.Num() ? FMath::Clamp((Missing.Num() + 47) / 48, 1, Lanes) : 0;
         ParallelFor(Batches,
             [&](int32 Batch)
             {

@@ -18,6 +18,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopedSlowTask.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -43,7 +44,7 @@ namespace P4BlueprintRun
 		FString Text(const TSharedRef<FJsonObject>& Object)
 		{
 			FString Out;
-			FJsonSerializer::Serialize(Object, TJsonWriterFactory<TCHAR>::Create(&Out));
+			FJsonSerializer::Serialize(Object, TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out));
 			return Out;
 		}
 
@@ -110,7 +111,7 @@ namespace P4BlueprintRun
 			TArray<TSharedPtr<FJsonValue>> Errors, Problems;
 			TArray<FRow> Rows;
 			TSet<FString> Scripted;
-			double Started = FPlatformTime::Seconds(), PhaseStarted = Started;
+			double Started = FPlatformTime::Seconds(), PhaseStarted = Started, LastCheckpoint = -1e9;
 			FString Phase = TEXT("start");
 			bool bCancelled = false, bCheckpointFailed = false, bInfrastructureFailure = false;
 			FScopedSlowTask Progress;
@@ -184,9 +185,12 @@ namespace P4BlueprintRun
 				}
 			}
 
-			void Checkpoint()
+			void Checkpoint(bool Force = true)
 			{
 				if (Options.ResultFile.IsEmpty() || bCheckpointFailed) { return; }
+				const double Now = FPlatformTime::Seconds();
+				if (!Force && Now - LastCheckpoint < 5.0) { return; }
+				LastCheckpoint = Now;
 				const FString File = FPaths::ConvertRelativePathToFull(Options.ResultFile);
 				const FString Temporary = File + TEXT(".tmp");
 				if (!IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true)
@@ -524,11 +528,13 @@ namespace P4BlueprintRun
 				else if (NeedsAnimationSeal)
 				{ Row.bPendingAnimationSeal = true; Row.Record->SetStringField(TEXT("status"), TEXT("awaiting-animation-seal")); }
 				else { Row.bComplete = true; Row.Record->SetStringField(TEXT("status"), TEXT("complete")); }
-				Checkpoint();
+				P4Plan::Evict(Row.File);
+				Checkpoint(false);
 			}
 
 			void Persist()
 			{
+				P4Plan::ClearCache();
 				// What failed to import before saving (a widget, say) does not stop the sealing of the
 				// animation Blueprints that did import and save; what fails while saving does.
 				const int32 ImportErrors = Errors.Num();
@@ -619,6 +625,7 @@ namespace P4BlueprintRun
 			return Run.Report();
 		}
 		TGuardValue<bool> Guard(bRunning, true);
+		P4Plan::FCacheScope PlanCache;
 		P4WidgetMembers::FSourceScope WidgetSources(Options.ValidateWidgetSource);
 		P4ImportPublication::FImportScope Import;
 		P4KeepAbsentAsTheGames(Options.bKeepAbsentAsTheGames);

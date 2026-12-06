@@ -157,6 +157,12 @@ public:
         return false;
     }
 
+    void Clear()
+    {
+        Memos.clear();
+        Kept = 0;
+    }
+
     template <typename TTrace>
     FDiscovery Discover(const std::string& Owner, const FResolver& Read, const FArchive& Archive,
         const std::string& ArchiveSha256, const TTrace& Trace)

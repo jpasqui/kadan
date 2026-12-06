@@ -2,6 +2,15 @@
 #include "Modules/ModuleInterface.h"
 #include "IPlacementModeModule.h"
 
+// Defers OnBlueprintCompiled place-actor refreshes during a bulk Blueprint import and runs one refresh at the end.
+struct FP4SuspendPlaceActorRefresh
+{
+    FP4SuspendPlaceActorRefresh();
+    ~FP4SuspendPlaceActorRefresh();
+    FP4SuspendPlaceActorRefresh(const FP4SuspendPlaceActorRefresh&) = delete;
+    FP4SuspendPlaceActorRefresh& operator=(const FP4SuspendPlaceActorRefresh&) = delete;
+};
+
 class FKadanModule : public IModuleInterface
 {
 public:

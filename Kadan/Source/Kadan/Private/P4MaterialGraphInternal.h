@@ -45,6 +45,6 @@ TSharedPtr<FJsonObject> GameRenderValues(const UMaterial* Material);
 // Node ids in an order that does not depend on how they were written.
 void SortIds(TArray<FString>& Ids);
 // The graph's material from its JSON (P4MaterialGraph.cpp) and the JSON of a material's graph (P4MaterialGraphRead.cpp).
-UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Error);
+UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Error, bool bDeferShaderCompile = false);
 FString Json(UMaterial* Material, FString& Error);
 } // namespace P4MaterialGraph

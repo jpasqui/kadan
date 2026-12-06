@@ -3,8 +3,59 @@
 
 #include "P4KadanImportInternal.h"
 #include "P4Common.h"
+THIRD_PARTY_INCLUDES_START
+#include "P4MapKitCore/material_family_registry.h"
+THIRD_PARTY_INCLUDES_END
 
 using namespace P4KadanImport;
+
+namespace
+{
+void UpsertRecoveryRows(TArray<TSharedPtr<FP4KadanSourceAsset>>& RecoverySources,
+    TArray<TSharedPtr<FP4KadanSourceAsset>>& OverlaySources, const TArray<TSharedPtr<FP4KadanSourceAsset>>& NewRows)
+{
+    if (!NewRows.Num())
+        return;
+    TSet<FName> Replacing;
+    Replacing.Reserve(NewRows.Num());
+    for (const auto& Row : NewRows)
+        if (Row.IsValid())
+            Replacing.Add(FName(*Row->Package));
+    auto ReplaceIn = [&](TArray<TSharedPtr<FP4KadanSourceAsset>>& Target)
+    {
+        int32 Write = 0;
+        for (int32 Read = 0; Read < Target.Num(); ++Read)
+        {
+            const auto& Existing = Target[Read];
+            if (Existing.IsValid() && Replacing.Contains(FName(*Existing->Package)))
+                continue;
+            if (Write != Read)
+                Target[Write] = MoveTemp(Target[Read]);
+            ++Write;
+        }
+        Target.SetNum(Write, false);
+        Target.Append(NewRows);
+    };
+    ReplaceIn(RecoverySources);
+    ReplaceIn(OverlaySources);
+}
+} // namespace
+
+TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> FP4KadanImportRun::GetNonMaterialScopeBase()
+{
+    if (!NonMaterialScopeBase.IsValid() || NonMaterialScopeSourcesCount != Sources.Num())
+    {
+        TArray<TSharedPtr<FP4KadanSourceAsset>> NonMaterials;
+        NonMaterials.Reserve(Sources.Num());
+        for (const auto& Existing : Sources)
+            if (Existing.IsValid() && Existing->Kind != TEXT("Material") &&
+                Existing->Kind != TEXT("MaterialInstanceConstant"))
+                NonMaterials.Add(Existing);
+        NonMaterialScopeBase = FP4KadanImportSourceScope::PrepareBase(NonMaterials);
+        NonMaterialScopeSourcesCount = Sources.Num();
+    }
+    return NonMaterialScopeBase;
+}
 
 FP4KadanImportRun::FImportOutcome FP4KadanImportRun::ImportMaterial(FAssetImport& Item)
 {
@@ -35,6 +86,128 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::ImportMaterial(FAssetImport
     // FamilyRecovery dies before PreparedFamily, so no recipe can read
     // released stage paths. The next material consumes its stage serially.
     return {};
+}
+
+void FP4KadanImportRun::PrestageMaterialFamilies(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Assets)
+{
+    if (!Plan.bMaterialExecutionDeferred || Settings.GamePaks.IsEmpty() || Settings.Retoc.IsEmpty())
+        return;
+    TArray<FString> Selections;
+    for (const auto& Asset : Assets)
+    {
+        if (!Asset.IsValid() ||
+            (Asset->Kind != TEXT("Material") && Asset->Kind != TEXT("MaterialInstanceConstant")))
+            continue;
+        const FName Key(*Asset->Package);
+        if (FamilyRuns.Contains(Key) || PrestagedFamilies.Contains(Key) || DeclarationDeferred.Contains(Key))
+            continue;
+        if (Resume && ExistingOrFromLibrary(Asset->Package))
+            continue;
+        Selections.Add(Asset->Package);
+    }
+    if (Selections.Num() < 2)
+        return;
+    const double Started = FPlatformTime::Seconds();
+    AcquireMaterialShaderArchive();
+    if (!RecoveryArchiveProblem.IsEmpty())
+        return;
+    if (!MaterialRegistry.IsValid() && !MaterialRegistryAttempted)
+    {
+        MaterialRegistryAttempted = true;
+        FP4ExportContainerTools Tools;
+        Tools.Retoc = Settings.Retoc;
+        Tools.Repak = Settings.Repak;
+#if P4_KADAN_TEST_SEAMS
+        FString RetainedProblem;
+        if (!P4ReadRetainedCurrentGameRegistry(Tools, Settings.GamePaks, MaterialRegistry, RetainedProblem))
+        {
+            if (P4KadanSourceAcquisitionAllowed(Selections, MaterialRegistryProblem))
+                P4AcquireCurrentGameRegistry(Tools, Settings.GamePaks, Folder / TEXT("MaterialFamilyRegistry"),
+                    MaterialRegistry, MaterialRegistryProblem);
+            else
+                MaterialRegistryProblem += TEXT(" ") + RetainedProblem;
+        }
+#else
+        P4AcquireCurrentGameRegistry(Tools, Settings.GamePaks, Folder / TEXT("MaterialFamilyRegistry"),
+            MaterialRegistry, MaterialRegistryProblem);
+#endif
+    }
+    if (!MaterialRegistry.IsValid())
+        return;
+    FString ContextProblem;
+    if (!MaterialSourceContext.IsValid())
+        P4CreateMaterialFamilyAcquireContext(Settings, MaterialRegistry, MaterialSourceContext, ContextProblem);
+    if (!MaterialSourceContext.IsValid())
+        return;
+    TMap<FName, FP4MaterialFamilyPreparedStagePtr> NewlyPrestaged;
+    P4PrestageMissingMaterialFamilies(
+        MaterialSourceContext, Selections, Sources, MaterialShouldCancel, NewlyPrestaged);
+    TArray<FP4MaterialFamilySourcesPtr> UniqueFamilies;
+    TSet<FName> SeenMasters;
+    for (const auto& Pair : NewlyPrestaged)
+    {
+        PrestagedFamilies.Add(Pair.Key, Pair.Value);
+        if (Pair.Value.IsValid() && Pair.Value->Sources().IsValid())
+        {
+            const FName MasterKey(*Pair.Value->Sources()->Master());
+            if (!SeenMasters.Contains(MasterKey))
+            {
+                SeenMasters.Add(MasterKey);
+                UniqueFamilies.Add(Pair.Value->Sources());
+            }
+        }
+    }
+    // Also include already-complete families (no missing reverse-MICs) so pretrace and pre-recovery
+    // cover all material families in parallel.
+    TMap<FName, TArray<TSharedPtr<FP4KadanSourceAsset>>> SourcesByPkg;
+    SourcesByPkg.Reserve(Sources.Num());
+    for (const auto& Row : Sources)
+        if (Row.IsValid() && !Row->Package.IsEmpty())
+            SourcesByPkg.FindOrAdd(FName(*Row->Package)).Add(Row);
+    for (const FString& Selection : Selections)
+    {
+        if (NewlyPrestaged.Contains(FName(*Selection)))
+            continue;
+        P4MapKit::Material::FMaterialRegistryFamily RegFamily;
+        FString IgnoredError;
+        if (!MaterialRegistry->Family(Selection, RegFamily, IgnoredError))
+            continue;
+        const FString Master = UTF8_TO_TCHAR(RegFamily.Master.Package.c_str());
+        const FName MasterKey(*Master);
+        if (SeenMasters.Contains(MasterKey))
+            continue;
+        SeenMasters.Add(MasterKey);
+        TArray<TSharedPtr<FP4KadanSourceAsset>> MemberRows;
+        MemberRows.Reserve(int32(RegFamily.Members.size()));
+        bool AllPresent = true;
+        for (const auto& Member : RegFamily.Members)
+        {
+            const FName MemberKey(UTF8_TO_TCHAR(Member.Package.c_str()));
+            if (const auto* Found = SourcesByPkg.Find(MemberKey))
+                MemberRows.Append(*Found);
+            else
+            {
+                AllPresent = false;
+                break;
+            }
+        }
+        if (!AllPresent)
+            continue;
+        FP4MaterialFamilySourcesPtr Complete;
+        TArray<FString> Missing;
+        if (P4ReadMaterialFamilySources(
+                Settings, MaterialRegistry, Master, MemberRows, nullptr, Complete, Missing, IgnoredError) ==
+                EP4MaterialFamilySourceRead::Ready &&
+            Complete.IsValid())
+            UniqueFamilies.Add(Complete);
+    }
+    if (UniqueFamilies.Num() >= 2)
+    {
+        FP4MaterialRecovery* Recovery = ExtractedRecovery ? ExtractedRecovery.Get() : MaterialRecovery.Get();
+        if (Recovery)
+            Recovery->PretraceFamilies(UniqueFamilies);
+    }
+    Spent(TEXT("material family prestage"), Started);
 }
 
 void FP4KadanImportRun::AcquireMaterialShaderArchive()
@@ -79,7 +252,7 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::PrepareMaterialFamily(FAsse
         CompleteFamily = Run.CompleteFamily;
         PreparedFamily = Run.PreparedFamily;
         FamilyRecovery = Run.Recovery;
-        RecoverySources = Run.RecoverySources;
+        Family.OverlaySources = Run.OverlaySources;
         UsedResourceRows = Run.UsedResourceRows;
         FinalUsed = Run.FinalUsed;
         FamilyEvidence = Run.Evidence;
@@ -112,6 +285,11 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::PrepareMaterialFamily(FAsse
         }
         if (!MaterialRegistry.IsValid())
             FamilyProblem = MaterialRegistryProblem;
+        else if (const auto* Prestaged = PrestagedFamilies.Find(FName(*Asset->Package)))
+        {
+            PreparedFamily = *Prestaged;
+            CompleteFamily = PreparedFamily->Sources();
+        }
         else
         {
             // Complete registered families need neither a cache nor a list.
@@ -150,21 +328,22 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::PrepareMaterialFamily(FAsse
         {
             TArray<TSharedPtr<FP4KadanSourceAsset>> FamilySources;
             CompleteFamily->AppendMetadataSources(FamilySources);
-            RecoverySources = Sources;
+            TSet<FName> FamilyNames;
+            FamilyNames.Reserve(FamilySources.Num());
+            for (const auto& Member : FamilySources)
+                if (Member.IsValid())
+                    FamilyNames.Add(FName(*Member->Package));
             // Collections/resources remain resolvable, but do not make
             // this exact recipe rediscover every unrelated scanned MIC.
-            RecoverySources.RemoveAll(
-                [](const TSharedPtr<FP4KadanSourceAsset>& Existing)
-                {
-                    return Existing.IsValid() &&
-                        (Existing->Kind == TEXT("Material") || Existing->Kind == TEXT("MaterialInstanceConstant"));
-                });
-            for (const auto& Member : FamilySources)
-            {
-                RecoverySources.RemoveAll([&](const TSharedPtr<FP4KadanSourceAsset>& Existing)
-                    { return Existing.IsValid() && FName(*Existing->Package) == FName(*Member->Package); });
-                RecoverySources.Add(Member);
-            }
+            RecoverySources.Reset();
+            RecoverySources.Reserve(Sources.Num() + FamilySources.Num());
+            for (const auto& Existing : Sources)
+                if (Existing.IsValid() &&
+                    Existing->Kind != TEXT("Material") && Existing->Kind != TEXT("MaterialInstanceConstant") &&
+                    !FamilyNames.Contains(FName(*Existing->Package)))
+                    RecoverySources.Add(Existing);
+            RecoverySources.Append(FamilySources);
+            Family.OverlaySources = FamilySources;
             // New recipe/source state, explicitly shared already-parsed archive.
             FamilyRecovery = MakeShared<FP4MaterialRecovery>(*MaterialRecovery, RecoverySources);
             FamilyEvidence = MakeShared<FJsonObject>();
@@ -202,8 +381,13 @@ void FP4KadanImportRun::WatchMaterialFamily(FMaterialImport& Family)
             bool Current = PreparedFamily.IsValid() ? PreparedFamily->Current(Error)
                                                     : CompleteFamily->Current(Settings, Error);
             if (Current && FinalUsed)
+            {
+                const int64 ImportGen = P4KadanImportGeneration();
                 for (const auto& Request : FinalUsed->Requests)
                 {
+                    const FName ReqKey(*Request.Package);
+                    if (ImportGen && VerifiedUsedResources.Contains(ReqKey))
+                        continue;
                     const TSharedPtr<FP4KadanSourceAsset>* Row = UsedResourceRows.FindByPredicate(
                         [&](const TSharedPtr<FP4KadanSourceAsset>& One)
                         { return One->Package.Equals(Request.Package, ESearchCase::CaseSensitive); });
@@ -212,7 +396,10 @@ void FP4KadanImportRun::WatchMaterialFamily(FMaterialImport& Family)
                         Current = false;
                         break;
                     }
+                    if (ImportGen)
+                        VerifiedUsedResources.Add(ReqKey);
                 }
+            }
             FamilySourceRefused |= !Current;
             return Current;
         };
@@ -281,12 +468,7 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::DiscoverFamilyUsedResources
                     FamilySourceRefused = true;
                 if (Prepared == EP4MaterialFamilyStageResult::Ready && BindingMetadata.Num())
                 {
-                    for (const auto& Row : BindingMetadata)
-                    {
-                        RecoverySources.RemoveAll([&](const auto& Existing)
-                            { return Existing.IsValid() && FName(*Existing->Package) == FName(*Row->Package); });
-                        RecoverySources.Add(Row);
-                    }
+                    UpsertRecoveryRows(RecoverySources, Family.OverlaySources, BindingMetadata);
                     FamilyRecovery = MakeShared<FP4MaterialRecovery>(*MaterialRecovery, RecoverySources);
                     Recovery = FamilyRecovery.Get();
                     if (FamilyEvidence.IsValid())
@@ -363,12 +545,7 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::DiscoverFamilyUsedResources
                         }
                         if (Prepared == EP4MaterialFamilyStageResult::Ready)
                         {
-                            for (const auto& Row : UsedResourceRows)
-                            {
-                                RecoverySources.RemoveAll([&](const TSharedPtr<FP4KadanSourceAsset>& Existing)
-                                    { return Existing.IsValid() && FName(*Existing->Package) == FName(*Row->Package); });
-                                RecoverySources.Add(Row);
-                            }
+                            UpsertRecoveryRows(RecoverySources, Family.OverlaySources, UsedResourceRows);
                             // Same immutable archive owner, exact local family + resource paths.
                             FamilyRecovery = MakeShared<FP4MaterialRecovery>(*MaterialRecovery, RecoverySources);
                             Recovery = FamilyRecovery.Get();
@@ -453,7 +630,7 @@ void FP4KadanImportRun::KeepFamilyRun(FMaterialImport& Family)
         Run->CompleteFamily = CompleteFamily;
         Run->PreparedFamily = PreparedFamily;
         Run->Recovery = FamilyRecovery;
-        Run->RecoverySources = RecoverySources;
+        Run->OverlaySources = Family.OverlaySources;
         Run->UsedResourceRows = UsedResourceRows;
         Run->FinalUsed = FinalUsed;
         Run->Evidence = FamilyEvidence;
@@ -508,7 +685,8 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::AdmitExistingMaterial(FAsse
     if (!FamilySourceRefused && FamilyProblem.IsEmpty() && CompleteFamily.IsValid() && FamilyRecovery &&
         CurrentFamily && CurrentFamily(WitnessProblem))
     {
-        MaterialComparisonSources = MakeUnique<FP4KadanImportSourceScope>(RecoverySources);
+        MaterialComparisonSources =
+            MakeUnique<FP4KadanImportSourceScope>(GetNonMaterialScopeBase(), Family.OverlaySources);
         const auto ParentRecipe = Recovery->Recover(CompleteFamily->Master());
         RecoveredWitness = ParentRecipe.bOk && ParentRecipe.Kind == TEXT("Material") && CurrentFamily(WitnessProblem);
         if (!RecoveredWitness && WitnessProblem.IsEmpty())
@@ -608,7 +786,8 @@ void FP4KadanImportRun::RecoverMaterial(FAssetImport& Item, FMaterialImport& Fam
         // Fresh imports need the same exact family bindings as deferred admission.
         // Keep this row-owned scope through Finish/save and rollback.
         if (!MaterialComparisonSources && CompleteFamily.IsValid() && FamilyRecovery)
-            MaterialComparisonSources = MakeUnique<FP4KadanImportSourceScope>(RecoverySources);
+            MaterialComparisonSources =
+                MakeUnique<FP4KadanImportSourceScope>(GetNonMaterialScopeBase(), Family.OverlaySources);
         Made = Recovery->Import(Asset->Package, true, CurrentFamily, false);
     }
     else if (!FamilyProblem.IsEmpty())

@@ -1,4 +1,5 @@
 #include "P4MaterialRecovery.h"
+#include "P4MaterialFamilySources.h"
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4GameNames.h"
@@ -24,10 +25,12 @@
 #include "StaticParameterSet.h"
 #include "MaterialShared.h"
 #include "Dom/JsonObject.h"
+#include "Async/ParallelFor.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeRWLock.h"
 #include "Misc/SecureHash.h"
 #include "Engine/Texture.h"
 #include "Materials/MaterialExpressionTextureBase.h"
@@ -151,6 +154,17 @@ struct FP4MaterialRecovery::FState
             M::MaterialMasterFamily Family;
         };
         std::map<std::string, std::vector<FFamilyMemo>> FamilyMemos;
+        // Per-run raw file cache active only while an import generation is live. Avoids re-reading and
+        // re-hashing the same immutable source pairs across RawAsset, ReadsSame, and KnownOwnerGraph.
+        struct FCachedRaw
+        {
+            std::shared_ptr<const Bytes> Header, Body;
+            std::string Digest;
+        };
+        int64 ImportGeneration = 0;
+        mutable FRWLock RawCacheLock;
+        mutable TMap<FString, FCachedRaw> RawCache;
+        mutable int64 RawCacheBytes = 0;
     };
     TSharedPtr<FSharedArchive> SharedArchive = MakeShared<FSharedArchive>();
     M::MaterialMasterSources Sources;
@@ -179,13 +193,16 @@ struct FP4MaterialRecovery::FState
         for (const auto& Read : Prior)
         {
             M::MaterialOriginalImportRawAsset Raw;
-            if (!RawAsset(Read.first, Raw))
+            std::string Digest;
+            if (!RawAssetReadOnly(Read.first, Raw, Digest))
             {
+                Reads[Read.first];
                 if (!Read.second.empty())
                     return false;
                 continue;
             }
-            if (Read.second.empty() || ReadDigest(*Raw.Header, *Raw.Body) != Read.second)
+            Reads[Read.first] = Digest;
+            if (Read.second.empty() || Digest != Read.second)
                 return false;
         }
         return true;
@@ -193,6 +210,8 @@ struct FP4MaterialRecovery::FState
 
     bool OpenArchive()
     {
+        if (IsInGameThread() && SharedArchive->ImportGeneration == 0)
+            SharedArchive->ImportGeneration = P4KadanImportGeneration();
         auto& bArchiveRead = SharedArchive->bArchiveRead;
         auto& ArchiveProblem = SharedArchive->ArchiveProblem;
         auto& ArchiveBytes = SharedArchive->ArchiveBytes;
@@ -238,7 +257,51 @@ struct FP4MaterialRecovery::FState
         return true;
     }
 
-    bool RawAsset(const std::string& Package, M::MaterialOriginalImportRawAsset& Out) const
+    bool RawFileReadOnly(const FString& Header, const FString& Body, M::MaterialOriginalImportRawAsset& Out,
+        std::string& OutDigest) const
+    {
+        if (Header.IsEmpty())
+        {
+            OutDigest.clear();
+            return false;
+        }
+        const bool bUseRawCache = SharedArchive.IsValid() && SharedArchive->ImportGeneration != 0;
+        const FString CacheKey = bUseRawCache ? (Header + TEXT("|") + Body) : FString();
+        if (bUseRawCache)
+        {
+            FReadScopeLock Lock(SharedArchive->RawCacheLock);
+            if (const FSharedArchive::FCachedRaw* Hit = SharedArchive->RawCache.Find(CacheKey))
+            {
+                Out.Header = Hit->Header;
+                Out.Body = Hit->Body;
+                OutDigest = Hit->Digest;
+                return true;
+            }
+        }
+        auto HeaderBytes = std::make_shared<Bytes>(), BodyBytes = std::make_shared<Bytes>();
+        if (!ReadBytes(Header, 64 * 1024 * 1024, *HeaderBytes) || !ReadBytes(Body, 64 * 1024 * 1024, *BodyBytes))
+        {
+            OutDigest.clear();
+            return false;
+        }
+        Out.Header = HeaderBytes;
+        Out.Body = BodyBytes;
+        OutDigest = ReadDigest(*HeaderBytes, *BodyBytes);
+        if (bUseRawCache)
+        {
+            const int64 EntryBytes = int64(HeaderBytes->size()) + int64(BodyBytes->size());
+            FWriteScopeLock Lock(SharedArchive->RawCacheLock);
+            if (SharedArchive->RawCacheBytes + EntryBytes <= 96ll * 1024 * 1024)
+            {
+                SharedArchive->RawCache.Add(CacheKey, FSharedArchive::FCachedRaw{HeaderBytes, BodyBytes, OutDigest});
+                SharedArchive->RawCacheBytes += EntryBytes;
+            }
+        }
+        return true;
+    }
+
+    bool RawAssetReadOnly(
+        const std::string& Package, M::MaterialOriginalImportRawAsset& Out, std::string& OutDigest) const
     {
         const FString Name = Wide(Package);
         FString Header, Body;
@@ -260,20 +323,18 @@ struct FP4MaterialRecovery::FState
                 }
             }
         }
-        if (Header.IsEmpty())
+        return RawFileReadOnly(Header, Body, Out, OutDigest);
+    }
+
+    bool RawAsset(const std::string& Package, M::MaterialOriginalImportRawAsset& Out) const
+    {
+        std::string Digest;
+        if (!RawAssetReadOnly(Package, Out, Digest))
         {
             Reads[Package];
             return false;
         }
-        auto HeaderBytes = std::make_shared<Bytes>(), BodyBytes = std::make_shared<Bytes>();
-        if (!ReadBytes(Header, 64 * 1024 * 1024, *HeaderBytes) || !ReadBytes(Body, 64 * 1024 * 1024, *BodyBytes))
-        {
-            Reads[Package];
-            return false;
-        }
-        Out.Header = HeaderBytes;
-        Out.Body = BodyBytes;
-        Reads[Package] = ReadDigest(*HeaderBytes, *BodyBytes);
+        Reads[Package] = std::move(Digest);
         return true;
     }
 
@@ -370,13 +431,18 @@ FP4MaterialRecovery::FP4MaterialRecovery(
 {
     State->GameFolder = GameFolder;
     State->ShaderArchiveFile = ShaderArchive;
+    if (IsInGameThread())
+        State->SharedArchive->ImportGeneration = P4KadanImportGeneration();
+    State->Files.Reserve(Assets.Num());
+    State->Rows.Reserve(Assets.Num());
     TSet<FString> Seen;
     for (const auto& Asset : Assets)
     {
         if (!Asset.IsValid())
             continue;
-        State->Files.Add(Asset->Package.ToLower(), TPair<FString, FString>(Asset->Header, Asset->Body));
-        State->Rows.Add(Asset->Package.ToLower(), Asset);
+        const FString Lower = Asset->Package.ToLower();
+        State->Files.Add(Lower, TPair<FString, FString>(Asset->Header, Asset->Body));
+        State->Rows.Add(Lower, Asset);
         if (Asset->Kind == TEXT("MaterialInstanceConstant") && !Seen.Contains(Asset->Package))
         {
             Seen.Add(Asset->Package);
@@ -441,6 +507,36 @@ FP4MaterialUsedResources FP4MaterialRecovery::DiscoverUsedResources(
         Family, State->Sources.Raw, State->SharedArchive->Access, State->SharedArchive->ArchiveSha256, SourceCurrent);
     ++Result.SourceGuardChecks;
     return Result;
+}
+void FP4MaterialRecovery::PretraceFamilies(const TArray<TSharedPtr<const FP4MaterialFamilySources>>& Families)
+{
+    if (!IsInGameThread() || Families.Num() < 2)
+        return;
+    if (!State->OpenArchive())
+        return;
+    if (State->SharedArchive->ArchiveSha256.IsEmpty())
+    {
+        State->SharedArchive->ArchiveSha256 = Wide(
+            P4MapKit::CustomMaterial::Hex(P4MapKit::CustomMaterial::Sha256(*State->SharedArchive->ArchiveBytes)));
+        ++State->SharedArchive->ArchiveDigestComputeCount;
+    }
+    P4PretraceMaterialOwners(
+        Families, State->Sources.Raw, State->SharedArchive->Access, State->SharedArchive->ArchiveSha256);
+}
+void FP4MaterialRecovery::ReleaseTransientCaches()
+{
+    if (!IsInGameThread() || !State)
+        return;
+    State->Families.clear();
+    State->Reads.clear();
+    if (State->SharedArchive.IsValid())
+    {
+        State->SharedArchive->FamilyMemos.clear();
+        FWriteScopeLock Lock(State->SharedArchive->RawCacheLock);
+        State->SharedArchive->RawCache.Empty();
+        State->SharedArchive->RawCacheBytes = 0;
+    }
+    P4ClearMaterialUsedTraceCache();
 }
 int32 FP4MaterialRecovery::ArchiveDigestComputes() const
 {
@@ -533,12 +629,26 @@ FP4MaterialRecoveryResult FP4MaterialRecovery::Import(
     {
         FP4KadanSourceBinding Binding;
         FString Why;
-        // The instance's reads are checked against the files this recovery read them from. A family
-        // recovery reads staged family members and metadata that the import's wider scope does not hold.
-        TArray<TSharedPtr<FP4KadanSourceAsset>> Own;
-        State->Rows.GenerateValueArray(Own);
-        FP4KadanImportSourceScope OwnSources(Own);
+        // The instance's reads are checked against the files this recovery read them from. Only bind
+        // the packages actually touched by Reads plus this MIC (typically ~10 rows instead of all ~5600).
         const auto Reads = State->Reads;
+        TArray<TSharedPtr<FP4KadanSourceAsset>> Own;
+        Own.Reserve(int32(Reads.size()) + 1);
+        TSet<FString> AddedKeys;
+        const auto AddOwn = [&](const FString& LowerKey)
+        {
+            if (AddedKeys.Contains(LowerKey))
+                return;
+            if (const auto* Row = State->Rows.Find(LowerKey))
+            {
+                AddedKeys.Add(LowerKey);
+                Own.Add(*Row);
+            }
+        };
+        AddOwn(Package.ToLower());
+        for (const auto& Read : Reads)
+            AddOwn(Wide(Read.first).ToLower());
+        FP4KadanImportSourceScope OwnSources(Own);
         const auto CurrentReads = [&, Reads](FString& Error)
         {
             Error.Reset();

@@ -13,6 +13,7 @@
 THIRD_PARTY_INCLUDES_START
 #include "P4MapKitCore/blueprint_native_plan.h"
 THIRD_PARTY_INCLUDES_END
+#include "Async/ParallelFor.h"
 #include "HAL/FileManager.h"
 #include "Hash/CityHash.h"
 #include "Misc/FileHelper.h"
@@ -23,9 +24,13 @@ THIRD_PARTY_INCLUDES_END
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "Templates/Atomic.h"
+#include <atomic>
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -365,6 +370,7 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
     };
     TMap<FString, FFile> Files;
     TSet<FString> Modules;
+    TSet<FString> ExtraImports;
     TArray<FString> Pending = Packages, Order;
     while (Pending.Num())
     {
@@ -440,10 +446,14 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
         {
             const FString Name = KadanText(Import.Name);
             const TSharedPtr<FP4KadanSourceAsset>* Needed = Import.Outer == 0 ? ByPackage.Find(Name) : nullptr;
-            if (Needed &&
-                ((*Needed)->Kind == TEXT("Blueprint") || (*Needed)->Kind == TEXT("AnimBlueprint") ||
-                    (*Needed)->Kind == TEXT("WidgetBlueprint")))
-                Pending.Add(Name);
+            if (Needed)
+            {
+                if ((*Needed)->Kind == TEXT("Blueprint") || (*Needed)->Kind == TEXT("AnimBlueprint") ||
+                    (*Needed)->Kind == TEXT("WidgetBlueprint"))
+                    Pending.Add(Name);
+                else if ((*Needed)->Kind == TEXT("UserDefinedStruct") || (*Needed)->Kind == TEXT("UserDefinedEnum"))
+                    ExtraImports.Add(Name);
+            }
         }
         if (ReadOriginal)
             ++Out.OriginalIdentityPackages;
@@ -502,7 +512,7 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
             }
         };
         const J Reflection = P4BlueprintReflectionPlanValue(Snapshot);
-        auto Signatures = std::make_unique<GraphSignatures>(Reflection, Sources, Loader);
+        std::unique_ptr<GraphSignatures> Signatures;
         const auto RefuseSource = [&](const FString& Root, const FBlueprintPlanSourceError& Why)
         {
             const FString Detail = TEXT("A required Blueprint source could not be read: ") + Why.Package + TEXT(": ") +
@@ -523,7 +533,214 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
         };
         // Admitted plans go into the index. A refused plan is written beside them, for reading, and not indexed.
         std::map<std::string, NativeBlueprintPlan> Plans, Written;
-        for (const FString& Package : Order)
+        TArray<FString> SerialOrder;
+        bool RunParallel = Order.Num() >= 4;
+#if P4_KADAN_TEST_SEAMS
+        if (BlueprintWrappedSourceControl)
+            RunParallel = false;
+#endif
+        if (RunParallel)
+        {
+            // Preload imported UserDefinedStruct / UserDefinedEnum packages on the game thread
+            // (with 2-hop transitive struct/enum closure) so parallel workers need zero game-thread I/O.
+            TSet<FString> SeenExtra;
+            TArray<FString> ExtraQueue = ExtraImports.Array();
+            while (ExtraQueue.Num())
+            {
+                const FString ExtraPkg = ExtraQueue.Pop(false);
+                if (SeenExtra.Contains(ExtraPkg) || Inputs->Loaded.Contains(ExtraPkg))
+                    continue;
+                SeenExtra.Add(ExtraPkg);
+                try
+                {
+                    if (const auto ExtraSrc = Inputs->Read(ExtraPkg))
+                    {
+                        const auto& B = ExtraSrc->Binding;
+                        const FPackageInventory Inv = ReadPackageHeader(
+                            std::vector<uint8>(B.Header.GetData(), B.Header.GetData() + B.Header.Num()),
+                            std::size_t(B.Body.Num()));
+                        if (Inv.Error.Code.empty())
+                        {
+                            for (const FPackageImport& Imp : Inv.Imports)
+                                if (Imp.Outer == 0)
+                                {
+                                    const FString Dep = KadanText(Imp.Name);
+                                    if (const auto* DepAsset = ByPackage.Find(Dep))
+                                        if ((*DepAsset)->Kind == TEXT("UserDefinedStruct") ||
+                                            (*DepAsset)->Kind == TEXT("UserDefinedEnum") ||
+                                            (*DepAsset)->Kind == TEXT("Blueprint"))
+                                            ExtraQueue.Add(Dep);
+                                }
+                        }
+                    }
+                }
+                catch (const FBlueprintPlanSourceError&)
+                {
+                    Inputs->AcknowledgeFailure(ExtraPkg);
+                }
+            }
+
+            // Pre-parse ReadClassStructure for all loaded packages in parallel.
+            TArray<TPair<std::string, TSharedPtr<FBlueprintPlanBoundSource>>> LoadedList;
+            LoadedList.Reserve(Inputs->Loaded.Num());
+            for (const auto& Pair : Inputs->Loaded)
+                LoadedList.Emplace(KadanUtf8(Pair.Key), Pair.Value);
+            struct FPreloadedStructure
+            {
+                J Doc;
+                bool Ok = false;
+            };
+            std::vector<FPreloadedStructure> ParsedStructures(size_t(LoadedList.Num()));
+            ParallelFor(LoadedList.Num(),
+                [&](int32 Index)
+                {
+                    try
+                    {
+                        const auto& Binding = LoadedList[Index].Value->Binding;
+                        const std::vector<uint8> Header(
+                            Binding.Header.GetData(), Binding.Header.GetData() + Binding.Header.Num()),
+                            Body(Binding.Body.GetData(), Binding.Body.GetData() + Binding.Body.Num());
+                        const FPackageInventory Package = ReadPackage(Header, Body);
+                        if (!Package.Error.Code.empty())
+                            return;
+                        ParsedStructures[size_t(Index)].Doc = ReadClassStructure(Package, Body);
+                        ParsedStructures[size_t(Index)].Ok = true;
+                    }
+                    catch (...)
+                    {
+                    }
+                },
+                EParallelForFlags::Unbalanced);
+            std::unordered_map<std::string, J> PreloadedStructures;
+            PreloadedStructures.reserve(LoadedList.Num());
+            for (int32 Index = 0; Index < LoadedList.Num(); ++Index)
+                if (ParsedStructures[size_t(Index)].Ok)
+                    PreloadedStructures.emplace(LoadedList[Index].Key, std::move(ParsedStructures[size_t(Index)].Doc));
+            std::unordered_set<std::string> KnownPackages;
+            KnownPackages.reserve(ByPackage.Num());
+            for (const auto& Pair : ByPackage)
+                KnownPackages.insert(KadanUtf8(Pair.Key));
+
+            struct FNeedSerialPlan
+            {
+            };
+            const GraphSignatures::Loader PreloadedLookup = [&](const std::string& Name) -> J
+            {
+                if (!KnownPackages.count(Name))
+                    return J();
+                throw FNeedSerialPlan{};
+            };
+            TArray<const FFile*> OrderedFiles;
+            TArray<std::string> OrderedUtf8;
+            OrderedFiles.Reserve(Order.Num());
+            OrderedUtf8.Reserve(Order.Num());
+            for (const FString& Package : Order)
+            {
+                const FFile& File = Files[Package];
+                File.RequireCurrent();
+                OrderedFiles.Add(&File);
+                OrderedUtf8.Add(KadanUtf8(Package));
+            }
+
+            struct FParallelPlanResult
+            {
+                std::unique_ptr<NativeBlueprintPlan> Plan;
+                bool NeedSerial = false;
+                bool BadAlloc = false;
+                bool Failed = false;
+                std::string Error;
+            };
+            std::vector<FParallelPlanResult> ParallelResults(size_t(Order.Num()));
+            {
+                // SharedBase holds reflection and preloaded class structures once; copying GraphSignatures per
+                // worker only bumps a shared_ptr refcount and adds near-zero commit memory.
+                const GraphSignatures BaseSignatures(
+                    Reflection, Sources, PreloadedLookup, std::move(PreloadedStructures));
+                const int32 NumWorkers = FMath::Min(
+                    FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads(), 1, 16), Order.Num());
+                std::atomic<int32> NextIndex{0};
+                ParallelFor(NumWorkers,
+                    [&](int32)
+                    {
+                        GraphSignatures WorkerSignatures(BaseSignatures);
+                        for (;;)
+                        {
+                            const int32 Index = NextIndex.fetch_add(1, std::memory_order_relaxed);
+                            if (Index >= Order.Num())
+                                break;
+                            const FFile& File = *OrderedFiles[Index];
+                            FParallelPlanResult& Slot = ParallelResults[size_t(Index)];
+                            WorkerSignatures.ClearLocal();
+                            try
+                            {
+                                NativeBlueprintPlan Built = File.Identities
+                                    ? BuildNativeBlueprintPlanWithIdentities(File.Header, File.Body, OrderedUtf8[Index],
+                                          WorkerSignatures, *File.Identities, true)
+                                    : BuildNativeBlueprintPlan(
+                                          File.Header, File.Body, OrderedUtf8[Index], WorkerSignatures, true);
+                                Slot.Plan = std::make_unique<NativeBlueprintPlan>(std::move(Built));
+                            }
+                            catch (const FNeedSerialPlan&)
+                            {
+                                Slot.NeedSerial = true;
+                            }
+                            catch (const std::bad_alloc&)
+                            {
+                                Slot.BadAlloc = true;
+                            }
+                            catch (const std::exception& Why)
+                            {
+                                Slot.Failed = true;
+                                Slot.Error = Why.what();
+                            }
+                        }
+                    },
+                    EParallelForFlags::Unbalanced);
+            }
+
+            for (int32 Index = 0; Index < Order.Num(); ++Index)
+            {
+                const FString& Package = Order[Index];
+                const FFile& File = *OrderedFiles[Index];
+                FParallelPlanResult& Slot = ParallelResults[size_t(Index)];
+                if (Slot.BadAlloc)
+                    throw std::bad_alloc();
+                if (Slot.NeedSerial)
+                {
+                    SerialOrder.Add(Package);
+                    continue;
+                }
+                if (Slot.Failed)
+                {
+                    UE_LOG(LogTemp, Display, TEXT("Kadan Blueprint plan %s %s"), *Package, *KadanText(Slot.Error));
+                    Out.Refused.Add(Package, TEXT("The Blueprint's editable reconstruction is not supported."));
+                    Out.ReferenceOnlyReasons.Add(Package, KadanText(Slot.Error));
+                    continue;
+                }
+                File.RequireCurrent();
+                NativeBlueprintPlan& Plan = *Slot.Plan;
+                if (Plan.AdmissionIssues().Truth())
+                {
+                    std::string Issues = Plan.AdmissionIssues().Dump();
+                    if (Issues.size() > 600)
+                        Issues = Issues.substr(0, 600) + "...";
+                    UE_LOG(LogTemp, Display, TEXT("Kadan Blueprint plan %s %s"), *Package, *KadanText(Issues));
+                    Out.Refused.Add(Package, TEXT("It uses something the Blueprint import cannot make yet."));
+                    Out.ReferenceOnlyReasons.Add(Package, KadanText(Issues));
+                    Written.emplace(OrderedUtf8[Index], std::move(Plan));
+                    continue;
+                }
+                if (File.Identities)
+                    for (const auto& Reference : File.Identities->Imports())
+                        Out.ReferenceOnlyPaths.AddUnique(KadanText(Reference.second));
+                Plans.emplace(OrderedUtf8[Index], std::move(Plan));
+            }
+        }
+        else
+        {
+            SerialOrder = Order;
+        }
+        for (const FString& Package : SerialOrder)
         {
             const FFile& File = Files[Package];
             try
@@ -629,19 +846,47 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
         };
         RequirePublicationCurrent();
         IFileManager::Get().DeleteDirectory(*Folder, false, true);
+        struct FPlanWriteJob
+        {
+            FString Path;
+            const std::string* Content = nullptr;
+        };
+        TArray<FPlanWriteJob> WriteJobs;
+        WriteJobs.Reserve((Plans.size() + Written.size()) * 2);
+        TSet<FString> Dirs;
         for (const auto* Group : {&Plans, &Written})
             for (const auto& Pair : *Group)
             {
                 const FString Relative = KadanText(Pair.first).Mid(1) + TEXT(".json");
-                if (!WriteText(Folder / TEXT("import") / Relative, Pair.second.ImportText()) ||
-                    !WriteText(Folder / TEXT("evidence") / Relative, Pair.second.EvidenceText()))
-                {
-                    OutError = TEXT("Cannot write the Blueprint plans under ") + Folder;
-                    return false;
-                }
+                const FString ImportFile = Folder / TEXT("import") / Relative;
+                const FString EvidenceFile = Folder / TEXT("evidence") / Relative;
+                Dirs.Add(FPaths::GetPath(ImportFile));
+                Dirs.Add(FPaths::GetPath(EvidenceFile));
+                WriteJobs.Add({ImportFile, &Pair.second.ImportText()});
+                WriteJobs.Add({EvidenceFile, &Pair.second.EvidenceText()});
                 if (Group == &Plans)
                     Out.Planned.Add(KadanText(Pair.first));
             }
+        for (const FString& Dir : Dirs)
+            IFileManager::Get().MakeDirectory(*Dir, true);
+        TAtomic<bool> WriteFailed(false);
+        ParallelFor(WriteJobs.Num(),
+            [&](int32 Index)
+            {
+                if (WriteFailed.Load())
+                    return;
+                const FPlanWriteJob& Job = WriteJobs[Index];
+                TArray<uint8> Bytes;
+                Bytes.Append(reinterpret_cast<const uint8*>(Job.Content->data()), int32(Job.Content->size()));
+                if (!FFileHelper::SaveArrayToFile(Bytes, *Job.Path))
+                    WriteFailed = true;
+            },
+            EParallelForFlags::Unbalanced);
+        if (WriteFailed.Load())
+        {
+            OutError = TEXT("Cannot write the Blueprint plans under ") + Folder;
+            return false;
+        }
         // These writes serialize private plan snapshots only, without editor
         // callbacks. Revalidate the held sources as a batch before publishing
         // the index; reopening every source for every file was quadratic.
@@ -652,41 +897,87 @@ bool P4KadanPlanBlueprints(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Scanne
             return false;
         }
         RequirePublicationCurrent();
-        auto WidgetInputs = MakeShared<TMap<FString, FFile>>();
+        struct FWidgetInput
+        {
+            FFile File;
+            std::shared_ptr<const FWidgetGeneratedMemberFacts> Facts;
+            std::string FactsError;
+        };
+        auto WidgetInputs = MakeShared<TMap<FString, FWidgetInput>>();
+        TArray<FString> WidgetKeys;
         for (auto& Pair : Files)
         {
             const auto Planned = Plans.find(KadanUtf8(Pair.Key));
             if (Planned != Plans.end() && Planned->second.IndexEntry()["kind"].S() == "WidgetBlueprint")
-                WidgetInputs->Add(Pair.Key, MoveTemp(Pair.Value));
+            {
+                FWidgetInput Entry;
+                Entry.File = MoveTemp(Pair.Value);
+                WidgetInputs->Add(Pair.Key, MoveTemp(Entry));
+                WidgetKeys.Add(Pair.Key);
+            }
+        }
+        // Precompute immutable widget generated-member facts in parallel once rather than
+        // re-parsing each WidgetBlueprint package from scratch on every Preflight/BeginPlan call.
+        if (WidgetKeys.Num() > 0)
+        {
+            TArray<FWidgetInput*> WidgetPtrs;
+            TArray<std::string> WidgetUtf8;
+            WidgetPtrs.Reserve(WidgetKeys.Num());
+            WidgetUtf8.Reserve(WidgetKeys.Num());
+            for (const FString& Key : WidgetKeys)
+            {
+                WidgetPtrs.Add(&WidgetInputs->FindChecked(Key));
+                WidgetUtf8.Add(KadanUtf8(Key));
+            }
+            ParallelFor(WidgetPtrs.Num(),
+                [&](int32 Index)
+                {
+                    FWidgetInput& Item = *WidgetPtrs[Index];
+                    try
+                    {
+                        const auto Source = Item.File.Identities
+                            ? FBlueprintClassSource::ReadWithIdentities(
+                                  Item.File.Header, Item.File.Body, WidgetUtf8[Index], *Item.File.Identities)
+                            : FBlueprintClassSource::Read(Item.File.Header, Item.File.Body, WidgetUtf8[Index]);
+                        Item.Facts = std::make_shared<const FWidgetGeneratedMemberFacts>(
+                            FWidgetGeneratedMemberFacts::Read(Source, Item.File.Body));
+                    }
+                    catch (const std::exception& Why)
+                    {
+                        Item.FactsError = Why.what();
+                    }
+                },
+                EParallelForFlags::Unbalanced);
         }
         Out.ValidateWidgetSource = [WidgetInputs](
                                        const FString& Package, const TSharedPtr<FJsonObject>& Claim, FString& Error)
         {
-            const FFile* File = WidgetInputs->Find(Package);
-            if (!File && !Claim.IsValid())
+            const FWidgetInput* Item = WidgetInputs->Find(Package);
+            if (!Item && !Claim.IsValid())
                 return true; // An ordinary non-Widget source has no witness.
-            if (!File || !Claim.IsValid())
+            if (!Item || !Claim.IsValid())
             {
                 Error = TEXT("Replan this Widget Blueprint import; its original-source witness is missing.");
                 return false;
             }
             try
             {
-                File->RequireCurrent();
-                const auto Source = File->Identities
-                    ? FBlueprintClassSource::ReadWithIdentities(
-                          File->Header, File->Body, KadanUtf8(Package), *File->Identities)
-                    : FBlueprintClassSource::Read(File->Header, File->Body, KadanUtf8(Package));
-                const auto Facts = FWidgetGeneratedMemberFacts::Read(Source, File->Body);
+                Item->File.RequireCurrent();
+                if (!Item->Facts)
+                {
+                    Error = TEXT("widget generated-member source: ") +
+                        (Item->FactsError.empty() ? FString(TEXT("unavailable")) : KadanText(Item->FactsError));
+                    return false;
+                }
                 FString Json;
                 if (!FJsonSerializer::Serialize(Claim.ToSharedRef(), TJsonWriterFactory<TCHAR>::Create(&Json)) ||
-                    !Facts.Proof().Truth() || !Facts.MatchesClaim(J::Parse(KadanUtf8(Json))))
+                    !Item->Facts->Proof().Truth() || !Item->Facts->MatchesClaim(J::Parse(KadanUtf8(Json))))
                 {
                     Error = TEXT(
                         "Replan this Widget Blueprint import; its generated members differ from the original source.");
                     return false;
                 }
-                File->RequireCurrent();
+                Item->File.RequireCurrent();
                 return true;
             }
             catch (const std::exception& Why)
