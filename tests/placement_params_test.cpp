@@ -1924,6 +1924,40 @@ static void ShapeFillers()
     Crab.ComponentChain = {"KanitamaAIComponent", "TekiAIComponent", "CarrotAIComponent", "CarrotActorComponent",
         "ActorComponent", "Object"};
     Filled(Slot::AIDynamic, Crab, "CrystalComponent.CrystalParameters", "crystal_lives", "CrystalComponent", "");
+    // A trampoline: hidden-bud flag and the world places of its two TargetLocation components.
+    Context Trampoline;
+    Trampoline.ActorChain = {"GActor", "Actor", "Object"};
+    Trampoline.ComponentChain = {"TrampolineAIComponent", "ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
+    CHECK(Writable(Slot::AIStatic, Trampoline, Trampoline.ComponentChain));
+    CHECK(Writable(Slot::AIDynamic, Trampoline, Trampoline.ComponentChain));
+    Field Target1, Target2;
+    CHECK(FieldOf(Slot::AIStatic, Trampoline, "target_location", Target1) && Target1.Fill == "world_location" &&
+        Target1.FillClass == "SceneComponent" && Target1.FillName == "TargetLocation");
+    CHECK(FieldOf(Slot::AIStatic, Trampoline, "target_location_2", Target2) && Target2.Fill == "world_location" &&
+        Target2.FillClass == "SceneComponent" && Target2.FillName == "TargetLocation2");
+    {
+        Context BaseObj;
+        BaseObj.ActorChain = Trampoline.ActorChain;
+        BaseObj.ComponentChain = {"ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
+        Blob BaseBlob, B, Back;
+        std::vector<std::uint8_t> BaseBytes, Bytes, Again;
+        std::string Error;
+        CHECK(Fresh(Slot::AIStatic, BaseObj, RowVersion, BaseBlob) &&
+            Encode(Slot::AIStatic, BaseObj, BaseBlob, RowVersion, BaseBytes, Error));
+        CHECK(Fresh(Slot::AIStatic, Trampoline, RowVersion, B));
+        CHECK(Path(B, "TrampolineAIParameter.bHiddenTsubo") != nullptr);
+        Path(B, "TrampolineAIParameter.bHiddenTsubo")->Bits = 1;
+        Path(B, "target_location")->Words[0] = Value::FloatBits(-275.f);
+        Path(B, "target_location")->Words[1] = Value::FloatBits(-188.5f);
+        Path(B, "target_location")->Words[2] = Value::FloatBits(100.f);
+        Path(B, "target_location_2")->Words[0] = Value::FloatBits(-275.f);
+        Path(B, "target_location_2")->Words[1] = Value::FloatBits(137.5f);
+        Path(B, "target_location_2")->Words[2] = Value::FloatBits(98.f);
+        CHECK(Encode(Slot::AIStatic, Trampoline, B, RowVersion, Bytes, Error) && Bytes.size() == BaseBytes.size() + 28);
+        CHECK(Decode(Slot::AIStatic, Trampoline, Bytes, RowVersion, Back, Error) && Back.Exact() &&
+            Lines(Back) == Lines(B));
+        CHECK(Encode(Slot::AIStatic, Trampoline, Back, RowVersion, Again, Error) && Again == Bytes);
+    }
     // Nothing else holds these blobs back: each is written for a new placement.
     CHECK(Writable(Slot::AIStatic, Floor, Floor.ComponentChain));
     CHECK(Writable(Slot::AIStatic, Push, Push.ComponentChain));
