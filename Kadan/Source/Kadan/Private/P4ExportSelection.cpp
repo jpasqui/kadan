@@ -309,13 +309,6 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 {
                     const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Object);
                     const bool Equal = Compared.Comparison == EP4OriginalComparison::Equal;
-                    // A game asset the editor holds whole that differs from its import, edited before Kadan recorded
-                    // edits or by a script that did not tell the editor: recorded now, it ships whole like any other.
-                    if (Compared.Comparison == EP4OriginalComparison::Different)
-                    {
-                        P4RecordGameAssetEdit(Object);
-                        Replacement |= P4GameReplacementShips(Object);
-                    }
                     // A held asset can stay dirty after an edit is undone (a skeleton's socket).
                     const bool Dirty =
                         Object->GetOutermost()->IsDirty() && !(Equal && P4Kadan::HasWholeGameAssetRoute(Object));

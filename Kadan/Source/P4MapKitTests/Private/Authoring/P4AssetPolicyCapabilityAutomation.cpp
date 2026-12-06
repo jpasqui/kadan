@@ -52,7 +52,7 @@ bool FP4AssetPolicyCapabilityReasonsTest::RunTest(const FString&)
         Curve->ClearFlags(RF_Public | RF_Standalone);
         Package->SetDirtyFlag(false);
     };
-    TestTrue(TEXT("Creator content keeps its ordinary editor"), P4Kadan::GetAssetPolicy(Curve.Get()).AllowEdit);
+    TestFalse(TEXT("Creator content is not an original"), P4Kadan::GetAssetPolicy(Curve.Get()).Original);
     for (bool ReferenceOnly : {false, true})
     {
         if (!MarkOriginal(Curve.Get(), ReferenceOnly))
@@ -70,7 +70,6 @@ bool FP4AssetPolicyCapabilityReasonsTest::RunTest(const FString&)
         TestTrue(
             TEXT("Recovered original provenance is distinguished from stand-ins"), Policy.Original && !Policy.StandIn);
         TestEqual(TEXT("Reference-only status comes from its actual record"), Policy.ReferenceOnly, ReferenceOnly);
-        TestTrue(TEXT("Complete and incomplete originals can both be edited"), Policy.AllowEdit);
         TestFalse(TEXT("A recovered original is not described as unrecovered"),
             Policy.Reason.Contains(TEXT("not recovered")));
         const FP4ExportAvailability Export = P4ExportAssetAvailability(Curve.Get(), Mod);
@@ -87,12 +86,10 @@ bool FP4AssetPolicyCapabilityReasonsTest::RunTest(const FString&)
         TestEqual(TEXT("Capability readback preserves package flags"), Package->GetPackageFlags(), PackageFlags);
         for (const auto& Field : Flags)
             TestTrue(TEXT("Original engine property flags remain exact"), Field.Key->GetPropertyFlags() == Field.Value);
-        TestFalse(TEXT("No original package has an editor lock"), P4Kadan::IsLockedPackage(Package.Get()));
         const float PreviousValue = Curve->GetFloatValue(0.f);
         FCoreUObjectDelegates::ObjectsModifiedThisFrame.Reset();
         Curve->Modify();
         Curve->FloatCurve.UpdateOrAddKey(0.f, PreviousValue + 1.f);
-        P4Kadan::FlushReadOnlyGuards();
         TestEqual(TEXT("Script edits survive on complete and incomplete assets"), Curve->GetFloatValue(0.f),
             PreviousValue + 1.f);
     }
@@ -100,10 +97,9 @@ bool FP4AssetPolicyCapabilityReasonsTest::RunTest(const FString&)
     TStrongObjectPtr<UWorld> World(NewObject<UWorld>(WorldPackage.Get(), TEXT("World"), RF_Transient));
     TStrongObjectPtr<UPackage> TablePackage(CreatePackage(*(Root / TEXT("Table"))));
     TStrongObjectPtr<UDataTable> Table(NewObject<UDataTable>(TablePackage.Get(), TEXT("Table"), RF_Transient));
+    Table->RowStruct = FTableRowBase::StaticStruct();
     if (!MarkOriginal(World.Get(), false) || !MarkOriginal(Table.Get(), false))
         return false;
-    TestTrue(TEXT("Original map overlay editing stays admitted"), P4Kadan::GetAssetPolicy(World.Get()).AllowEdit);
-    TestTrue(TEXT("Supported original table editing stays admitted"), P4Kadan::GetAssetPolicy(Table.Get()).AllowEdit);
     TestTrue(TEXT("Map edits keep their dedicated export route"),
         P4ExportAssetAvailability(World.Get(), Mod).Route == EP4ExportAssetRoute::OriginalLevelChanges);
     TestTrue(TEXT("Table edits keep their dedicated export route"),
@@ -157,7 +153,6 @@ bool FP4EditedHeldGameTextureTest::RunTest(const FString&)
     Package->SetDirtyFlag(false);
 
     const P4Kadan::FAssetPolicy Policy = P4Kadan::GetAssetPolicy(Texture.Get());
-    TestTrue(TEXT("The game texture can be edited"), Policy.AllowEdit);
     TestFalse(TEXT("The editor holds all of it"), Policy.ReferenceOnly);
     TestTrue(TEXT("Its record says the editor holds it whole"), P4Kadan::HoldsWholeGameAsset(Record));
     TestTrue(TEXT("Export has a route for it"), P4Kadan::HasWholeGameAssetRoute(Texture.Get()));

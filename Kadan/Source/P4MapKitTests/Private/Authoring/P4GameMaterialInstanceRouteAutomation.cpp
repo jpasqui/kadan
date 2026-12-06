@@ -3,16 +3,19 @@
 #include "P4GameAssetFamilies.h"
 #include "P4GameReplacement.h"
 #include "P4KadanAssetPolicy.h"
+#include "P4MaterialInstanceComparison.h"
 #include "P4MaterialInstanceGameSettings.h"
 #include "P4MaterialInstancePermutation.h"
 #include "P4ModDescriptor.h"
 #include "P4NativeCustomCompilerBridge.h"
 #include "P4OriginalRecord.h"
 #include "P4TranslucentMaterialStaging.h"
+#include "Dom/JsonObject.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Serialization/JsonSerializer.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
@@ -81,12 +84,42 @@ bool FP4GameMaterialInstanceRoute::RunTest(const FString&)
     {
         return false;
     }
+    const FString RecipeMd5 = FString::ChrN(32, TEXT('a'));
+    auto Custody = MakeShared<FJsonObject>();
+    Custody->SetNumberField(TEXT("format"), 1);
+    Custody->SetStringField(TEXT("owner"), TEXT("p4mapkit-recovered-material-instance"));
+    Custody->SetStringField(TEXT("package"), Instance->GetOutermost()->GetName());
+    Custody->SetStringField(TEXT("class"), Instance->GetClass()->GetPathName());
+    Custody->SetStringField(TEXT("header_body_sha256"), FString::ChrN(64, TEXT('b')));
+    Custody->SetStringField(TEXT("recipe_md5"), RecipeMd5);
+    FString CustodyText;
+    FJsonSerializer::Serialize(Custody, TJsonWriterFactory<TCHAR>::Create(&CustodyText));
+    Instance->GetOutermost()->GetMetaData()->SetValue(Instance, TEXT("P4MaterialInstanceNativeSourceV1"), *CustodyText);
+    FString BaselineError;
+    const FString Baseline = P4MaterialInstanceComparisonState(Instance, BaselineError);
+    if (!TestFalse(TEXT("Synthetic instance baseline computed: ") + BaselineError, Baseline.IsEmpty()))
+        return false;
+    {
+        FP4OriginalRecord Record;
+        Record.Package = Instance->GetOutermost()->GetName();
+        Record.Class = Instance->GetClass()->GetPathName();
+        Record.Kind = TEXT("material-instance");
+        Record.ComparisonSchema = TEXT("material-instance-native-state-v1");
+        Record.ComparisonDigest = Baseline;
+        Record.SourceDigestKind = TEXT("material-instance-v2-md5");
+        Record.SourceDigest = RecipeMd5;
+        Record.Fidelity = TEXT("recovered");
+        Record.ReadOnly = true;
+        if (!TestTrue(TEXT("Synthetic game instance baseline record"), P4MarkOriginalAsset(Instance, Record, BaselineError)))
+            return false;
+    }
     TestTrue(TEXT("The synthetic instance reads as a recovered game instance"), IsRecoveredGameMaterialInstance(Instance));
     TestFalse(TEXT("An untouched game instance is not a replacement"), P4IsGameReplacement(Instance));
     const bool Enabled = GameAssetShipping(EGameAssetFamily::MaterialInstance) == EGameAssetShipping::WholePackage;
-    P4RecordGameMaterialInstanceEdit(Instance);
+    // A parameter-only edit needs no map of its own: it is exportable on either shader route.
+    Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Value")), 0.25f);
     FP4GameReplacement Replacement;
-    if (!TestEqual(TEXT("Edit intent admission follows the family row"), P4IsGameReplacement(Instance, &Replacement), Enabled) ||
+    if (!TestEqual(TEXT("Edit admission follows the family row"), P4IsGameReplacement(Instance, &Replacement), Enabled) ||
         !Enabled)
     {
         return true;
@@ -99,8 +132,6 @@ bool FP4GameMaterialInstanceRoute::RunTest(const FString&)
     Mod.Id = TEXT("mi.route");
     Mod.Name = TEXT("Route");
     Mod.Version = TEXT("1.0.0");
-    // A parameter-only edit needs no map of its own: it is exportable on either shader route.
-    Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Value")), 0.25f);
     TestFalse(TEXT("A parameter edit needs no own shader map"), P4MaterialInstanceNeedsOwnShaderMap(Instance));
     const FP4ExportAvailability Scalar = P4ExportAssetAvailability(Instance, Mod);
     TestTrue(TEXT("A parameter edit is exportable: ") + Scalar.Reason, Scalar.Route == EP4ExportAssetRoute::CreatorMaterialInstance);

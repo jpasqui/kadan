@@ -131,8 +131,7 @@ public:
             }
             TSharedPtr<SWidget> NameWidget, ValueWidget;
             Row->GetDefaultWidgets(NameWidget, ValueWidget);
-            const auto Editable = [WeakInstance]()
-            { return WeakInstance.IsValid() && P4Kadan::GetAssetPolicy(WeakInstance.Get()).AllowEdit; };
+            const auto Editable = [WeakInstance]() { return WeakInstance.IsValid(); };
             Row->CustomWidget()
                 .NameContent()[SNew(SHorizontalBox) +
                     SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SCheckBox)
@@ -405,7 +404,7 @@ FString P4MaterialInstanceComparisonTransport(const UMaterialInstanceConstant* I
 void UP4MaterialInstanceGameSettings::SetOverride(FName Property, bool Enabled)
 {
     auto* Instance = Cast<UMaterialInstanceConstant>(GetOuter());
-    if (!P4IsC4InstanceProperty(Property) || !Instance || !P4Kadan::GetAssetPolicy(Instance).AllowEdit)
+    if (!P4IsC4InstanceProperty(Property) || !Instance)
     {
         return;
     }
@@ -427,8 +426,7 @@ bool UP4MaterialInstanceGameSettings::CanEditChange(const FProperty* Property) c
 {
     const auto* Instance = Cast<UMaterialInstanceConstant>(GetOuter());
     return Property && P4IsC4InstanceProperty(Property->GetFName()) && Overrides.Contains(Property->GetFName()) &&
-        Instance && P4Kadan::GetAssetPolicy(const_cast<UMaterialInstanceConstant*>(Instance)).AllowEdit &&
-        Super::CanEditChange(Property);
+        Instance && Super::CanEditChange(Property);
 }
 void UP4MaterialInstanceGameSettings::PostEditChangeProperty(FPropertyChangedEvent& Event)
 {

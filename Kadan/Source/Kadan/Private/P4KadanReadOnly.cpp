@@ -1,47 +1,24 @@
 #include "P4KadanReadOnly.h"
 #include "P4GamePaths.h"
-#include "Misc/App.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4CreatorMaterialFactories.h"
 #include "P4GameReplacement.h"
-#include "DesktopPlatformModule.h"
-#include "IDesktopPlatform.h"
-#include "Framework/Application/SlateApplication.h"
-#include "Engine/Texture2D.h"
-#include "ToolMenuSection.h"
-#include "ToolMenuEntry.h"
 #include "AssetToolsModule.h"
+#include "ContentBrowserModule.h"
+#include "DesktopPlatformModule.h"
+#include "EditorStyleSet.h"
+#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "IAssetTools.h"
 #include "IAssetTypeActions.h"
-#include "AssetTypeActions_Base.h"
-#include "AssetTypeCategories.h"
-#include "Containers/Ticker.h"
-#include "Subsystems/AssetEditorSubsystem.h"
-#include "Editor.h"
-#include "Engine/Blueprint.h"
-#include "Engine/Texture.h"
-#include "EditorStyleSet.h"
-#include "EdGraph/EdGraph.h"
-#include "Framework/Commands/InputBindingManager.h"
-#include "Framework/Commands/UICommandList.h"
-#include "Framework/Docking/TabManager.h"
-#include "Framework/MultiBox/MultiBoxBuilder.h"
-#include "GraphEditor.h"
-#include "IDetailsView.h"
-#include "Materials/Material.h"
+#include "IDesktopPlatform.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 #include "Modules/ModuleManager.h"
-#include "PropertyEditorModule.h"
-#include "Toolkits/AssetEditorToolkit.h"
-#include "Widgets/Docking/SDockTab.h"
-#include "Widgets/Input/SComboBox.h"
-#include "Widgets/Layout/SBox.h"
-#include "Widgets/SOverlay.h"
-#include "Widgets/Images/SImage.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/Text/STextBlock.h"
-#include "ContentBrowserModule.h"
-#include "Widgets/SNullWidget.h"
+#include "ToolMenuEntry.h"
+#include "ToolMenuSection.h"
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include "Windows/WindowsHWrapper.h"
@@ -52,137 +29,8 @@ namespace P4Kadan
 {
 namespace
 {
-const FName ReferenceTab(TEXT("Kadan_ReadOnlyReference"));
-
-// A new toolkit owns read-only widgets. It does not alter graph bEditable flags,
-// package dirty flags, properties or the caller's previously registered editor.
-class FReferenceEditor final : public FAssetEditorToolkit
-{
-public:
-    void Open(UObject* Asset, TSharedPtr<IToolkitHost> Host)
-    {
-        Object = Asset;
-        FDetailsViewArgs Args;
-        Args.bUpdatesFromSelection = false;
-        Args.bLockable = false;
-        Details = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor").CreateDetailView(Args);
-        Details->SetDisableCustomDetailLayouts(!Asset->IsA<UMaterialInterface>());
-        Details->SetIsPropertyEditingEnabledDelegate(FIsPropertyEditingEnabled::CreateLambda([]() { return false; }));
-        Details->SetObject(Asset);
-        if (UBlueprint* Blueprint = Cast<UBlueprint>(Asset))
-        {
-            TArray<UEdGraph*> Found;
-            Blueprint->GetAllGraphs(Found);
-            for (UEdGraph* Graph : Found)
-                if (Graph)
-                    Graphs.Add(MakeShared<TWeakObjectPtr<UEdGraph>>(Graph));
-            if (Graphs.Num())
-                Selected = Graphs[0];
-        }
-        const auto Layout =
-            FTabManager::NewLayout(TEXT("KadanReference_v1"))
-                ->AddArea(FTabManager::NewPrimaryArea()
-                        ->SetOrientation(Orient_Vertical)
-                        ->Split(
-                            FTabManager::NewStack()->AddTab(ReferenceTab, ETabState::OpenedTab)->SetHideTabWell(true)));
-        InitAssetEditor(Host.IsValid() ? EToolkitMode::WorldCentric : EToolkitMode::Standalone, Host,
-            FName(TEXT("KadanReference")), Layout, false, false, Asset);
-        // InitAssetEditor installs common Save and Save As commands even without a menu.
-        // Slate treats an unmapped command as executable. Retain an explicit denied
-        // action so keyboard and menu routing cannot inherit or enable that command.
-        for (const TCHAR* Name : {TEXT("SaveAsset"), TEXT("SaveAssetAs"), TEXT("ReimportAsset")})
-        {
-            const auto Command = FInputBindingManager::Get().FindCommandInContext(TEXT("AssetEditor"), Name);
-            if (Command)
-            {
-                GetToolkitCommands()->UnmapAction(Command);
-                GetToolkitCommands()->MapAction(Command, FExecuteAction::CreateLambda([]() {}),
-                    FCanExecuteAction::CreateLambda([]() { return false; }));
-            }
-        }
-    }
-    virtual FName GetToolkitFName() const override { return TEXT("KadanReference"); }
-    virtual FText GetBaseToolkitName() const override { return FText::FromString(TEXT("Read-only game reference")); }
-    virtual FString GetWorldCentricTabPrefix() const override { return TEXT("Game reference "); }
-    virtual FLinearColor GetWorldCentricTabColorScale() const override { return FLinearColor(0.3f, 0.5f, 0.65f); }
-    virtual void RegisterTabSpawners(const TSharedRef<FTabManager>& Manager) override
-    {
-        FAssetEditorToolkit::RegisterTabSpawners(Manager);
-        Manager->RegisterTabSpawner(ReferenceTab, FOnSpawnTab::CreateSP(this, &FReferenceEditor::Spawn))
-            .SetDisplayName(GetBaseToolkitName());
-    }
-    virtual void UnregisterTabSpawners(const TSharedRef<FTabManager>& Manager) override
-    {
-        Manager->UnregisterTabSpawner(ReferenceTab);
-        FAssetEditorToolkit::UnregisterTabSpawners(Manager);
-    }
-
-private:
-    TWeakObjectPtr<UObject> Object;
-    TSharedPtr<IDetailsView> Details;
-    TArray<TSharedPtr<TWeakObjectPtr<UEdGraph>>> Graphs;
-    TSharedPtr<TWeakObjectPtr<UEdGraph>> Selected;
-    TSharedPtr<SBox> GraphPane;
-    void RefreshGraph()
-    {
-        if (!GraphPane)
-            return;
-        UEdGraph* Graph = Selected ? Selected->Get() : nullptr;
-        if (Graph)
-            GraphPane->SetContent(SNew(SGraphEditor).GraphToEdit(Graph).IsEditable(false).DisplayAsReadOnly(true));
-        else
-            GraphPane->SetContent(
-                SNew(STextBlock).Text(FText::FromString(TEXT("This asset has no Blueprint graphs."))));
-    }
-    TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
-    {
-        TSharedRef<SDockTab> Tab = SNew(SDockTab)
-        [SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(8)
-            [SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
-            {
-                const FAssetPolicy Policy = GetAssetPolicy(Object.Get());
-                const FString Reason = Policy.Reason.IsEmpty() ? FString(TEXT("This game asset is a read-only reference.")) : Policy.Reason;
-                return FText::FromString(Policy.PreviewNotice.IsEmpty() ? Reason : Reason + TEXT(" ") + Policy.PreviewNotice);
-            })]
-            + SVerticalBox::Slot().FillHeight(1)
-            [SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(Graphs.Num() ? 0.35f : 1.f)[Details.ToSharedRef()]
-                + SHorizontalBox::Slot().FillWidth(0.65f)
-                [SNew(SVerticalBox).Visibility(Graphs.Num() ? EVisibility::Visible : EVisibility::Collapsed)
-                    + SVerticalBox::Slot().AutoHeight().Padding(4)
-                    [SNew(SComboBox<TSharedPtr<TWeakObjectPtr<UEdGraph>>>).OptionsSource(&Graphs).InitiallySelectedItem(Selected)
-                        .OnGenerateWidget_Lambda([](TSharedPtr<TWeakObjectPtr<UEdGraph>> Item)
-                        { return SNew(STextBlock).Text(FText::FromString(Item && Item->IsValid() ? Item->Get()->GetName() : TEXT("Graph unavailable"))); })
-                        .OnSelectionChanged_Lambda([this](TSharedPtr<TWeakObjectPtr<UEdGraph>> Item, ESelectInfo::Type) { Selected = Item; RefreshGraph(); })
-                        [SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(Selected && Selected->IsValid() ? Selected->Get()->GetName() : TEXT("Choose a graph")); })]]
-                    + SVerticalBox::Slot().FillHeight(1)[SAssignNew(GraphPane, SBox)]]]];
-        RefreshGraph();
-        return Tab;
-    }
-};
-TArray<TWeakPtr<FReferenceEditor>> ReferenceEditors;
-
-bool Protected(UObject* Asset)
-{
-    return Asset && (IsLockedObject(Asset) || !GetAssetPolicy(Asset).AllowEdit);
-}
-TArray<UObject*> Creators(const TArray<UObject*>& Objects)
-{
-    TArray<UObject*> Out;
-    for (UObject* Object : Objects)
-        if (!Protected(Object))
-            Out.Add(Object);
-    return Out;
-}
-bool HasProtected(const TArray<UObject*>& Objects)
-{
-    for (UObject* Object : Objects)
-        if (Protected(Object))
-            return true;
-    return false;
-}
 using FWeakAssets = TArray<TWeakObjectPtr<UObject>>;
+
 FWeakAssets WeakAssets(const TArray<UObject*>& Objects)
 {
     FWeakAssets Out;
@@ -191,14 +39,7 @@ FWeakAssets WeakAssets(const TArray<UObject*>& Objects)
             Out.Add(Object);
     return Out;
 }
-FWeakAssets ProtectedAssets(const TArray<UObject*>& Objects)
-{
-    FWeakAssets Out;
-    for (UObject* Object : Objects)
-        if (Protected(Object))
-            Out.Add(Object);
-    return Out;
-}
+
 TArray<UObject*> LiveAssets(const FWeakAssets& Objects)
 {
     TArray<UObject*> Out;
@@ -208,34 +49,30 @@ TArray<UObject*> LiveAssets(const FWeakAssets& Objects)
     return Out;
 }
 
-TArray<TWeakObjectPtr<UObject>> MaterialParents(const TArray<UObject*>& Objects)
+FWeakAssets MaterialParents(const TArray<UObject*>& Objects)
 {
-    TArray<TWeakObjectPtr<UObject>> Out;
+    FWeakAssets Out;
     for (UObject* Object : Objects)
-        if (IsValid(Object) && Object->IsA<UMaterialInterface>())
-            if (!GetAssetPolicy(Object).StandIn)
-                Out.Add(Object);
+        if (IsValid(Object) && Object->IsA<UMaterialInterface>() && !GetAssetPolicy(Object).StandIn)
+            Out.Add(Object);
     return Out;
 }
-TArray<TWeakObjectPtr<UObject>> MaterialTextures(const TArray<UObject*>& Objects)
+
+FWeakAssets MaterialTextures(const TArray<UObject*>& Objects)
 {
-    TArray<TWeakObjectPtr<UObject>> Out;
+    FWeakAssets Out;
     for (UObject* Object : Objects)
-        if (IsValid(Object) && Object->IsA<UTexture>())
-            if (!GetAssetPolicy(Object).StandIn)
-                Out.Add(Object);
+        if (IsValid(Object) && Object->IsA<UTexture>() && !GetAssetPolicy(Object).StandIn)
+            Out.Add(Object);
     return Out;
 }
-FUIAction CreatorMaterialAction(const TArray<TWeakObjectPtr<UObject>>& Textures)
+
+FUIAction CreatorMaterialAction(const FWeakAssets& Textures)
 {
     return FUIAction(FExecuteAction::CreateLambda(
                          [Textures]()
                          {
-                             TArray<UObject*> Existing;
-                             for (const auto& Texture : Textures)
-                                 if (Texture.IsValid())
-                                     Existing.Add(Texture.Get());
-                             P4CreateCreatorMaterials(Existing);
+                             P4CreateCreatorMaterials(LiveAssets(Textures));
                          }),
         FCanExecuteAction::CreateLambda(
             [Textures]()
@@ -246,16 +83,13 @@ FUIAction CreatorMaterialAction(const TArray<TWeakObjectPtr<UObject>>& Textures)
                 return false;
             }));
 }
-FUIAction CreatorInstanceAction(const TArray<TWeakObjectPtr<UObject>>& Parents)
+
+FUIAction CreatorInstanceAction(const FWeakAssets& Parents)
 {
     return FUIAction(FExecuteAction::CreateLambda(
                          [Parents]()
                          {
-                             TArray<UObject*> Existing;
-                             for (const auto& Parent : Parents)
-                                 if (Parent.IsValid())
-                                     Existing.Add(Parent.Get());
-                             P4CreateCreatorMaterialInstances(Existing);
+                             P4CreateCreatorMaterialInstances(LiveAssets(Parents));
                          }),
         FCanExecuteAction::CreateLambda(
             [Parents]()
@@ -265,17 +99,6 @@ FUIAction CreatorInstanceAction(const TArray<TWeakObjectPtr<UObject>>& Parents)
                         return true;
                 return false;
             }));
-}
-void References(const TArray<UObject*>& Objects, TSharedPtr<IToolkitHost> Host)
-{
-    for (const auto& Identity : WeakAssets(Objects))
-        if (UObject* Object = Identity.Get())
-            if (Protected(Object))
-            {
-                const auto Editor = MakeShared<FReferenceEditor>();
-                ReferenceEditors.Add(Editor);
-                Editor->Open(Object, Host);
-            }
 }
 
 // The program file an object's code is in, from its table of virtual functions. Null when it is not loaded.
@@ -291,33 +114,24 @@ void* CodeOf(const void* Object)
     return nullptr;
 }
 
-// Preserve every interface method rather than replacing stock creator behavior with
-// FAssetTypeActions_Base defaults. Only protected object activation/actions are routed.
-class FReferenceActions final : public IAssetTypeActions
+// Wraps material/texture AssetTypeActions to route "Create Material" and "Create Material Instance"
+// through Kadan's owned factories and show PreviewDescription on approximate game material previews.
+class FMaterialAssetActions final : public IAssetTypeActions
 {
 public:
-    explicit FReferenceActions(TSharedRef<IAssetTypeActions> InPrevious)
+    explicit FMaterialAssetActions(TSharedRef<IAssetTypeActions> InPrevious)
         : Previous(InPrevious), Code(CodeOf(&InPrevious.Get()))
     {}
     TSharedRef<IAssetTypeActions> Previous;
-    // The program file the wrapped actions' code is in. A module unloaded during the session takes it away.
     void* Code;
     virtual FText GetName() const override { return Previous->GetName(); }
     virtual UClass* GetSupportedClass() const override { return Previous->GetSupportedClass(); }
     virtual FColor GetTypeColor() const override { return Previous->GetTypeColor(); }
-    virtual bool HasActions(const TArray<UObject*>& Objects) const override
-    {
-        return HasProtected(Objects) || Previous->HasActions(Objects);
-    }
+    virtual bool HasActions(const TArray<UObject*>& Objects) const override { return Previous->HasActions(Objects); }
     virtual void GetActions(const TArray<UObject*>& Objects, FMenuBuilder& Menu) override
     {
         const FWeakAssets Selected = WeakAssets(Objects);
-        // A game asset's own actions are left out. Its read-only reference is in every asset's menu.
-        const TArray<UObject*> Own = Creators(Objects);
-        if (Own.Num())
-            Previous->GetActions(Own, Menu);
-        // UE4.26's material actions have no legacy entries. Keep its familiar creation
-        // action, using the actual owned constructor rather than an unobserved stock factory.
+        Previous->GetActions(Objects, Menu);
         const TArray<UObject*> Surviving = LiveAssets(Selected);
         const auto Parents = MaterialParents(Surviving);
         if (Parents.Num())
@@ -333,17 +147,11 @@ public:
     virtual void GetActions(const TArray<UObject*>& Objects, FToolMenuSection& Section) override
     {
         const FWeakAssets Selected = WeakAssets(Objects);
-        // Generic Edit still uses OpenAssetEditor. A protected object's type-specific
-        // mutating actions are not copied into a tool-menu section.
-        const TArray<UObject*> Own = Creators(Objects);
-        if (Own.Num())
-            Previous->GetActions(Own, Section);
+        Previous->GetActions(Objects, Section);
         const TArray<UObject*> Surviving = LiveAssets(Selected);
         const auto Parents = MaterialParents(Surviving);
         if (Parents.Num())
         {
-            // Exact native entry name from FAssetTypeActions_MaterialInterface. Keep
-            // Find Parent and any other actions registered by the previous implementation.
             if (FToolMenuEntry* Entry = Section.FindEntry(TEXT("Material_NewMIC")))
                 *Entry = FToolMenuEntry::InitMenuEntry(TEXT("Material_NewMIC"),
                     FText::FromString(TEXT("Create Material Instance")),
@@ -358,8 +166,6 @@ public:
         const auto Textures = MaterialTextures(Surviving);
         if (Textures.Num())
         {
-            // Replace only the native texture-to-material constructor action. Conversion
-            // and other stock texture actions keep their existing behavior.
             if (FToolMenuEntry* Entry = Section.FindEntry(TEXT("Texture_CreateMaterial")))
                 *Entry = FToolMenuEntry::InitMenuEntry(TEXT("Texture_CreateMaterial"),
                     FText::FromString(TEXT("Create Material")),
@@ -375,64 +181,28 @@ public:
     virtual void OpenAssetEditor(
         const TArray<UObject*>& Objects, TSharedPtr<IToolkitHost> Host = TSharedPtr<IToolkitHost>()) override
     {
-        // Stock World actions can unload and collect the input UWorld while opening the same map.
-        // Classify references before dispatch, then resolve weak identities instead of inspecting
-        // the old raw input array. Holding that world strongly would obstruct native map teardown.
-        const FWeakAssets Game = ProtectedAssets(Objects);
-        TArray<UObject*> Stock = Creators(Objects);
-        if (Stock.Num())
-            Previous->OpenAssetEditor(Stock, Host);
-        References(LiveAssets(Game), Host);
+        Previous->OpenAssetEditor(Objects, Host);
     }
     virtual void AssetsActivated(const TArray<UObject*>& Objects, EAssetTypeActivationMethod::Type Type) override
     {
-        const FWeakAssets Game = ProtectedAssets(Objects);
-        if (Game.Num())
-        {
-            const TArray<UObject*> Own = Creators(Objects);
-            if (Own.Num())
-                Previous->AssetsActivated(Own, Type);
-            References(LiveAssets(Game), nullptr);
-        }
-        else
-            Previous->AssetsActivated(Objects, Type);
+        Previous->AssetsActivated(Objects, Type);
     }
     virtual bool AssetsActivatedOverride(
         const TArray<UObject*>& Objects, EAssetTypeActivationMethod::Type Type) override
     {
-        const FWeakAssets Game = ProtectedAssets(Objects);
-        if (!Game.Num())
-            return Previous->AssetsActivatedOverride(Objects, Type);
-        const FWeakAssets Stock = WeakAssets(Creators(Objects));
-        const TArray<UObject*> Own = LiveAssets(Stock);
-        if (Own.Num() && !Previous->AssetsActivatedOverride(Own, Type))
-        {
-            const TArray<UObject*> Remaining = LiveAssets(Stock);
-            if (Remaining.Num())
-                Previous->AssetsActivated(Remaining, Type);
-        }
-        References(LiveAssets(Game), nullptr);
-        return true;
+        return Previous->AssetsActivatedOverride(Objects, Type);
     }
     virtual TArray<FAssetData> GetValidAssetsForPreviewOrEdit(TArrayView<const FAssetData> Data, bool Preview) override
     {
-        auto Valid = Previous->GetValidAssetsForPreviewOrEdit(Data, Preview);
-        if (!Preview)
-            Valid.RemoveAll([](const FAssetData& Asset) { return Protected(Asset.GetAsset()); });
-        return Valid;
+        return Previous->GetValidAssetsForPreviewOrEdit(Data, Preview);
     }
     virtual bool CanFilter() override { return Previous->CanFilter(); }
     virtual bool CanLocalize() const override { return Previous->CanLocalize(); }
     virtual bool CanMerge() const override { return Previous->CanMerge(); }
-    virtual void Merge(UObject* Object) override
-    {
-        if (!Protected(Object))
-            Previous->Merge(Object);
-    }
+    virtual void Merge(UObject* Object) override { Previous->Merge(Object); }
     virtual void Merge(UObject* Base, UObject* Remote, UObject* Local, const FOnMergeResolved& Done) override
     {
-        if (!Protected(Local))
-            Previous->Merge(Base, Remote, Local, Done);
+        Previous->Merge(Base, Remote, Local, Done);
     }
     virtual uint32 GetCategories() override { return Previous->GetCategories(); }
     virtual FString GetObjectDisplayName(UObject* Object) const override
@@ -460,7 +230,6 @@ public:
     }
     virtual FText GetAssetDescription(const FAssetData& Data) const override
     {
-        // The browser's tooltip says when the editor draws a game material only approximately.
         const FText Stock = Previous->GetAssetDescription(Data);
         UObject* Asset = Data.IsAssetLoaded() ? Data.GetAsset() : nullptr;
         return Asset ? PreviewDescription(Asset, Stock) : Stock;
@@ -482,22 +251,9 @@ public:
     virtual void SetSupported(bool Value) override { Previous->SetSupported(Value); }
     virtual bool IsSupported() const override { return Previous->IsSupported(); }
 };
-TArray<TSharedPtr<FReferenceActions>> Routed;
-FDelegateHandle ModulesChanged, OpenedInEditor, LockMarks, MenuExtender;
 
-// Classes that have no asset actions of their own (the Wwise types without their editor module, the game's
-// own asset classes) get these, so that they too have the lock mark and open as a read-only reference.
-// Creators' assets of such a class open in the editor's plain property editor, as before.
-class FPlainActions final : public FAssetTypeActions_Base
-{
-public:
-    virtual FText GetName() const override { return FText::FromString(TEXT("Asset")); }
-    virtual FColor GetTypeColor() const override { return FColor(127, 127, 127); }
-    virtual UClass* GetSupportedClass() const override { return UObject::StaticClass(); }
-    virtual uint32 GetCategories() override { return EAssetTypeCategories::Misc; }
-    virtual bool CanFilter() override { return false; }
-};
-TSharedPtr<IAssetTypeActions> Plain;
+TArray<TSharedPtr<FMaterialAssetActions>> Routed;
+FDelegateHandle ModulesChanged, MenuExtender;
 
 bool IsRouted(const TSharedPtr<IAssetTypeActions>& Action)
 {
@@ -507,13 +263,7 @@ bool IsRouted(const TSharedPtr<IAssetTypeActions>& Action)
     return false;
 }
 
-// The engine's own asset types' actions are routed, and those registered later for them. Another
-// module's actions for its own types are left as they are: some modules cast what the asset tools give
-// back for their type to their own class (Niagara's script factory does), so a stand-in in their place
-// breaks them. Those types are locked by the other routes: the editor refuses to open a locked asset's
-// editor, an editor opened past that is closed for the reference, and the Content Browser's own menu
-// gives the reference.
-void RouteAll()
+void RouteMaterialAndTextureActions()
 {
     if (!FModuleManager::Get().IsModuleLoaded("AssetTools"))
         return;
@@ -523,21 +273,18 @@ void RouteAll()
     for (const auto& Weak : Existing)
     {
         const auto Action = Weak.Pin();
-        if (!Action || IsRouted(Action) || !Action->GetSupportedClass())
+        UClass* Supported = Action ? Action->GetSupportedClass() : nullptr;
+        if (!Action || IsRouted(Action) || !Supported)
             continue;
-        const FString Module = Action->GetSupportedClass()->GetOutermost()->GetName();
-        if (Module != TEXT("/Script/Engine") && Module != TEXT("/Script/CoreUObject") &&
-            Module != TEXT("/Script/UMG") && Module != TEXT("/Script/UMGEditor"))
+        if (!Supported->IsChildOf(UMaterialInterface::StaticClass()) && !Supported->IsChildOf(UTexture::StaticClass()))
             continue;
-        auto Wrapper = MakeShared<FReferenceActions>(Action.ToSharedRef());
+        auto Wrapper = MakeShared<FMaterialAssetActions>(Action.ToSharedRef());
         Tools.UnregisterAssetTypeActions(Action.ToSharedRef());
         Tools.RegisterAssetTypeActions(Wrapper);
         Routed.Add(Wrapper);
     }
 }
 
-// A module unloaded during the session has taken its code away. Its actions are taken out of the list and
-// never released: releasing them would run code that is gone.
 void ForgetUnloaded()
 {
     if (!FModuleManager::Get().IsModuleLoaded("AssetTools"))
@@ -545,36 +292,13 @@ void ForgetUnloaded()
     IAssetTools& Tools = FModuleManager::GetModuleChecked<FAssetToolsModule>("AssetTools").Get();
     for (int32 Index = Routed.Num() - 1; Index >= 0; --Index)
     {
-        const TSharedPtr<FReferenceActions> Wrapper = Routed[Index];
+        const TSharedPtr<FMaterialAssetActions> Wrapper = Routed[Index];
         if (!Wrapper->Code || CodeOf(&Wrapper->Previous.Get()) == Wrapper->Code)
             continue;
         Tools.UnregisterAssetTypeActions(Wrapper.ToSharedRef());
         new TSharedRef<IAssetTypeActions>(Wrapper->Previous);
         Routed.RemoveAt(Index);
     }
-}
-
-// The lock mark on a locked asset's tile in the Content Browser, whatever its type. Read from the list of
-// locked packages, so that no asset is loaded to draw a tile.
-TSharedRef<SWidget> LockIcon(const FAssetData& Data)
-{
-    if (!IsLockedPackageName(Data.PackageName))
-        return SNullWidget::NullWidget;
-    return SNew(SImage).Image(FEditorStyle::GetBrush(TEXT("PropertyWindow.Locked")));
-}
-TSharedRef<SWidget> LockTip(const FAssetData& Data)
-{
-    if (!IsLockedPackageName(Data.PackageName))
-        return SNullWidget::NullWidget;
-    FString Reason = TEXT(
-        "This game asset is a read-only reference. Import your own source file to replace supported asset data.");
-    if (UObject* Asset = Data.IsAssetLoaded() ? Data.GetAsset() : nullptr)
-    {
-        const FAssetPolicy Policy = GetAssetPolicy(Asset);
-        if (!Policy.Reason.IsEmpty())
-            Reason = Policy.Reason;
-    }
-    return SNew(STextBlock).Text(FText::FromString(Reason));
 }
 
 // "Replace with my own file" on one of the game's textures or static meshes (K9): the person's image or FBX
@@ -623,16 +347,9 @@ void ReplaceWithOwnFile(const FSoftObjectPath& Path)
                       " is now your own mesh at the game's path. Its shape and collision come from your file. Save it, and export ships it in place of the game's.")));
 }
 
-// The read-only reference, from the Content Browser's menu of any locked asset, and the replacement of a game
-// texture or static mesh with the person's own file.
-TSharedRef<FExtender> ReferenceMenu(const TArray<FAssetData>& Selected)
+TSharedRef<FExtender> ReplaceMenu(const TArray<FAssetData>& Selected)
 {
     TSharedRef<FExtender> Extender = MakeShared<FExtender>();
-    TArray<FSoftObjectPath> Locked;
-    for (const FAssetData& Data : Selected)
-        if (IsLockedPackageName(Data.PackageName))
-            Locked.Add(Data.ToSoftObjectPath());
-    // Offered on one selected texture or static mesh at a game path. Whether it can be replaced is checked when chosen.
     if (Selected.Num() == 1 &&
         (Selected[0].AssetClass == FName(TEXT("Texture2D")) || Selected[0].AssetClass == FName(TEXT("StaticMesh"))))
     {
@@ -652,82 +369,17 @@ TSharedRef<FExtender> ReferenceMenu(const TArray<FAssetData>& Selected)
                     }));
         }
     }
-    if (!Locked.Num())
-        return Extender;
-    Extender->AddMenuExtension(TEXT("GetAssetActions"), EExtensionHook::First, nullptr,
-        FMenuExtensionDelegate::CreateLambda(
-            [Locked](FMenuBuilder& Menu)
-            {
-                Menu.AddMenuEntry(FText::FromString(TEXT("Open read-only reference")),
-                    FText::FromString(TEXT("Shows the game asset without letting it change.")),
-                    FSlateIcon(FEditorStyle::GetStyleSetName(), TEXT("PropertyWindow.Locked")),
-                    FUIAction(FExecuteAction::CreateLambda(
-                        [Locked]()
-                        {
-                            TArray<UObject*> Objects;
-                            for (const FSoftObjectPath& Path : Locked)
-                                if (UObject* Object = Path.TryLoad())
-                                    Objects.Add(Object);
-                            References(Objects, nullptr);
-                        })));
-            }));
     return Extender;
-}
-
-// An editor opened for a locked asset some other way than through its actions is closed, and the
-// read-only reference opens in its place.
-void Reroute(UObject* Asset, IAssetEditorInstance* Editor)
-{
-    if (!Asset || !Editor || !Protected(Asset))
-        return;
-    const FName Name = Editor->GetEditorName();
-    if (Name == FName(TEXT("KadanReference")))
-        return;
-    const TWeakObjectPtr<UObject> Weak(Asset);
-    FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
-        [Weak](float)
-        {
-            UObject* Locked = Weak.Get();
-            auto* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
-            if (!Locked || !Editors)
-                return false;
-            bool Closed = false;
-            for (IAssetEditorInstance* Open : Editors->FindEditorsForAsset(Locked))
-            {
-                const FName Kind = Open->GetEditorName();
-                if (Kind != FName(TEXT("KadanReference")))
-                {
-                    Open->CloseWindow();
-                    Closed = true;
-                }
-            }
-            Locked = Weak.Get();
-            if (Closed && Locked && !Editors->FindEditorForAsset(Locked, false))
-                References({Locked}, nullptr);
-            return false;
-        }));
 }
 } //namespace
 
-TSharedRef<SWidget> LockMark(const FAssetData& Data)
-{
-    return LockIcon(Data);
-}
-
 void InitializeAssetActions()
 {
-    if (Routed.Num() || IsRunningCommandlet() || !IsInGameThread() || !FApp::CanEverRender())
+    if (Routed.Num() || MenuExtender.IsValid() || IsRunningCommandlet() || !IsInGameThread() || !FApp::CanEverRender())
         return;
-    FModuleManager::LoadModuleChecked<IModuleInterface>("UMGEditor");
-    IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
-    Plain = MakeShared<FPlainActions>();
-    Tools.RegisterAssetTypeActions(Plain.ToSharedRef());
-    RouteAll();
+    RouteMaterialAndTextureActions();
     FContentBrowserModule& Browser = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
-    LockMarks = Browser.AddAssetViewExtraStateGenerator(
-        FAssetViewExtraStateGenerator(FOnGenerateAssetViewExtraStateIndicators::CreateStatic(&LockIcon),
-            FOnGenerateAssetViewExtraStateIndicators::CreateStatic(&LockTip)));
-    auto Extender = FContentBrowserMenuExtender_SelectedAssets::CreateStatic(&ReferenceMenu);
+    auto Extender = FContentBrowserMenuExtender_SelectedAssets::CreateStatic(&ReplaceMenu);
     MenuExtender = Extender.GetHandle();
     Browser.GetAllAssetViewContextMenuExtenders().Add(Extender);
     ModulesChanged = FModuleManager::Get().OnModulesChanged().AddLambda(
@@ -736,12 +388,10 @@ void InitializeAssetActions()
             if (Reason == EModuleChangeReason::ModuleUnloaded)
                 ForgetUnloaded();
             else if (Reason == EModuleChangeReason::ModuleLoaded)
-                RouteAll();
+                RouteMaterialAndTextureActions();
         });
-    if (GEditor)
-        if (auto* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
-            OpenedInEditor = Editors->OnAssetOpenedInEditor().AddStatic(&Reroute);
 }
+
 void ShutdownAssetActions()
 {
     FModuleManager::Get().OnModulesChanged().Remove(ModulesChanged);
@@ -749,22 +399,12 @@ void ShutdownAssetActions()
     {
         FContentBrowserModule& Browser = FModuleManager::GetModuleChecked<FContentBrowserModule>(
             TEXT("ContentBrowser"));
-        Browser.RemoveAssetViewExtraStateGenerator(LockMarks);
         const FDelegateHandle Handle = MenuExtender;
         Browser.GetAllAssetViewContextMenuExtenders().RemoveAll(
             [Handle](const FContentBrowserMenuExtender_SelectedAssets& One) { return One.GetHandle() == Handle; });
     }
-    if (GEditor)
-        if (auto* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
-            Editors->OnAssetOpenedInEditor().Remove(OpenedInEditor);
-    LockMarks.Reset();
     MenuExtender.Reset();
     ModulesChanged.Reset();
-    OpenedInEditor.Reset();
-    for (const auto& Weak : ReferenceEditors)
-        if (const auto Editor = Weak.Pin())
-            Editor->CloseWindow();
-    ReferenceEditors.Empty();
     if (FModuleManager::Get().IsModuleLoaded("AssetTools"))
     {
         IAssetTools& Tools = FModuleManager::GetModuleChecked<FAssetToolsModule>("AssetTools").Get();
@@ -773,17 +413,13 @@ void ShutdownAssetActions()
             const auto Current = Tools.GetAssetTypeActionsForClass(Wrapper->GetSupportedClass()).Pin();
             Tools.UnregisterAssetTypeActions(Wrapper.ToSharedRef());
             Tools.RegisterAssetTypeActions(Wrapper->Previous);
-            // A later action registration must retain its priority after restoration.
             if (Current && Current != Wrapper)
             {
                 Tools.UnregisterAssetTypeActions(Current.ToSharedRef());
                 Tools.RegisterAssetTypeActions(Current.ToSharedRef());
             }
         }
-        if (Plain)
-            Tools.UnregisterAssetTypeActions(Plain.ToSharedRef());
     }
     Routed.Empty();
-    Plain.Reset();
 }
 } //namespace P4Kadan

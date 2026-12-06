@@ -15,8 +15,6 @@
 #include "P4StockTags.h"
 #include "P4GameNativeTails.h"
 #include "P4KadanSaveMod.h"
-#include "P4KadanGameContent.h"
-#include "P4MaterialInstanceCopyContent.h"
 #include "P4MaterialInstancePermutation.h"
 #include "P4GameReplacement.h"
 #include "P4GameMaterialInstanceExport.h"
@@ -154,8 +152,7 @@ bool PackagesNamed(const FString& Header, TArray<FString>& Out, FString& Error);
 FString MeshIssue(UStaticMesh* Mesh);
 
 // Whether and how an asset can be exported (P4ExportAvailability.cpp).
-FP4ExportAvailability AssetAvailability(
-    UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame = true);
+FP4ExportAvailability AssetAvailability(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials);
 } // namespace P4Export
 
 // One mod export (P4ExportMod). Each step is a method; a step that refuses returns false through Fail.
@@ -314,8 +311,6 @@ private:
     P4MapKit::Export::Descriptor Mod;
     static constexpr bool CustomMaterials = true;
     TArray<FString> Own;
-    // The preflight read the game's digests; the export collects no garbage.
-    TOptional<FP4GameContentGatherHold> GatherHold;
     FString Target;
     FString Working;
     TUniquePtr<FArchive> Guard;

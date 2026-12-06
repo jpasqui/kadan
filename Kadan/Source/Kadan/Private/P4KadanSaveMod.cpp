@@ -1,24 +1,8 @@
 #include "P4KadanSaveMod.h"
 #include "P4ExportProgress.h"
-#include "AssetRegistryModule.h"
 #include "Engine/World.h"
 #include "Misc/Paths.h"
-#include "Modules/ModuleManager.h"
 #include "UObject/Package.h"
-
-namespace
-{
-bool HoldsAssets(const FP4ExportRoot& Root)
-{
-    IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
-    TArray<FAssetData> Assets;
-    if (Root.Kind == EP4ExportRootKind::Folder)
-        Registry.GetAssetsByPath(FName(*Root.Path), Assets, true);
-    else
-        Registry.GetAssetsByPackageName(FName(*Root.Path), Assets);
-    return Assets.Num() > 0;
-}
-} //namespace
 
 bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanModReview& Out, FString& Error)
 {
@@ -28,47 +12,10 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
     const FString Check = FPaths::ProjectSavedDir() / TEXT("Kadan/ExportCheck");
     if (!P4ReadExportGameInventory(Request.Tools, Request.GamePaksDirectory, Check, Out.Inventory, Error))
         return false;
-    TArray<FP4ModDescriptor> Mods;
-    if (!P4ListModDescriptors(Request.ProjectDirectory, Mods, Error))
+    if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Out.Inventory, {}, Out.Selection, Error))
         return false;
-    Request.OtherPackageClaims.Empty();
-    for (const FP4ModDescriptor& Mod : Mods)
-    {
-        if (Mod.Id == Request.Mod.Id)
-            continue;
-        TArray<FP4ExportRoot> Roots;
-        FP4ExportSelectionPreview Other;
-        if (!P4ReadExportRoots(Request.ProjectDirectory, Mod, Roots, Error))
-        {
-            Error = TEXT("The list of the mod ") + Mod.Id + TEXT(" cannot be read. ") + Error;
-            return false;
-        }
-        // A line of another mod whose assets were moved or deleted claims nothing, and its own review says so.
-        Roots.RemoveAll([&](const FP4ExportRoot& Root) { return !HoldsAssets(Root); });
-        if (!Roots.Num())
-            continue;
-        if (!P4PreviewExportSelection(Mod, Roots, Out.Inventory, {}, Other, Error))
-        {
-            Error = TEXT("The list of the mod ") + Mod.Id + TEXT(" cannot be checked. ") + Error;
-            return false;
-        }
-        for (const auto& Row : Other.Rows)
-        {
-            if (Row.Disposition != EP4ExportDisposition::CreatorPackage &&
-                Row.Disposition != EP4ExportDisposition::GameEdit)
-                continue;
-            const FName Package(*Row.Package);
-            if (FString* Owners = Request.OtherPackageClaims.Find(Package))
-                *Owners += TEXT(", ") + Mod.Id;
-            else
-                Request.OtherPackageClaims.Add(Package, Mod.Id);
-        }
-    }
-    if (!P4PreviewExportSelection(
-            Request.Mod, Request.Roots, Out.Inventory, Request.OtherPackageClaims, Out.Selection, Error))
-        return false;
-    Out.Creator = P4ReviewCreatorSelection(Request.Mod, Out.Selection, OpenMap, &Out.Inventory,
-        &Request.OtherPackageClaims, Request.ExtractedGameDirectory);
+    Out.Creator = P4ReviewCreatorSelection(
+        Request.Mod, Out.Selection, OpenMap, &Out.Inventory, nullptr, Request.ExtractedGameDirectory);
     // What only Tsuchi does, told when the mod is cooked for the game without it. Without Tsuchi the mod is plain
     // game files: everything ships as the engine cooks it, and nothing here stops the export.
     if (Request.Native)

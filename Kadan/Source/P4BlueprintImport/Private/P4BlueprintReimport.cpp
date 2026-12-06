@@ -420,6 +420,7 @@ bool P4Reimport::PrepareImportedRecord(UObject* Asset, const FString&, FString& 
     if (Asset->IsA<UAnimBlueprint>() && Entry->Source->GetBoolField(TEXT("has_animation")))
         Asset->GetOutermost()->GetMetaData()->RemoveValue(Asset, TEXT("P4BlueprintAnimationSourceContent"));
     OriginalMarker(Asset, Asset->IsA<ULevelSequence>() ? TEXT("level-sequence") : TEXT("blueprint"), false);
+    Asset->GetOutermost()->GetMetaData()->RemoveValue(Asset, EditedTag);
     FString Text;
     FJsonSerializer::Serialize(Entry->Source.ToSharedRef(), TJsonWriterFactory<TCHAR>::Create(&Text));
     Asset->GetOutermost()->GetMetaData()->SetValue(Asset, SourceTag, *Text);

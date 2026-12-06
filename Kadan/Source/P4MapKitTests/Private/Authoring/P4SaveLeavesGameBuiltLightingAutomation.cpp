@@ -155,7 +155,6 @@ bool FP4SaveLeavesGameBuiltLightingTest::RunTest(const FString&)
         Level->MapBuildData == Registry);
 
     // A lighting build in the editor changes the game's registry, and the next save writes it.
-    TestFalse(TEXT("The game's built lighting can be edited"), P4Kadan::IsLockedPackage(RegistryPackage));
     RegistryPackage->MarkPackageDirty();
     TestFalse(TEXT("Its file is writable once it changed"), IFileManager::Get().IsReadOnly(*RegistryFile));
     FNamedLines Again(Named.Name);

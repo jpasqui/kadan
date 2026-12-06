@@ -186,7 +186,6 @@ bool FP4KadanImportMapCave000Test::RunTest(const FString&)
         const FP4OriginalStatus Original = P4QueryOriginalAsset(Asset);
         TestTrue(TEXT("Faithful recovery retains its source provenance: ") + Path,
             Original.IsOriginal() && Original.Record.ReadOnly);
-        TestTrue(TEXT("and it can be edited locally: ") + Path, P4Kadan::GetAssetPolicy(Asset).AllowEdit);
         const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Asset);
         TestTrue(
             TEXT("Actual recovery cook equals original: ") + Path, Compared.Comparison == EP4OriginalComparison::Equal);
@@ -246,8 +245,8 @@ bool FP4KadanImportMapCave000Test::RunTest(const FString&)
         ++KeptForReference;
         ++KeptCounts.FindOrAdd(Pair.Value + TEXT(" for reference"));
         // Nothing is locked: a reference-only import can be edited, and export refuses it.
-        TestTrue(TEXT("Reference-only imports retain provenance and can be edited: ") + Pair.Key,
-            P4QueryOriginalAsset(Asset).IsOriginal() && Policy.ReferenceOnly && Policy.AllowEdit && !Policy.StandIn);
+        TestTrue(TEXT("Reference-only imports retain provenance: ") + Pair.Key,
+            P4QueryOriginalAsset(Asset).IsOriginal() && Policy.ReferenceOnly && !Policy.StandIn);
         TestTrue(TEXT("and the report names it with the reason: ") + Pair.Key,
             Result.Warnings.ContainsByPredicate(
                 [&](const FString& Warning)

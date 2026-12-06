@@ -13,12 +13,31 @@
 #include "P4DandoriStage.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
+#include "UObject/UObjectHash.h"
 
 namespace P4Export
 {
 namespace
 {
-FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame)
+bool BlueprintHasRecoveredPostProcessForkSettings(const UBlueprint* Blueprint)
+{
+    if (!Blueprint)
+        return false;
+    const UClass* RecoveredPP = FindObject<UClass>(nullptr, TEXT("/Script/P4StubsCore.P4RecoveredPostProcessComponent"));
+    const FStructProperty* ForkSettings = RecoveredPP ? FindFProperty<FStructProperty>(RecoveredPP, TEXT("ForkSettings")) : nullptr;
+    if (!RecoveredPP || !ForkSettings)
+        return false;
+    const void* DefaultFork = ForkSettings->ContainerPtrToValuePtr<void>(RecoveredPP->GetDefaultObject());
+    TArray<UObject*> Objects;
+    GetObjectsWithOuter(Blueprint->GetOutermost(), Objects, true);
+    for (const UObject* Object : Objects)
+        if (Object && Object->IsA(RecoveredPP) &&
+            !ForkSettings->Identical(ForkSettings->ContainerPtrToValuePtr<void>(Object), DefaultFork, PPF_None))
+            return true;
+    return false;
+}
+
+FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials)
 {
     FP4ExportAvailability Result;
     if (!IsInGameThread() || !IsValid(Asset))
@@ -55,6 +74,14 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         if (Blueprint->Status == BS_Error)
         {
             Result.Reason = TEXT("Compile this Blueprint and fix its errors before exporting.");
+            return Result;
+        }
+        if (BlueprintHasRecoveredPostProcessForkSettings(Blueprint))
+        {
+            Result.Reason = TEXT(
+                "This game Blueprint holds game-only post-process settings that Kadan cannot re-cook into a Blueprint. "
+                "Reimport this Blueprint on its own to restore the game's original, and choose the environment on the "
+                "actor placed in your level instead.");
             return Result;
         }
         Result.Route = EP4ExportAssetRoute::GameActorBlueprint;
@@ -242,13 +269,6 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
         }
         if (!P4IsCreatorAsset(Sound, &Result.Reason))
             return Result;
-        FString SameAsGame;
-        if (CompareWithGame && P4FindGameContentMatch(Asset, SameAsGame))
-        {
-            Result.Reason = TEXT("This holds exactly the sound of the game's ") + SameAsGame +
-                TEXT(", which the game already has. Use the game's sound, or change yours.");
-            return Result;
-        }
         Result.Route = EP4ExportAssetRoute::CreatorSound;
         Result.Reason = TEXT("Your sound is exported into this mod's sound bank for Tsuchi playback.");
         return Result;
@@ -256,40 +276,6 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
     if (!EditedGameAsset && !P4IsCreatorAsset(Asset, &Result.Reason) && !P4IsTrustedGamePreviewEngineCopy(Asset))
         return Result;
     Result.Reason.Reset();
-    FString SameAsGame;
-    // A copied MIC has a separate closed meaningful-content contract. Unreadable
-    // is a refusal, never an absent game-content match that permits export.
-    const bool CopiedMIC = Asset->IsA<UMaterialInstanceConstant>() && P4HasCopiedGameData(Asset) &&
-        !P4HasCreatorSource(Asset);
-    if (CompareWithGame && CopiedMIC)
-    {
-        Result.Reason = P4MaterialInstanceExportIssue(
-            CastChecked<UMaterialInstanceConstant>(Asset), Names.PackageRoot, CustomMaterials);
-        if (!Result.Reason.IsEmpty())
-            return Result;
-        const FP4CopiedMICContent Compared = P4CompareCopiedMaterialInstanceContent(Asset);
-        if (Compared.State == EP4CopiedMICContent::Unreadable || Compared.State == EP4CopiedMICContent::NotCopied)
-        {
-            Result.Reason = TEXT(
-                "This copied material instance contains content that cannot yet be verified for export. Use the game's instance, or make a new instance with supported parameters.");
-            return Result;
-        }
-        if (Compared.State == EP4CopiedMICContent::Equal)
-        {
-            Result.Reason = TEXT("This holds exactly the content of the game's ") + Compared.OriginalPackage +
-                TEXT(", which the game already has. Use the game's asset, or change yours.");
-            return Result;
-        }
-    }
-    // An edited game asset is at the game's own path: whether it differs from the game's is its comparison with its
-    // import (P4GameReplacementShips), not a content match.
-    if (CompareWithGame && !CopiedMIC && !EditedGameAsset && !P4IsTrustedGamePreviewEngineCopy(Asset) &&
-        P4FindGameContentMatch(Asset, SameAsGame))
-    {
-        Result.Reason = TEXT("This holds exactly the content of the game's ") + SameAsGame +
-            TEXT(", which the game already has. Use the game's asset, or change yours.");
-        return Result;
-    }
     // Montages, composites and blend spaces are made of the creator's clips, as the game's are of its own.
     if (Asset->IsA<USkeletalMesh>() || Asset->IsA<USkeleton>() || Asset->IsA<UAnimSequence>() ||
         Asset->IsA<UAnimMontage>() || Asset->IsA<UAnimComposite>() || Asset->IsA<UBlendSpaceBase>())
@@ -365,10 +351,9 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
 }
 } // namespace
 
-FP4ExportAvailability AssetAvailability(
-    UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials, bool CompareWithGame)
+FP4ExportAvailability AssetAvailability(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials)
 {
-    FP4ExportAvailability Result = RouteOf(Asset, Mod, CustomMaterials, CompareWithGame);
+    FP4ExportAvailability Result = RouteOf(Asset, Mod, CustomMaterials);
     // Whichever class route cooks an edited game asset the editor holds whole, it ships at its game path.
     FP4GameReplacement Replacement;
     if (Result.IsAvailable() && IsValid(Asset) && P4IsGameReplacement(Asset, &Replacement) &&
@@ -384,11 +369,6 @@ using P4Export::AssetAvailability;
 FP4ExportAvailability P4ExportAssetAvailability(UObject* Asset, const FP4ModDescriptor& Mod)
 {
     return AssetAvailability(Asset, Mod, true);
-}
-
-FP4ExportAvailability P4ExportAssetAvailabilityAtAGlance(UObject* Asset, const FP4ModDescriptor& Mod)
-{
-    return AssetAvailability(Asset, Mod, true, false);
 }
 
 FP4ExportAvailability P4CreatorPreflightAvailability(UObject* Asset, const FP4ModDescriptor& Mod, bool CustomMaterials)

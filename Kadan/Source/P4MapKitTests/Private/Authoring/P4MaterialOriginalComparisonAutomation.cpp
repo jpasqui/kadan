@@ -62,8 +62,6 @@ bool FP4MaterialOriginalComparisonTest::RunTest(const FString&)
             P4ExactNativeString(
                 Marker, Material->GetOutermost()->GetMetaData()->GetValue(Material.Get(), TEXT("P4OriginalRecord"))) &&
             !Material->GetOutermost()->IsDirty());
-    // Every game material can be edited; native equality only tells an edit from the import.
-    TestTrue(TEXT("The original material can be edited"), P4Kadan::GetAssetPolicy(Material.Get()).AllowEdit);
 
     Material->TwoSided = true;
     const auto Changed = P4DiagnoseOriginalAsset(Material.Get());

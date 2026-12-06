@@ -218,7 +218,6 @@ void P4RegisterKadanEditor()
     Registered = true;
     P4Kadan::InitializeAssetPolicy();
     P4Kadan::InitializeAssetActions();
-    P4Kadan::InitializePropertyGuards();
     FGlobalTabmanager::Get()
         ->RegisterNomadTabSpawner(TabName, FOnSpawnTab::CreateStatic(&Spawn))
         .SetDisplayName(Label(TEXT("Kadan")))
@@ -237,7 +236,6 @@ void P4UnregisterKadanEditor()
     if (!Registered)
         return;
     Registered = false;
-    P4Kadan::ShutdownPropertyGuards();
     P4Kadan::ShutdownAssetActions();
     P4Kadan::ShutdownAssetPolicy();
     if (FModuleManager::Get().IsModuleLoaded("LevelEditor"))

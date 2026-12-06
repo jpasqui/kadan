@@ -178,7 +178,7 @@ public:
             Settings.Add(Values);
         }
         Note(Category,
-            ReferenceOnly ? TEXT("Kadan recovered this material only in part. You can change its game settings, but export cannot ship it.")
+            ReferenceOnly ? TEXT("Kadan recovered this material only in part, so export cannot ship it.")
                           : TEXT("Apply and save the material after changing its game settings."),
             TEXT("KadanMaterialStatus"));
         Note(Category,

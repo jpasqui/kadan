@@ -1418,7 +1418,7 @@ bool FP4MaterialCoverageTest::RunTest(const FString&)
         {
             if (!Used || Used->GetOutermost()->GetName().StartsWith(TEXT("/Engine/")))
                 continue;
-            const FP4ExportAvailability Available = P4ExportAssetAvailabilityAtAGlance(Used, RequestData.Mod);
+            const FP4ExportAvailability Available = P4ExportAssetAvailability(Used, RequestData.Mod);
             if (!Available.IsAvailable())
             {
                 ExportRefused = Used->GetName() + TEXT(": ") + Available.Reason;

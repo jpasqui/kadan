@@ -7,7 +7,6 @@
 #include "P4ExportProcess.h"
 #include "P4ExportSelection.h"
 #include "P4KadanAssetPolicy.h"
-#include "P4KadanGameContent.h"
 #include "P4KadanReadOnly.h"
 #include "P4LevelChanges.h"
 #include "P4OriginalRecord.h"
@@ -86,91 +85,6 @@ TArray<uint8> GameFile(const FString& Extracted, const FString& Package, const T
     return Bytes;
 }
 } //namespace P4GameReplacementTest
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4GameReplacementClaimsTest, "P4MapKit.Kadan.GameReplacementClaims",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FP4GameReplacementClaimsTest::RunTest(const FString&)
-{
-    using namespace P4GameReplacementTest;
-    FP4ExportModRequest Request;
-    FP4ModNames Names;
-    FString Error;
-    if (!P4ExportDriverTest::Request(
-            *this, TEXT("native.replacement.claims"), TEXT("Replacement claims"), Request, Names))
-        return false;
-    FP4ExportGameInventory Inventory;
-    if (!TestTrue(TEXT("The real game inventory is available"),
-            P4ReadExportGameInventory(
-                Request.Tools, Request.GamePaksDirectory, Request.WorkDirectory, Inventory, Error)))
-    {
-        AddError(Error);
-        return false;
-    }
-    UTexture2D* Game = GameAsset<UTexture2D>([](UTexture2D* Texture) { return Texture->Source.IsValid(); });
-    if (!TestNotNull(TEXT("A real imported game texture is available"), Game))
-        return false;
-    UPackage* OriginalPackage = Game->GetOutermost();
-    const FString Package = OriginalPackage->GetName();
-    UTexture2D* Copy = nullptr;
-    ON_SCOPE_EXIT
-    {
-        if (Copy)
-        {
-            FAssetRegistryModule::AssetDeleted(Copy);
-            Copy->ClearFlags(RF_Public | RF_Standalone);
-            Copy->GetOutermost()->SetDirtyFlag(false);
-            Copy->MarkPendingKill();
-        }
-        OriginalPackage->SetDirtyFlag(false);
-        FText Why;
-        if (!UPackageTools::ReloadPackages({OriginalPackage}, Why, EReloadPackagesInteractionMode::AssumePositive))
-            AddError(TEXT("The original fixture texture did not reload: ") + Why.ToString());
-    };
-    const FString Folder = FPaths::ProjectSavedDir() / TEXT("P4MapKit/ReplacementClaims");
-    const FString File = FPaths::ConvertRelativePathToFull(Folder / TEXT("creator.tga"));
-    const uint8 Color[4] = {0x12, 0x67, 0xCB, 0xFF};
-    if (!TestTrue(TEXT("The creator image is written"),
-            IFileManager::Get().MakeDirectory(*Folder, true) && WriteImage(File, 8, Color)))
-        return false;
-    UTexture2D* Replacement = Cast<UTexture2D>(P4ReplaceGameAsset(Game, File, Error));
-    if (!TestNotNull(TEXT("The real texture is replaced through Kadan"), Replacement))
-    {
-        AddError(Error);
-        return false;
-    }
-    TestTrue(TEXT("The replacement is at a verified game package"),
-        Inventory.Contains(FName(*Package)) && P4IsGameReplacement(Replacement));
-    TMap<FName, FString> Claims;
-    Claims.Add(FName(*Package), TEXT("another.mod"));
-    FP4ExportRoot Root;
-    Root.Path = Package;
-    FP4ExportSelectionPreview Preview;
-    TestTrue(TEXT("Review accepts another mod's replacement of the same game path"),
-        P4PreviewExportSelection(Request.Mod, {Root}, Inventory, Claims, Preview, Error) &&
-            Preview.Refused.Num() == 0 && Preview.CookCandidates.Contains(Package));
-    FP4CreatorReferenceInputs Inputs;
-    Inputs.Packages.Add(Package);
-    TArray<FString> Referenced;
-    TestTrue(TEXT("Live reference preflight accepts stacked game replacements"),
-        P4PreflightCreatorReferences(Request.Mod, Inputs, &Inventory, Claims, true, Referenced, Error) &&
-            Referenced.Contains(Package));
-    const FString CopyPackage = TEXT("/Game/ReplacementClaims/Copy_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    Copy = DuplicateObject<UTexture2D>(
-        Replacement, CreatePackage(*CopyPackage), *FPackageName::GetShortName(CopyPackage));
-    if (!TestNotNull(TEXT("An ordinary creator copy is made"), Copy))
-        return false;
-    FAssetRegistryModule::AssetCreated(Copy);
-    TestFalse(TEXT("The copy is not a replacement at a game path"), P4IsGameReplacement(Copy));
-    Claims.Add(FName(*CopyPackage), TEXT("another.mod"));
-    Root.Path = CopyPackage;
-    TestTrue(TEXT("Ordinary creator-package collisions remain refused by Review"),
-        P4PreviewExportSelection(Request.Mod, {Root}, Inventory, Claims, Preview, Error) && Preview.Refused.Num() > 0);
-    Inputs.Packages = {CopyPackage};
-    TestFalse(TEXT("Ordinary creator-package collisions remain refused by live preflight"),
-        P4PreflightCreatorReferences(Request.Mod, Inputs, &Inventory, Claims, true, Referenced, Error));
-    return !HasAnyErrors();
-}
 
 // A creator replaces one of the game's textures and one of its static meshes with their own files at the game
 // assets' paths (K9), Review accepts both, and the export packs both at the game's paths with the creator's data.
@@ -303,22 +217,14 @@ bool FP4GameReplacementTest::RunTest(const FString&)
                 FFileHelper::SaveStringToFile(Cube, *Shape, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)))
         return false;
 
-    // Before: the game's own assets, editable, and left to the game by export while unchanged.
+    // Before: the game's own assets, left to the game by export while unchanged.
     FString Why;
     TestTrue(TEXT("The game's texture can be replaced with a file"), P4CanReplaceGameAsset(GameTexture, &Why));
     TestTrue(TEXT("The game's mesh can be replaced with a file"), P4CanReplaceGameAsset(GameMesh, &Why));
     TestFalse(TEXT("The game's texture is not a replacement"), P4IsGameReplacement(GameTexture));
-    TestTrue(TEXT("The game's texture can be edited locally"), P4Kadan::GetAssetPolicy(GameTexture).AllowEdit);
     TestFalse(TEXT("Export refuses the game's texture"), P4ExportAssetAvailability(GameTexture, Mod).IsAvailable());
     TestTrue(TEXT("Export says how to replace it"),
         P4ExportAssetAvailability(GameTexture, Mod).Reason.Contains(TEXT("Replace with my own file")));
-    const FString TextureDigest = P4GameContentDigest(GameTexture);
-    TestFalse(TEXT("The game texture's content is read"), TextureDigest.IsEmpty());
-    TArray64<uint8> GamePixels;
-    const bool HavePixels = GameTexture->Source.GetMipData(GamePixels, 0);
-    const int32 GameX = GameTexture->Source.GetSizeX(), GameY = GameTexture->Source.GetSizeY(),
-                GameSlices = GameTexture->Source.GetNumSlices();
-    const ETextureSourceFormat GameFormat = GameTexture->Source.GetFormat();
     const TEnumAsByte<TextureCompressionSettings> GameCompression = GameTexture->CompressionSettings;
     const bool GameSrgb = GameTexture->SRGB;
     const ECollisionTraceFlag GameTrace = GameMesh->BodySetup ? GameMesh->BodySetup->CollisionTraceFlag.GetValue()
@@ -343,7 +249,6 @@ bool FP4GameReplacementTest::RunTest(const FString&)
     TestTrue(TEXT("The refusal says what to choose"), Error.Contains(TEXT("image")));
     TestTrue(TEXT("The texture is still the game's"),
         !P4IsGameReplacement(GameTexture) && P4HasIntrinsicGameSource(GameTexture));
-    TestTrue(TEXT("The original texture is still editable"), P4Kadan::GetAssetPolicy(GameTexture).AllowEdit);
 
     // The texture: the creator's image at the game texture's path, made by the editor's own factory.
     UTexture2D* Texture = Cast<UTexture2D>(P4ReplaceGameAsset(GameTexture, Image, Error));
@@ -357,36 +262,20 @@ bool FP4GameReplacementTest::RunTest(const FString&)
         Texture == GameTexture && Texture->GetOutermost()->GetName() == TexturePackage);
     TestTrue(TEXT("It records the game's texture and the creator's file"),
         P4IsGameReplacement(Texture, &Replaced) && Replaced.Package == TexturePackage &&
-            FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement.tga") && Replaced.GameDigest == TextureDigest);
+            FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement.tga"));
     TestTrue(TEXT("It is the creator's"), P4HasCreatorSource(Texture) && P4IsCreatorAsset(Texture));
     TestFalse(TEXT("It has no game tag"), P4HasIntrinsicGameSource(Texture));
     TestFalse(TEXT("It does not say it is an original game asset"), P4QueryOriginalAsset(Texture).IsOriginal());
-    TestTrue(TEXT("It can be edited"), P4Kadan::GetAssetPolicy(Texture).AllowEdit);
     FP4CreatorTextureSource Source;
     TestTrue(TEXT("It holds exactly the creator's image"), P4VerifyCreatorTextureSource(Texture, Image, Source, Error));
     TestTrue(TEXT("It keeps the game texture's settings"),
         Texture->CompressionSettings == GameCompression && Texture->SRGB == GameSrgb);
-    TestNotEqual(TEXT("Its content is not the game's"), P4GameContentDigest(Texture), TextureDigest);
-    FString Same;
-    TestFalse(TEXT("Review finds no game content in it"), P4FindGameContentMatch(Texture, Same));
     const FP4ExportAvailability TextureRoute = P4ExportAssetAvailability(Texture, Mod);
     TestTrue(
         TEXT("Export ships it as the creator's texture"), TextureRoute.Route == EP4ExportAssetRoute::CreatorTexture);
     if (!TextureRoute.IsAvailable())
         AddInfo(TEXT("Texture: ") + TextureRoute.Reason);
 
-    // Holding the game's pixels again, the replacement holds the game's content, which Review refuses.
-    if (HavePixels)
-    {
-        Texture->Source.Init(GameX, GameY, GameSlices, 1, GameFormat, GamePixels.GetData());
-        TestTrue(TEXT("A replacement holding the game's pixels again matches the game's texture"),
-            P4FindGameContentMatch(Texture, Same) && Same == TexturePackage);
-        const FP4ExportAvailability Back = P4ExportAssetAvailability(Texture, Mod);
-        TestFalse(TEXT("Review refuses it"), Back.IsAvailable());
-        TestTrue(TEXT("It names the game's texture"), Back.Reason.Contains(TexturePackage));
-    }
-    else
-        AddInfo(TEXT("The game texture's pixels were not read, so a replacement holding them again was not checked."));
     // Replaced again from another file, it keeps what the first replacement kept of the game's texture.
     Texture = Cast<UTexture2D>(P4ReplaceGameAsset(Texture, Other, Error));
     if (!TestNotNull(TEXT("A replacement can be replaced with another file"), Texture))
@@ -396,10 +285,8 @@ bool FP4GameReplacementTest::RunTest(const FString&)
     }
     TestTrue(TEXT("It records the new file and the game's texture"),
         P4IsGameReplacement(Texture, &Replaced) &&
-            FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement2.tga") &&
-            Replaced.GameDigest == TextureDigest);
+            FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement2.tga"));
     TestTrue(TEXT("It holds exactly the new image"), P4VerifyCreatorTextureSource(Texture, Other, Source, Error));
-    TestFalse(TEXT("It no longer matches the game"), P4FindGameContentMatch(Texture, Same));
 
     // The mesh: the creator's cube at the game mesh's path, with collision from the file.
     UStaticMesh* Mesh = Cast<UStaticMesh>(P4ReplaceGameAsset(GameMesh, Shape, Error));
@@ -415,8 +302,6 @@ bool FP4GameReplacementTest::RunTest(const FString&)
             FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement.obj"));
     TestTrue(TEXT("The mesh is the creator's"),
         P4HasCreatorSource(Mesh) && P4IsCreatorAsset(Mesh) && !P4HasIntrinsicGameSource(Mesh));
-    TestTrue(TEXT("The mesh can be edited"),
-        P4Kadan::GetAssetPolicy(Mesh).AllowEdit);
     const FMeshDescription* Description = Mesh->GetMeshDescription(0);
     TestTrue(TEXT("Its shape is the creator's cube"),
         Description && Description->Vertices().Num() == 8 && Description->Triangles().Num() == 12);
@@ -546,11 +431,10 @@ bool FP4GameReplacementTest::RunTest(const FString&)
     UTexture2D* Saved = FindObject<UTexture2D>(
         nullptr, *(TexturePackage + TEXT(".") + FPackageName::GetLongPackageAssetName(TexturePackage)));
     TestTrue(TEXT("Loaded again, it records the game's texture and the creator's file"),
-        Saved && P4IsGameReplacement(Saved, &Replaced) && Replaced.GameDigest == TextureDigest &&
+        Saved && P4IsGameReplacement(Saved, &Replaced) &&
             FPaths::GetCleanFilename(Replaced.File) == TEXT("replacement2.tga"));
-    TestTrue(TEXT("Loaded again, it is the creator's and can be edited"),
-        Saved && P4HasCreatorSource(Saved) && P4IsCreatorAsset(Saved) && !P4HasIntrinsicGameSource(Saved) &&
-            P4Kadan::GetAssetPolicy(Saved).AllowEdit);
+    TestTrue(TEXT("Loaded again, it is the creator's"),
+        Saved && P4HasCreatorSource(Saved) && P4IsCreatorAsset(Saved) && !P4HasIntrinsicGameSource(Saved));
     if (Saved)
         TestTrue(TEXT("Loaded again, export ships it"),
             P4ExportAssetAvailability(Saved, Mod).Route == EP4ExportAssetRoute::CreatorTexture);
