@@ -285,6 +285,87 @@ int main() {
         }
     }
 
+    // Undecodable allowlisted properties must fail the read and name the property instead of silently skipping it.
+    {
+        auto PutUndecodableProp = [](Builder& Bld, std::vector<std::uint8_t>& Data, const std::string& Prop) {
+            // A StructProperty with an unrecognized/empty struct payload cannot be turned into scalar text.
+            Bld.PutStructProp(Data, Prop, "UnsupportedCustomStruct", {0xde, 0xad, 0xbe, 0xef});
+        };
+
+        // EnvController undecodable allowlisted property.
+        {
+            Builder UB;
+            const std::int32_t UEnvClass = UB.AddImportPath("/Game/Carrot4/Core/Graphics/System/BP_EnvController", "BP_EnvController_C", "BlueprintGeneratedClass");
+            std::vector<std::uint8_t> Data;
+            PutUndecodableProp(UB, Data, "FogDensityScale");
+            UB.PutNone(Data);
+            Put(Data, 0);
+            UB.AddExport(UEnvClass, 0, "BP_EnvController_2", Data);
+            std::vector<std::uint8_t> H, Bo;
+            UB.Build("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo);
+            Template Out;
+            FReadError UErr;
+            CHECK(!ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo, Out, UErr));
+            CHECK(UErr.Code.find("FogDensityScale") != std::string::npos);
+        }
+
+        // SkyLight subobject undecodable allowlisted property.
+        {
+            Builder UB;
+            const std::int32_t UEnvClass = UB.AddImportPath("/Game/Carrot4/Core/Graphics/System/BP_EnvController", "BP_EnvController_C", "BlueprintGeneratedClass");
+            const std::int32_t USkyLightClass = UB.AddImportPath("/Script/Engine", "SkyLightComponent", "Class");
+            std::vector<std::uint8_t> EnvD;
+            UB.PutNone(EnvD);
+            Put(EnvD, 0);
+            const std::int32_t UEnvExp = UB.AddExport(UEnvClass, 0, "BP_EnvController_2", EnvD);
+            std::vector<std::uint8_t> SkyD;
+            PutUndecodableProp(UB, SkyD, "LowerHemisphereColor");
+            UB.PutNone(SkyD);
+            Put(SkyD, 0);
+            UB.AddExport(USkyLightClass, UEnvExp, "SkyLight", SkyD);
+            std::vector<std::uint8_t> H, Bo;
+            UB.Build("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo);
+            Template Out;
+            FReadError UErr;
+            CHECK(!ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo, Out, UErr));
+            CHECK(UErr.Code.find("SkyLight.LowerHemisphereColor") != std::string::npos);
+        }
+
+        // SkySphere undecodable allowlisted property.
+        {
+            Builder UB;
+            const std::int32_t USkyClass = UB.AddImportPath("/Game/Carrot4/Terrain/Sky/BP_CarrotSkySphere", "BP_CarrotSkySphere_C", "BlueprintGeneratedClass");
+            std::vector<std::uint8_t> Data;
+            PutUndecodableProp(UB, Data, "ZenithColor");
+            UB.PutNone(Data);
+            Put(Data, 0);
+            UB.AddExport(USkyClass, 0, "BP_CarrotSkySphere_2", Data);
+            std::vector<std::uint8_t> H, Bo;
+            UB.Build("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo);
+            Template Out;
+            FReadError UErr;
+            CHECK(!ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo, Out, UErr));
+            CHECK(UErr.Code.find("ZenithColor") != std::string::npos);
+        }
+
+        // GameRule GameSettings undecodable field.
+        {
+            Builder UB;
+            const std::int32_t URuleClass = UB.AddImportPath("/Game/Carrot4/Placeables/GameRule/BP_CarrotGameRuleStory", "BP_CarrotGameRuleStory_C", "BlueprintGeneratedClass");
+            std::vector<std::uint8_t> Data;
+            PutUndecodableProp(UB, Data, "GameSettings");
+            UB.PutNone(Data);
+            Put(Data, 0);
+            UB.AddExport(URuleClass, 0, "BP_CarrotGameRuleStory_0", Data);
+            std::vector<std::uint8_t> H, Bo;
+            UB.Build("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo);
+            Template Out;
+            FReadError UErr;
+            CHECK(!ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", H, Bo, Out, UErr));
+            CHECK(UErr.Code.find("GameSettings") != std::string::npos);
+        }
+    }
+
     // Malformed/empty packages are refused.
     Template Bad;
     CHECK(!ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area001/Area001_P", {}, {}, Bad, Err));

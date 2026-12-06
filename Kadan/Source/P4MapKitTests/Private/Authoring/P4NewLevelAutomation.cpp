@@ -817,8 +817,8 @@ bool FP4NewLevelSkyLightAndBaseTest::RunTest(const FString&)
                     uint8(Sky->SourceType.GetValue()), uint8(SLS_SpecifiedCubemap));
                 TestEqual(TEXT("Cook guard does not dirty the world"), TempWorld->GetOutermost()->IsDirty(), WasDirty);
 
-                // 3. Native preview remembers SLS_SpecifiedCubemap; P4SetUpLevel(UpdateExistingEnvironment=true)
-                // must overwrite the real saved value so suspending previews keeps SLS_CapturedScene.
+                // 3. Native preview remembers SLS_SpecifiedCubemap while displaying SLS_CapturedScene,
+                // so suspending previews reverts to the unsaved SLS_SpecifiedCubemap before update.
                 P4ApplyNativeEnvironmentPreviews(TempWorld);
                 TestEqual(TEXT("Preview shows SLS_CapturedScene"), uint8(Sky->SourceType.GetValue()), uint8(SLS_CapturedScene));
                 {
@@ -826,14 +826,6 @@ bool FP4NewLevelSkyLightAndBaseTest::RunTest(const FString&)
                     TestEqual(TEXT("Before update, suspended preview reverts to SLS_SpecifiedCubemap"),
                         uint8(Sky->SourceType.GetValue()), uint8(SLS_SpecifiedCubemap));
                 }
-                // Make stand-ins for Area recipe classes & assets if absent so P4SetUpLevel can update Env.
-                const NL::Recipe AreaRecipe = NL::RecipeFor(NL::Kind::Area);
-                TArray<TUniquePtr<FStandIn>> StandIns;
-                TSet<FString> Done;
-                // Ensure BP_EnvController is backed by EnvParent so Actor->IsA(BP_EnvController) matches if needed,
-                // or test directly on a BP_EnvController instance.
-                StandInsFor(AreaRecipe, true, RuleParent, GActor, Done, StandIns);
-                StandInsFor(AreaRecipe, false, RuleParent, GActor, Done, StandIns);
                 P4ForgetNativePreviews(TempWorld);
             }
         }
@@ -841,7 +833,11 @@ bool FP4NewLevelSkyLightAndBaseTest::RunTest(const FString&)
 
     // 4. End-to-end New level + Set up level(UpdateExistingEnvironment=true) with an AEnvController-backed
     // BP_EnvController whose CDO has SLS_SpecifiedCubemap (matching the real game Blueprint).
-    if (!InProject(UTF8_TO_TCHAR(NL::kEnv)))
+    if (InProject(UTF8_TO_TCHAR(NL::kEnv)))
+    {
+        AddWarning(TEXT("Skipping end-to-end New level / Set up SkyLight test because BP_EnvController already exists in the project."));
+    }
+    else
     {
         const NL::Recipe AreaRecipe = NL::RecipeFor(NL::Kind::Area);
         TArray<TUniquePtr<FStandIn>> StandIns;

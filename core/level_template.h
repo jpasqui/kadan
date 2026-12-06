@@ -269,33 +269,48 @@ inline bool ReadLevelTemplate(const std::string& Package, const std::vector<std:
             for (const auto& Tag : Tags.Properties) {
                 if (!Detail::IsAllowedEnvProperty(Tag.Name)) continue;
                 FDecodedValue V;
-                if (!Decoder.TypedProperty(Tag, V, 0, Short)) continue;
                 std::string Text;
-                if (Detail::FormatScalar(V, Text))
-                    Result.EnvProperties.emplace_back(Tag.Name, std::move(Text));
+                if (!Decoder.TypedProperty(Tag, V, 0, Short) || !Detail::FormatScalar(V, Text)) {
+                    Error = {Tag.TagOffset, "level-template-property-undecoded:" + Tag.Name};
+                    return false;
+                }
+                Result.EnvProperties.emplace_back(Tag.Name, std::move(Text));
             }
         } else if (IsSky && !Result.HasSky) {
             Result.HasSky = true;
             for (const auto& Tag : Tags.Properties) {
                 if (!Detail::IsAllowedSkySphereProperty(Tag.Name)) continue;
                 FDecodedValue V;
-                if (!Decoder.TypedProperty(Tag, V, 0, Short)) continue;
                 std::string Text;
-                if (Detail::FormatScalar(V, Text))
-                    Result.SkyProperties.emplace_back(Tag.Name, std::move(Text));
+                if (!Decoder.TypedProperty(Tag, V, 0, Short) || !Detail::FormatScalar(V, Text)) {
+                    Error = {Tag.TagOffset, "level-template-property-undecoded:" + Tag.Name};
+                    return false;
+                }
+                Result.SkyProperties.emplace_back(Tag.Name, std::move(Text));
             }
         } else if (IsRule && Result.CaveThemeType.empty() && Result.CaveLightMode.empty()) {
             for (const auto& Tag : Tags.Properties) {
                 if (Tag.Name != "GameSettings") continue;
                 FDecodedValue V;
-                if (!Decoder.TypedProperty(Tag, V, 0, Short)) continue;
+                if (!Decoder.TypedProperty(Tag, V, 0, Short)) {
+                    Error = {Tag.TagOffset, "level-template-property-undecoded:GameSettings"};
+                    return false;
+                }
                 if (const FDecodedValue* Theme = V.Field("CaveThemeType")) {
                     std::string Text;
-                    if (Detail::FormatScalar(*Theme, Text)) Result.CaveThemeType = std::move(Text);
+                    if (!Detail::FormatScalar(*Theme, Text)) {
+                        Error = {Tag.TagOffset, "level-template-property-undecoded:GameSettings.CaveThemeType"};
+                        return false;
+                    }
+                    Result.CaveThemeType = std::move(Text);
                 }
                 if (const FDecodedValue* Mode = V.Field("CaveLightMode")) {
                     std::string Text;
-                    if (Detail::FormatScalar(*Mode, Text)) Result.CaveLightMode = std::move(Text);
+                    if (!Detail::FormatScalar(*Mode, Text)) {
+                        Error = {Tag.TagOffset, "level-template-property-undecoded:GameSettings.CaveLightMode"};
+                        return false;
+                    }
+                    Result.CaveLightMode = std::move(Text);
                 }
             }
         }
@@ -315,10 +330,12 @@ inline bool ReadLevelTemplate(const std::string& Package, const std::vector<std:
             for (const auto& Tag : Tags.Properties) {
                 if (!Detail::IsAllowedSkyLightProperty(Tag.Name)) continue;
                 FDecodedValue V;
-                if (!Decoder.TypedProperty(Tag, V, 0, "SkyLightComponent")) continue;
                 std::string Text;
-                if (Detail::FormatScalar(V, Text))
-                    Result.EnvProperties.emplace_back("SkyLight." + Tag.Name, std::move(Text));
+                if (!Decoder.TypedProperty(Tag, V, 0, "SkyLightComponent") || !Detail::FormatScalar(V, Text)) {
+                    Error = {Tag.TagOffset, "level-template-property-undecoded:SkyLight." + Tag.Name};
+                    return false;
+                }
+                Result.EnvProperties.emplace_back("SkyLight." + Tag.Name, std::move(Text));
             }
             break;
         }

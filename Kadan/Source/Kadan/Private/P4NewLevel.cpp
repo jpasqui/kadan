@@ -48,6 +48,7 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
+#include "ScopedTransaction.h"
 #include "UObject/Package.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -760,7 +761,8 @@ namespace
 // change in Error, when the ID or the number of floors cannot be used, or one of the packages is there already or
 // would have a path too long to save. Nothing is made or imported.
 bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
-    std::vector<FPlannedLevel>& Planned, TArray<FString>& Worlds, FString& Error)
+    std::vector<FPlannedLevel>& Planned, TArray<FString>& Worlds, FString& Error,
+    const LT::Template* PreloadedTemplate = nullptr, LT::Template* OutTemplate = nullptr)
 {
     Error.Reset();
     FP4ModNames Names;
@@ -783,13 +785,10 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
         return false;
     }
     const std::vector<unsigned> Taken = TakenNumbers(Names.PackageRoot);
-    LT::Template BaseTemplate;
-    const bool HasBaseLevel = !Options.BaseLevel.TrimStartAndEnd().IsEmpty();
-    if (HasBaseLevel && !ReadStockBaseTemplate(Options.BaseLevel, BaseTemplate, Error))
-        return false;
     Planned.clear();
     Worlds.Reset();
     TArray<FString> Packages;
+    TArray<NL::Kind> FloorKinds;
     for (int32 Floor = 0; Floor < Floors; ++Floor)
     {
         const NL::Kind K = Cave && Floor + 1 == Floors ? NL::Kind::CaveLastFloor : CoreKind(Kind);
@@ -801,12 +800,12 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
             Error = Wide(Why.Message);
             return false;
         }
-        One.Recipe = HasBaseLevel ? LT::ApplyTemplate(K, NL::RecipeFor(K), BaseTemplate) : NL::RecipeFor(K);
         Worlds.Add(Wide(One.Names.World));
         Packages.Add(Wide(One.Names.World));
         Packages.AddUnique(Wide(One.Names.Form));
         for (const std::string& Sublevel : One.Names.Sublevels)
             Packages.Add(Wide(Sublevel));
+        FloorKinds.Add(K);
         Planned.push_back(std::move(One));
     }
     for (const FString& Package : Packages)
@@ -827,25 +826,40 @@ bool PlanLevels(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& I
             return false;
         }
     }
+    LT::Template LoadedTemplate;
+    const LT::Template* ActiveTemplate = nullptr;
+    const bool HasBaseLevel = !Options.BaseLevel.TrimStartAndEnd().IsEmpty();
+    if (HasBaseLevel)
+    {
+        if (PreloadedTemplate)
+        {
+            ActiveTemplate = PreloadedTemplate;
+        }
+        else
+        {
+            if (!ReadStockBaseTemplate(Options.BaseLevel, LoadedTemplate, Error))
+                return false;
+            ActiveTemplate = &LoadedTemplate;
+        }
+        if (OutTemplate)
+            *OutTemplate = *ActiveTemplate;
+    }
+    for (int32 Floor = 0; Floor < Floors; ++Floor)
+    {
+        const NL::Kind K = FloorKinds[Floor];
+        Planned[Floor].Recipe =
+            ActiveTemplate ? LT::ApplyTemplate(K, NL::RecipeFor(K), *ActiveTemplate) : NL::RecipeFor(K);
+    }
     return true;
 }
-} // namespace
 
-bool P4CheckNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
-    FString& Error)
-{
-    std::vector<FPlannedLevel> Planned;
-    TArray<FString> Worlds;
-    return PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error);
-}
-
-bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
-    FP4NewLevelResult& Out, FString& Error)
+bool MakeNewLevelWithTemplate(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id,
+    const FP4NewLevelOptions& Options, const LT::Template* PreloadedTemplate, FP4NewLevelResult& Out, FString& Error)
 {
     Out = FP4NewLevelResult();
     std::vector<FPlannedLevel> Planned;
     TArray<FString> Worlds;
-    if (!PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error))
+    if (!PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error, PreloadedTemplate))
         return false;
     const bool Cave = Kind == EP4LevelKind::Cave;
     const int32 Floors = Cave ? Options.Floors : 1;
@@ -879,6 +893,21 @@ bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FStrin
         Out.Problems.Add(Error);
     Error.Reset();
     return true;
+}
+} // namespace
+
+bool P4CheckNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    FString& Error)
+{
+    std::vector<FPlannedLevel> Planned;
+    TArray<FString> Worlds;
+    return PlanLevels(Kind, Mod, Id, Options, Planned, Worlds, Error);
+}
+
+bool P4MakeNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, const FString& Id, const FP4NewLevelOptions& Options,
+    FP4NewLevelResult& Out, FString& Error)
+{
+    return MakeNewLevelWithTemplate(Kind, Mod, Id, Options, nullptr, Out, Error);
 }
 
 bool P4ListBaseLevels(EP4LevelKind Kind, bool IncludeAll, TArray<FP4BaseLevelEntry>& Out, FString& Error)
@@ -1050,35 +1079,43 @@ bool P4SetUpLevel(
                 (Found ? FString() : TEXT(" (in the level itself: it has no ") + Base + TEXT("_") + Wide(Entry.Sublevel) + TEXT(" sublevel)")));
     }
     bool UpdatedEnvironment = false;
-    if (Options.UpdateExistingEnvironment)
     {
-        // Suspend native previews so real saved properties (including SkyLight.SourceType) are updated cleanly.
+        // Wrap updating existing environment, sky and Lightmass settings in a transaction so Ctrl+Z restores them.
+        TUniquePtr<FScopedTransaction> EnvTransaction;
+        if (Options.UpdateExistingEnvironment)
         {
-            FP4SuspendNativePreviews Suspended;
-            for (const NL::Actor& Entry : Recipe.Actors)
+            EnvTransaction = MakeUnique<FScopedTransaction>(
+                FText::FromString(TEXT("Set up level: update existing lighting & sky")));
+            // Suspend native previews so real saved properties (including SkyLight.SourceType) are updated cleanly.
             {
-                if (Entry.Class != NL::kEnv && Entry.Class != NL::kSky)
-                    continue;
-                UClass* Class = ClassAt(Wide(Entry.Class));
-                if (!Class)
-                    continue;
-                for (AActor* Actor : Actors)
-                    if (IsValid(Actor) && Actor->IsA(Class))
-                    {
-                        if (UpdateExistingActorFromRecipe(Actor, Entry, Out.Problems))
+                FP4SuspendNativePreviews Suspended;
+                for (const NL::Actor& Entry : Recipe.Actors)
+                {
+                    if (Entry.Class != NL::kEnv && Entry.Class != NL::kSky)
+                        continue;
+                    UClass* Class = ClassAt(Wide(Entry.Class));
+                    if (!Class)
+                        continue;
+                    for (AActor* Actor : Actors)
+                        if (IsValid(Actor) && Actor->IsA(Class))
                         {
-                            UpdatedEnvironment = true;
-                            Out.Added.AddUnique(TEXT("updated ") + Wide(Entry.Label));
+                            if (UpdateExistingActorFromRecipe(Actor, Entry, Out.Problems))
+                            {
+                                UpdatedEnvironment = true;
+                                Out.Added.AddUnique(TEXT("updated ") + Wide(Entry.Label));
+                            }
                         }
-                    }
+                }
             }
         }
-        if (UpdatedEnvironment)
-            P4RefreshNativeEnvironmentPreviews(World);
+        if (!Settings.empty())
+            SetWorldSettings(World, Settings, Out.Added, Out.Problems);
+        SetGameLightmass(World, Out.Added, Options.UpdateExistingEnvironment && UpdatedEnvironment);
+        if (EnvTransaction && !UpdatedEnvironment)
+            EnvTransaction->Cancel();
     }
-    if (!Settings.empty())
-        SetWorldSettings(World, Settings, Out.Added, Out.Problems);
-    SetGameLightmass(World, Out.Added, Options.UpdateExistingEnvironment && UpdatedEnvironment);
+    if (UpdatedEnvironment)
+        P4RefreshNativeEnvironmentPreviews(World);
     // The controller Set up added lights the level as the game does, with its own sun, sky light and fog. Lights the
     // level already had shine too, so the level is lit twice and looks washed out.
     if (Lacked.ContainsByPredicate([](const NL::Actor* Entry) { return Entry->Class == NL::kEnv; }))
@@ -1153,7 +1190,13 @@ public:
     {
         Kind = Args._Kind;
         OnChanged = Args._OnChanged;
-        Reload();
+        // Start with only the built-in default entry so opening the dialog does not block on retoc;
+        // stock maps from the game's containers are loaded lazily when the dropdown opens.
+        const NL::Kind K = CoreKind(Kind);
+        Selected = MakeShared<FP4BaseLevelEntry>(
+            FP4BaseLevelEntry{FString(), TEXT("Default (") + Wide(LT::DisplayLabel(LT::DefaultBasePackage(K))) + TEXT(")"), true});
+        AllEntries.Add(Selected);
+        VisibleEntries.Add(Selected);
         ChildSlot
         [
             SNew(SVerticalBox)
@@ -1172,6 +1215,7 @@ public:
                     SAssignNew(Combo, SComboBox<TSharedPtr<FP4BaseLevelEntry>>)
                     .OptionsSource(&VisibleEntries)
                     .InitiallySelectedItem(Selected)
+                    .OnComboBoxOpening_Lambda([this] { EnsureLoaded(); })
                     .ToolTipText_Lambda([this] {
                         return FText::FromString(Hint.IsEmpty()
                             ? FString(TEXT("Stock game level whose lighting, sky and theme settings to copy."))
@@ -1222,8 +1266,15 @@ public:
     FString SelectedPackage() const { return Selected.IsValid() ? Selected->Package : FString(); }
 
 private:
+    void EnsureLoaded()
+    {
+        if (!bLoaded)
+            Reload();
+    }
+
     void Reload()
     {
+        bLoaded = true;
         const FString Previous = SelectedPackage();
         TArray<FP4BaseLevelEntry> Listed;
         Hint.Reset();
@@ -1261,6 +1312,7 @@ private:
 
     EP4LevelKind Kind = EP4LevelKind::Area;
     bool IncludeAll = false;
+    bool bLoaded = false;
     FString Filter, Hint;
     TArray<TSharedPtr<FP4BaseLevelEntry>> AllEntries, VisibleEntries;
     TSharedPtr<FP4BaseLevelEntry> Selected;
@@ -1412,14 +1464,21 @@ private:
         FP4NewLevelOptions Options;
         Options.Floors = Floors;
         Options.BaseLevel = BasePicker.IsValid() ? BasePicker->SelectedPackage() : FString();
-        // An ID that cannot be used is told here, and the dialog stays for another.
-        if (!P4CheckNewLevel(Kind, *Mod, Id, Options, Problem))
+        // An ID or base level that cannot be used is told here, and the dialog stays for another.
+        // Read any stock base-level template once here and pass it into MakeNewLevelWithTemplate.
+        std::vector<FPlannedLevel> Checked;
+        TArray<FString> CheckedWorlds;
+        LT::Template LoadedTemplate;
+        const bool HasBaseLevel = !Options.BaseLevel.TrimStartAndEnd().IsEmpty();
+        if (!PlanLevels(Kind, *Mod, Id, Options, Checked, CheckedWorlds, Problem, nullptr,
+                HasBaseLevel ? &LoadedTemplate : nullptr))
             return FReply::Handled();
         // The dialog is out of the way while the level is made, and comes back with what stopped it.
         const TSharedPtr<SWindow> Shown = Window.Pin();
         if (Shown)
             Shown->HideWindow();
-        if (!P4MakeNewLevel(Kind, *Mod, Id, Options, Result, Problem))
+        if (!MakeNewLevelWithTemplate(
+                Kind, *Mod, Id, Options, HasBaseLevel ? &LoadedTemplate : nullptr, Result, Problem))
         {
             if (Shown)
                 Shown->ShowWindow();
