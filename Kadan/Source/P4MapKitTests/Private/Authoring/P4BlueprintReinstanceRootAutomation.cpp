@@ -18,6 +18,7 @@
 #include "P4GeneratedScene.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -192,27 +193,43 @@ bool FP4BlueprintReinstanceRootTest::RunTest(const FString&)
         }
     }
 
-    // Case 3: Truly rootless recovered actor still gets a transform root on normal placement.
+    // Case 3: Truly rootless native recovered class still gets Kadan's DefaultSceneRoot instance
+    // component on ordinary placement (no Blueprint SCS involved, so only Kadan's hook can add it).
     {
-        UBlueprint* RootlessBP = MakeBlueprint(TEXT("BP_RootlessActorTest"));
-        if (!TestNotNull(TEXT("Rootless Blueprint created"), RootlessBP))
-            return false;
-        USimpleConstructionScript* SCS = RootlessBP->SimpleConstructionScript;
-        for (USCS_Node* Node : TArray<USCS_Node*>(SCS->GetRootNodes()))
-            SCS->RemoveNodeAndPromoteChildren(Node);
-        FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(RootlessBP);
-        FKismetEditorUtilities::CompileBlueprint(RootlessBP);
-        if (!TestNotNull(TEXT("Rootless class generated"), RootlessBP->GeneratedClass.Get()))
+        UClass* NativeRootless = nullptr;
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            UClass* Candidate = *It;
+            if (!Candidate || Candidate->ClassGeneratedBy || !Candidate->IsChildOf(GameActor) ||
+                Candidate->HasAnyClassFlags(
+                    CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists | CLASS_NotPlaceable) ||
+                !Candidate->FindPropertyByName(TEXT("GenerateInfo")))
+                continue;
+            const AActor* Default = Cast<AActor>(Candidate->GetDefaultObject());
+            if (Default && Default->GetRootComponent() == nullptr)
+            {
+                NativeRootless = Candidate;
+                break;
+            }
+        }
+        if (!TestNotNull(TEXT("Found a placeable rootless native recovered actor class"), NativeRootless))
             return false;
 
         const FVector Place(400.f, 200.f, 100.f);
         FActorSpawnParameters Spawn;
         Spawn.ObjectFlags = RF_Transient | RF_Transactional;
-        AActor* Placed = World->SpawnActor<AActor>(RootlessBP->GeneratedClass, FTransform(Place), Spawn);
-        if (!TestNotNull(TEXT("Rootless actor placed"), Placed))
+        AActor* Placed = World->SpawnActor<AActor>(NativeRootless, FTransform(Place), Spawn);
+        if (!TestNotNull(TEXT("Rootless native actor placed"), Placed))
             return false;
-        TestNotNull(TEXT("Rootless actor still receives a transform root on ordinary placement"),
-            Placed->GetRootComponent());
+        USceneComponent* RootComp = Placed->GetRootComponent();
+        if (TestNotNull(TEXT("Rootless native actor received a transform root on ordinary placement"), RootComp))
+        {
+            TestEqual(TEXT("Hook installed Kadan's DefaultSceneRoot"), RootComp->GetFName(),
+                FName(TEXT("DefaultSceneRoot")));
+            TestTrue(TEXT("DefaultSceneRoot was added as an instance component by EnsureActorRoot"),
+                Placed->GetInstanceComponents().Contains(RootComp));
+            TestTrue(TEXT("DefaultSceneRoot is registered"), RootComp->IsRegistered());
+        }
     }
 
     return !HasAnyErrors();
