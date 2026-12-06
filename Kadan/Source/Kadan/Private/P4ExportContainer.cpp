@@ -79,24 +79,31 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
     const double Deadline = FPlatformTime::Seconds() + Timeout;
     bool Okay = true;
     int64 Total = 0;
-    auto Drain = [&]()
+    auto Drain = [&](bool bFull)
     {
+        int32 Rounds = 0;
+        int64 Drained = 0;
         for (;;)
         {
+            if (!bFull && (Rounds >= 16 || Drained >= 256 * 1024))
+                break;
             TArray<uint8> Part;
             FPlatformProcess::ReadPipeToArray(Read, Part);
             if (!Part.Num())
                 break;
+            ++Rounds;
+            Drained += Part.Num();
             // Binary output is never shown, but the last bytes can still say the tool ran out of memory.
             LastBytes.Append(Part);
             if (LastBytes.Num() > 512)
                 LastBytes.RemoveAt(0, LastBytes.Num() - 512, false);
             if (!Okay)
-                continue;
+                break;
             if (Part.Num() > ByteLimit - Total)
             {
                 Error = TEXT("The container tool printed more than this export reads.");
                 Okay = false;
+                break;
             }
             else
             {
@@ -104,7 +111,10 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
                 if (Sink)
                 {
                     if (!(*Sink)(Part.GetData(), Part.Num(), Error))
+                    {
                         Okay = false;
+                        break;
+                    }
                 }
                 else
                 {
@@ -118,7 +128,7 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
     while (FPlatformProcess::IsProcRunning(Process))
     {
         P4PulseExportProgress();
-        Drain();
+        Drain(false);
         // A cancel stops the tool: the export's work folder is reset the next time anyway.
         const bool Canceled = Okay && P4ExportCancelRequested();
         if (!Okay || Canceled || FPlatformTime::Seconds() >= Deadline)
@@ -133,7 +143,7 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
         }
         FPlatformProcess::Sleep(0.001f);
     }
-    Drain();
+    Drain(Okay);
     int32 Code = -1;
     if (!FPlatformProcess::GetProcReturnCode(Process, &Code) || Code != 0)
     {
@@ -264,11 +274,14 @@ bool UtocFileStamp(const FString& File, FString& OutStamp)
     return true;
 }
 
+constexpr uint32 HeaderCacheMagic = 0x4B484332u; // "KHC2"
+constexpr int32 HeaderCacheEnvelopeBytes = 4 + 4 + 20; // Magic + BodySize + SHA1
+
 FString HeaderCacheFile(const FString& UtocDigest, const FString& RetocDigest)
 {
     if (UtocDigest.Len() != 64 || RetocDigest.Len() != 64)
         return FString();
-    const FString Key = FString::Printf(TEXT("utoc-header-1|%s|%s"), *UtocDigest, *RetocDigest);
+    const FString Key = FString::Printf(TEXT("utoc-header-2|%s|%s"), *UtocDigest, *RetocDigest);
     return FPaths::Combine(
         FPlatformProcess::UserSettingsDir(), TEXT("Kadan/RegistryCache"), TEXT("hdr-") + FMD5::HashAnsiString(*Key) + TEXT(".bin"));
 }
@@ -284,15 +297,32 @@ bool Header(const FP4ExportContainerTools& Tools, const FString& Utoc, const FSt
     if (!CachePath.IsEmpty())
     {
         TArray<uint8> CachedBytes;
-        if (FFileHelper::LoadFileToArray(CachedBytes, *CachePath, FILEREAD_Silent) && CachedBytes.Num() > 0 &&
-            CachedBytes.Num() <= 64 * 1024 * 1024)
+        if (FFileHelper::LoadFileToArray(CachedBytes, *CachePath, FILEREAD_Silent) &&
+            CachedBytes.Num() > HeaderCacheEnvelopeBytes &&
+            CachedBytes.Num() <= HeaderCacheEnvelopeBytes + 64 * 1024 * 1024)
         {
-            std::vector<std::uint8_t> Native(CachedBytes.GetData(), CachedBytes.GetData() + CachedBytes.Num());
-            std::string Why;
-            if (P4MapKit::Export::ReadContainerHeader(Native, Out, Why))
+            uint32 Magic = 0;
+            uint32 BodySize = 0;
+            uint8 ExpectedHash[20] = {};
+            FMemory::Memcpy(&Magic, CachedBytes.GetData(), 4);
+            FMemory::Memcpy(&BodySize, CachedBytes.GetData() + 4, 4);
+            FMemory::Memcpy(ExpectedHash, CachedBytes.GetData() + 8, 20);
+            if (Magic == HeaderCacheMagic &&
+                uint64(CachedBytes.Num()) == uint64(HeaderCacheEnvelopeBytes) + uint64(BodySize) && BodySize > 0)
             {
-                if (!Digest || P4HashSourceBuffers(CachedBytes.GetData(), CachedBytes.Num(), nullptr, 0, *Digest))
-                    return true;
+                const uint8* Payload = CachedBytes.GetData() + HeaderCacheEnvelopeBytes;
+                uint8 ActualHash[20] = {};
+                FSHA1::HashBuffer(Payload, BodySize, ActualHash);
+                if (FMemory::Memcmp(ActualHash, ExpectedHash, 20) == 0)
+                {
+                    std::vector<std::uint8_t> Native(Payload, Payload + BodySize);
+                    std::string Why;
+                    if (P4MapKit::Export::ReadContainerHeader(Native, Out, Why))
+                    {
+                        if (!Digest || P4HashSourceBuffers(Payload, int32(BodySize), nullptr, 0, *Digest))
+                            return true;
+                    }
+                }
             }
         }
     }
@@ -364,10 +394,21 @@ bool Header(const FP4ExportContainerTools& Tools, const FString& Utoc, const FSt
 #if PLATFORM_WINDOWS
     if (!CachePath.IsEmpty())
     {
+        TArray<uint8> Wrapped;
+        Wrapped.SetNumUninitialized(HeaderCacheEnvelopeBytes + Bytes.Num());
+        const uint32 Magic = HeaderCacheMagic;
+        const uint32 BodySize = uint32(Bytes.Num());
+        uint8 Hash[20] = {};
+        FSHA1::HashBuffer(Bytes.GetData(), Bytes.Num(), Hash);
+        FMemory::Memcpy(Wrapped.GetData(), &Magic, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 4, &BodySize, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 8, Hash, 20);
+        if (Bytes.Num() > 0)
+            FMemory::Memcpy(Wrapped.GetData() + HeaderCacheEnvelopeBytes, Bytes.GetData(), Bytes.Num());
         const FString Temporary =
             CachePath + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
         IFileManager::Get().MakeDirectory(*FPaths::GetPath(CachePath), true);
-        if (FFileHelper::SaveArrayToFile(Bytes, *Temporary) &&
+        if (FFileHelper::SaveArrayToFile(Wrapped, *Temporary) &&
             !IFileManager::Get().Move(*CachePath, *Temporary, true, true))
             IFileManager::Get().Delete(*Temporary, false, true, true);
     }

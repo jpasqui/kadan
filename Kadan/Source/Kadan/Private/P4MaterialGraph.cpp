@@ -1072,7 +1072,8 @@ UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Erro
     {
         // Bulk import without shader wait: update cached expression data, shading model, StateId,
         // and lightmass tracking without triggering CacheResourceShadersForRendering (which spawns
-        // ShaderCompileWorker processes) or FGlobalComponentRecreateRenderStateContext.
+        // ShaderCompileWorker processes) or FGlobalComponentRecreateRenderStateContext. Any
+        // material still loaded when the import finishes is re-queued then.
         Material->UpdateCachedExpressionData();
         Material->RebuildShadingModelField();
         Material->StateId = FGuid::NewGuid();
@@ -1080,6 +1081,7 @@ UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Erro
         Material->PostEditChangeProperty(Interactive);
         if (GIsEditor)
             Material->UpdateLightmassTextureTracking();
+        P4NoteDeferredMaterialShaderCompile(Material);
     }
     else
         Material->PostEditChange();

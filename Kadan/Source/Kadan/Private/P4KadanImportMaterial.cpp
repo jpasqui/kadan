@@ -57,6 +57,13 @@ TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> FP4KadanImportRun::Ge
     return NonMaterialScopeBase;
 }
 
+FP4MaterialRecovery* FP4KadanImportRun::ActiveMaterialRecovery()
+{
+    if (Extracted.Num() > 0 && !ExtractedRecovery && MaterialRecovery)
+        ExtractedRecovery = MakeUnique<FP4MaterialRecovery>(Settings.GameFolder, Sources, RecoveryArchive);
+    return ExtractedRecovery ? ExtractedRecovery.Get() : MaterialRecovery.Get();
+}
+
 FP4KadanImportRun::FImportOutcome FP4KadanImportRun::ImportMaterial(FAssetImport& Item)
 {
     const TSharedPtr<FP4KadanSourceAsset>& Asset = Item.Asset;
@@ -70,9 +77,7 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::ImportMaterial(FAssetImport
     Family.Reused = FamilyRuns.Find(FName(*Asset->Package));
     if (const FImportOutcome Outcome = PrepareMaterialFamily(Item, Family))
         return Outcome;
-    Family.Recovery = Family.FamilyRecovery ? Family.FamilyRecovery.Get()
-        : ExtractedRecovery                 ? ExtractedRecovery.Get()
-                                            : MaterialRecovery.Get();
+    Family.Recovery = Family.FamilyRecovery ? Family.FamilyRecovery.Get() : ActiveMaterialRecovery();
     WatchMaterialFamily(Family);
     if (const FImportOutcome Outcome = DiscoverFamilyUsedResources(Item, Family))
         return Outcome;
@@ -203,8 +208,7 @@ void FP4KadanImportRun::PrestageMaterialFamilies(const TArray<TSharedPtr<FP4Kada
     }
     if (UniqueFamilies.Num() >= 2)
     {
-        FP4MaterialRecovery* Recovery = ExtractedRecovery ? ExtractedRecovery.Get() : MaterialRecovery.Get();
-        if (Recovery)
+        if (FP4MaterialRecovery* Recovery = ActiveMaterialRecovery())
             Recovery->PretraceFamilies(UniqueFamilies);
     }
     Spent(TEXT("material family prestage"), Started);
@@ -383,21 +387,31 @@ void FP4KadanImportRun::WatchMaterialFamily(FMaterialImport& Family)
             if (Current && FinalUsed)
             {
                 const int64 ImportGen = P4KadanImportGeneration();
+                const FName FamilyKey(*CompleteFamily->Master());
                 for (const auto& Request : FinalUsed->Requests)
                 {
-                    const FName ReqKey(*Request.Package);
-                    if (ImportGen && VerifiedUsedResources.Contains(ReqKey))
-                        continue;
                     const TSharedPtr<FP4KadanSourceAsset>* Row = UsedResourceRows.FindByPredicate(
                         [&](const TSharedPtr<FP4KadanSourceAsset>& One)
                         { return One->Package.Equals(Request.Package, ESearchCase::CaseSensitive); });
-                    if (!Row || !P4KadanMaterialResourceReady(Request, **Row, Error))
+                    if (!Row)
+                    {
+                        Current = false;
+                        break;
+                    }
+                    const FName PkgKey(*Request.Package);
+                    if (ImportGen)
+                    {
+                        if (const TSet<FName>* VerifiedFamilies = VerifiedUsedResources.Find(PkgKey))
+                            if (VerifiedFamilies->Contains(FamilyKey))
+                                continue;
+                    }
+                    if (!P4KadanMaterialResourceReady(Request, **Row, Error))
                     {
                         Current = false;
                         break;
                     }
                     if (ImportGen)
-                        VerifiedUsedResources.Add(ReqKey);
+                        VerifiedUsedResources.FindOrAdd(PkgKey).Add(FamilyKey);
                 }
             }
             FamilySourceRefused |= !Current;

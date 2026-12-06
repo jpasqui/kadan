@@ -313,12 +313,13 @@ private:
     TSet<FName> DeclarationDeferred;
     TMap<FName, FString> DiscoveredTableSourceDigests;
     TUniquePtr<FP4MaterialRecovery> ExtractedRecovery;
+    FP4MaterialRecovery* ActiveMaterialRecovery();
     // Only source metadata enters these scoped material recipes. Reverse MICs
     // never enter Sources, the Blueprint scope, BringIn roots or Plan.Assets.
     FP4MaterialFamilyAcquireContextPtr MaterialSourceContext;
     TMap<FName, FP4MaterialFamilyPreparedStagePtr> PrestagedFamilies;
     TMap<FName, TSharedPtr<FFamilyRun>> FamilyRuns;
-    TSet<FName> VerifiedUsedResources;
+    TMap<FName, TSet<FName>> VerifiedUsedResources;
     TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> NonMaterialScopeBase;
     int32 NonMaterialScopeSourcesCount = -1;
     TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> GetNonMaterialScopeBase();

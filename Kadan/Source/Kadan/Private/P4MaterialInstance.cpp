@@ -452,15 +452,17 @@ UMaterialInstanceConstant* Build(const FString& InstanceJson, const FString& Pac
     }
     // A freshly created instance has no scene components referencing it yet, so during bulk import
     // skip global component render-state recreation on UpdateStaticPermutation and cancel background
-    // D3D11 shader compilation immediately.
-    const auto CancelInstanceShaders = [Instance]()
+    // D3D11 shader compilation immediately (still-loaded instances re-queue when the import ends).
+    const bool bDeferShaders = !GUsingNullRHI && P4ImportPublication::IsImporting() && P4IsDeferringMaterialShaderCompiles();
+    const auto CancelInstanceShaders = [Instance, bDeferShaders]()
     {
-        if (!GUsingNullRHI && P4ImportPublication::IsImporting())
+        if (bDeferShaders)
         {
             for (int32 Quality = 0; Quality < EMaterialQualityLevel::Num; ++Quality)
                 if (FMaterialResource* Resource =
                         Instance->GetMaterialResource(GMaxRHIFeatureLevel, EMaterialQualityLevel::Type(Quality)))
                     Resource->CancelCompilation();
+            P4NoteDeferredMaterialShaderCompile(Instance);
         }
     };
     if (P4ImportPublication::IsImporting())

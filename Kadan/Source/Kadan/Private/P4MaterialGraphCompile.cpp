@@ -278,7 +278,8 @@ FString P4BuildMaterialGraphReport(const FString& GraphJson, const FString& Pack
         }
         return true;
     };
-    const bool bDeferShaderCompile = !GUsingNullRHI && !bWaitForShaders && P4ImportPublication::IsImporting();
+    const bool bDeferShaderCompile =
+        !GUsingNullRHI && !bWaitForShaders && P4ImportPublication::IsImporting() && P4IsDeferringMaterialShaderCompiles();
     TStrongObjectPtr<UMaterial> Material(
         CheckSource() ? P4MaterialGraph::Build(GraphJson, Package, Error, bDeferShaderCompile) : nullptr);
     if (Material.IsValid())
@@ -292,13 +293,17 @@ FString P4BuildMaterialGraphReport(const FString& GraphJson, const FString& Pack
         Report->SetBoolField(TEXT("renderer_active"), !GUsingNullRHI);
         // PostEditChange queues editor D3D11 shader compilation. During a bulk import that does not
         // wait for shaders, cancel those background worker jobs immediately so ShaderCompileWorker
-        // processes do not compete for all CPU cores and gigabytes of commit while importing; the
-        // editor compiles shaders on demand when the imported map or material is opened.
+        // processes do not compete for CPU/commit while importing. Still-loaded materials are
+        // re-queued via ForceRecompileForRendering when the import finishes; unloaded ones compile
+        // when next loaded.
         if (!GUsingNullRHI && Error.IsEmpty() && !bWaitForShaders)
         {
             Report->SetBoolField(TEXT("compile_deferred"), true);
-            if (P4ImportPublication::IsImporting())
+            if (bDeferShaderCompile)
+            {
                 Material->CancelOutstandingCompilation();
+                P4NoteDeferredMaterialShaderCompile(Material.Get());
+            }
         }
         else if (!GUsingNullRHI && Error.IsEmpty())
         {

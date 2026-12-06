@@ -73,7 +73,7 @@ bool SameRegistryNames(const TArray<FString>& A, const TArray<FString>& B)
 // Getting the registry out of the game's pak and decoding it took about a minute of every import, and every
 // editor session did it again. The decoded stream of the same pak file and the same two tools is kept in the
 // user's local folder, shared by all projects. A changed pak (size, time or file) or tool gives another file.
-const char RegistryCacheMagic[] = "kadan-registry-cache-1\n";
+const char RegistryCacheMagic[] = "kadan-registry-cache-2\n";
 FString RegistryCacheFile(const FString& Pak, const FString& RetocDigest, const FString& RepakDigest)
 {
     const HANDLE H = CreateFileW(*Pak, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -90,30 +90,49 @@ FString RegistryCacheFile(const FString& Pak, const FString& RetocDigest, const 
     return FPaths::Combine(
         FPlatformProcess::UserSettingsDir(), TEXT("Kadan/RegistryCache"), FMD5::HashAnsiString(*Key) + TEXT(".bin"));
 }
-// The raw registry's digest and the decoded stream, or false when the file is absent or not one of these.
+// The raw registry's digest and the decoded stream, or false when the file is absent, truncated, or corrupted.
 bool ReadRegistryCache(const FString& File, FString& RawDigest, TArray<uint8>& Stream)
 {
     TArray<uint8> Data;
     const int32 Magic = int32(sizeof(RegistryCacheMagic)) - 1;
-    if (!FFileHelper::LoadFileToArray(Data, *File, FILEREAD_Silent) || Data.Num() < Magic + 65 ||
+    const int32 HeaderBytes = Magic + 65 + 4 + 20; // Magic + 64-hex digest + '\n' + uint32 StreamSize + SHA1[20]
+    if (!FFileHelper::LoadFileToArray(Data, *File, FILEREAD_Silent) || Data.Num() <= HeaderBytes ||
         FMemory::Memcmp(Data.GetData(), RegistryCacheMagic, Magic) != 0 || Data[Magic + 64] != '\n')
         return false;
     RawDigest = FString(64, reinterpret_cast<const ANSICHAR*>(Data.GetData() + Magic));
     for (TCHAR C : RawDigest)
         if (!FChar::IsHexDigit(C))
             return false;
-    Stream.Append(Data.GetData() + Magic + 65, Data.Num() - Magic - 65);
+    uint32 StreamSize = 0;
+    uint8 ExpectedHash[20] = {};
+    FMemory::Memcpy(&StreamSize, Data.GetData() + Magic + 65, 4);
+    FMemory::Memcpy(ExpectedHash, Data.GetData() + Magic + 65 + 4, 20);
+    if (StreamSize == 0 || uint64(Data.Num()) != uint64(HeaderBytes) + uint64(StreamSize))
+        return false;
+    const uint8* Payload = Data.GetData() + HeaderBytes;
+    uint8 ActualHash[20] = {};
+    FSHA1::HashBuffer(Payload, StreamSize, ActualHash);
+    if (FMemory::Memcmp(ActualHash, ExpectedHash, 20) != 0)
+        return false;
+    Stream.Append(Payload, int32(StreamSize));
     return Stream.Num() > 0;
 }
 void WriteRegistryCache(const FString& File, const FString& RawDigest, const TArray<uint8>& Stream)
 {
     if (File.IsEmpty() || RawDigest.Len() != 64 || !Stream.Num())
         return;
+    const int32 Magic = int32(sizeof(RegistryCacheMagic)) - 1;
+    const uint32 StreamSize = uint32(Stream.Num());
+    uint8 Hash[20] = {};
+    FSHA1::HashBuffer(Stream.GetData(), Stream.Num(), Hash);
     TArray<uint8> Data;
-    Data.Append(reinterpret_cast<const uint8*>(RegistryCacheMagic), int32(sizeof(RegistryCacheMagic)) - 1);
+    Data.Reserve(Magic + 65 + 4 + 20 + Stream.Num());
+    Data.Append(reinterpret_cast<const uint8*>(RegistryCacheMagic), Magic);
     const FTCHARToUTF8 Digest(*RawDigest);
     Data.Append(reinterpret_cast<const uint8*>(Digest.Get()), Digest.Length());
     Data.Add('\n');
+    Data.Append(reinterpret_cast<const uint8*>(&StreamSize), 4);
+    Data.Append(Hash, 20);
     Data.Append(Stream);
     const FString Temporary = File + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
@@ -213,10 +232,15 @@ struct FP4CurrentGameRegistry::FImpl
             }
         }
         TArray<uint8> Stream;
-        FString IgnoredDigest;
-        if (CacheFile.IsEmpty() || !ReadRegistryCache(CacheFile, IgnoredDigest, Stream))
+        FString CachedDigest;
+        if (CacheFile.IsEmpty() || !ReadRegistryCache(CacheFile, CachedDigest, Stream))
         {
             RowsError = TEXT("Cannot read cached material registry rows");
+            return;
+        }
+        if (!CachedDigest.Equals(RawDigest, ESearchCase::IgnoreCase))
+        {
+            RowsError = TEXT("Cached material registry digest does not match the active game registry");
             return;
         }
         bool MaterialOkay = true;

@@ -235,26 +235,51 @@ bool P4KadanReadContainerIndex(
     const bool InputsPresent =
         !Settings.Retoc.IsEmpty() && !Settings.GamePaks.IsEmpty() && IFileManager::Get().FileExists(*RetocFull) &&
         IFileManager::Get().DirectoryExists(*PaksFull);
+    constexpr uint32 IndexCacheMagic = 0x4B434932u; // "KCI2"
+    constexpr int32 IndexCacheEnvelopeBytes = 4 + 4 + 20; // Magic + BodySize + SHA1
     const FString DiskCache = InputsPresent
         ? FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("Kadan/RegistryCache"),
-              TEXT("cidx-") + FMD5::HashAnsiString(*Key) + TEXT(".txt"))
+              TEXT("cidx-") + FMD5::HashAnsiString(*Key) + TEXT(".bin"))
         : FString();
     if (!DiskCache.IsEmpty())
     {
         TArray<uint8> Cached;
-        if (FFileHelper::LoadFileToArray(Cached, *DiskCache, FILEREAD_Silent) && Cached.Num() > 0 &&
-            !Cached.Contains(uint8(0)))
+        if (FFileHelper::LoadFileToArray(Cached, *DiskCache, FILEREAD_Silent) &&
+            Cached.Num() > IndexCacheEnvelopeBytes)
         {
-            Cached.Add(0);
-            FString CachedError;
-            if (Index.Read(UTF8_TO_TCHAR(reinterpret_cast<const ANSICHAR*>(Cached.GetData())), CachedError))
+            uint32 Magic = 0;
+            uint32 BodySize = 0;
+            uint8 ExpectedHash[20] = {};
+            FMemory::Memcpy(&Magic, Cached.GetData(), 4);
+            FMemory::Memcpy(&BodySize, Cached.GetData() + 4, 4);
+            FMemory::Memcpy(ExpectedHash, Cached.GetData() + 8, 20);
+            if (Magic == IndexCacheMagic &&
+                uint64(Cached.Num()) == uint64(IndexCacheEnvelopeBytes) + uint64(BodySize) && BodySize > 0)
             {
-                Error.Reset();
-                if (FromCache)
-                    *FromCache = true;
-                FScopeLock Lock(&Guard);
-                Read.Add(Key, Index);
-                return true;
+                const uint8* Payload = Cached.GetData() + IndexCacheEnvelopeBytes;
+                uint8 ActualHash[20] = {};
+                FSHA1::HashBuffer(Payload, BodySize, ActualHash);
+                if (FMemory::Memcmp(ActualHash, ExpectedHash, 20) == 0)
+                {
+                    TArray<uint8> TextBytes;
+                    TextBytes.Reserve(int32(BodySize) + 1);
+                    TextBytes.Append(Payload, int32(BodySize));
+                    if (!TextBytes.Contains(uint8(0)))
+                    {
+                        TextBytes.Add(0);
+                        FString CachedError;
+                        if (Index.Read(
+                                UTF8_TO_TCHAR(reinterpret_cast<const ANSICHAR*>(TextBytes.GetData())), CachedError))
+                        {
+                            Error.Reset();
+                            if (FromCache)
+                                *FromCache = true;
+                            FScopeLock Lock(&Guard);
+                            Read.Add(Key, Index);
+                            return true;
+                        }
+                    }
+                }
             }
         }
     }
@@ -272,10 +297,20 @@ bool P4KadanReadContainerIndex(
         return false;
     if (!DiskCache.IsEmpty() && RawListing.Num() > 0)
     {
+        TArray<uint8> Wrapped;
+        Wrapped.SetNumUninitialized(IndexCacheEnvelopeBytes + RawListing.Num());
+        const uint32 Magic = IndexCacheMagic;
+        const uint32 BodySize = uint32(RawListing.Num());
+        uint8 Hash[20] = {};
+        FSHA1::HashBuffer(RawListing.GetData(), RawListing.Num(), Hash);
+        FMemory::Memcpy(Wrapped.GetData(), &Magic, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 4, &BodySize, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 8, Hash, 20);
+        FMemory::Memcpy(Wrapped.GetData() + IndexCacheEnvelopeBytes, RawListing.GetData(), RawListing.Num());
         const FString Temporary =
             DiskCache + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
         IFileManager::Get().MakeDirectory(*FPaths::GetPath(DiskCache), true);
-        if (FFileHelper::SaveArrayToFile(RawListing, *Temporary) &&
+        if (FFileHelper::SaveArrayToFile(Wrapped, *Temporary) &&
             !IFileManager::Get().Move(*DiskCache, *Temporary, true, true))
             IFileManager::Get().Delete(*Temporary, false, true, true);
     }

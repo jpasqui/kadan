@@ -15,6 +15,8 @@ using namespace P4KadanImport;
 
 namespace
 {
+TSet<TWeakObjectPtr<UMaterialInterface>>* ActiveDeferredMaterials = nullptr;
+
 // The levels of the plan, whose saved state a reimport captures before a dependency changes them. None
 // when the run resumes.
 TSet<FString> WorldsToSave(const FP4KadanImportPlan& Plan, bool Resume)
@@ -28,6 +30,17 @@ TSet<FString> WorldsToSave(const FP4KadanImportPlan& Plan, bool Resume)
 }
 
 } // namespace
+
+bool P4IsDeferringMaterialShaderCompiles()
+{
+    return IsInGameThread() && ActiveDeferredMaterials != nullptr;
+}
+
+void P4NoteDeferredMaterialShaderCompile(UMaterialInterface* Material)
+{
+    if (IsInGameThread() && ActiveDeferredMaterials && IsValid(Material))
+        ActiveDeferredMaterials->Add(Material);
+}
 
 FP4KadanImportRun::FP4KadanImportRun(
     const FP4KadanImportSettings& InSettings, const FP4KadanImportPlan& InPlan, bool InResume)
@@ -51,17 +64,22 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
         return Out;
     }
 
-    // Cancel background D3D11 shader compilation queued by PostLoad when loading imported materials
-    // and instances during bulk import so ShaderCompileWorker processes do not saturate CPU/commit.
+    // Defer/cancel background D3D11 shader compilation while importing so ShaderCompileWorker
+    // processes do not saturate CPU/commit, then re-queue rendering shaders for every material
+    // that is still loaded once the import finishes.
+    TSet<TWeakObjectPtr<UMaterialInterface>> DeferredMaterials;
+    TSet<TWeakObjectPtr<UMaterialInterface>>* const PreviousDeferredMaterials = ActiveDeferredMaterials;
     FDelegateHandle CancelLoadedMaterialShaders;
     if (!GUsingNullRHI)
     {
+        ActiveDeferredMaterials = &DeferredMaterials;
         CancelLoadedMaterialShaders = FCoreUObjectDelegates::OnAssetLoaded.AddLambda(
             [](UObject* Asset)
             {
                 if (UMaterial* Material = Cast<UMaterial>(Asset))
                 {
                     Material->CancelOutstandingCompilation();
+                    P4NoteDeferredMaterialShaderCompile(Material);
                 }
                 else if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Asset))
                 {
@@ -69,6 +87,7 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
                         if (FMaterialResource* Resource =
                                 Instance->GetMaterialResource(GMaxRHIFeatureLevel, EMaterialQualityLevel::Type(Quality)))
                             Resource->CancelCompilation();
+                    P4NoteDeferredMaterialShaderCompile(Instance);
                 }
             });
     }
@@ -76,6 +95,29 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     {
         if (CancelLoadedMaterialShaders.IsValid())
             FCoreUObjectDelegates::OnAssetLoaded.Remove(CancelLoadedMaterialShaders);
+        ActiveDeferredMaterials = PreviousDeferredMaterials;
+        if (!GUsingNullRHI && DeferredMaterials.Num() > 0)
+        {
+            if (PreviousDeferredMaterials)
+            {
+                PreviousDeferredMaterials->Append(DeferredMaterials);
+            }
+            else
+            {
+                FMaterialUpdateContext UpdateContext;
+                for (const TWeakObjectPtr<UMaterialInterface>& Weak : DeferredMaterials)
+                {
+                    if (UMaterialInterface* Material = Weak.Get())
+                    {
+                        if (IsValid(Material))
+                        {
+                            UpdateContext.AddMaterialInterface(Material);
+                            Material->ForceRecompileForRendering();
+                        }
+                    }
+                }
+            }
+        }
     };
 
     Result->SetObjectField(TEXT("assets"), Replies);
@@ -113,9 +155,12 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     ImportRemainingDeclaredDependencies();
     ReimportLevelsChangedWhenOpened();
     ProveStrictClassDefaults();
-    const FString Preview = (ExtractedRecovery ? *ExtractedRecovery : *MaterialRecovery).PreviewNote();
-    if (!Preview.IsEmpty())
-        Warnings.AddUnique(Preview);
+    if (FP4MaterialRecovery* Recovery = ActiveMaterialRecovery())
+    {
+        const FString Preview = Recovery->PreviewNote();
+        if (!Preview.IsEmpty())
+            Warnings.AddUnique(Preview);
+    }
     return Finish();
 }
 
