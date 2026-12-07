@@ -1,4 +1,5 @@
 #include "P4CreatorReferencePreflight.h"
+#include "P4EnvParamTools.h"
 #include "P4GamePaths.h"
 #include "P4SwitchShaderMapFreeze.h"
 #include "P4TranslucentMaterialStaging.h"
@@ -129,6 +130,7 @@ bool P4PreflightCreatorReferences(const FP4ModDescriptor& Mod, const FP4CreatorR
             }
             if (UMaterialExpressionTextureBase* Expression = Cast<UMaterialExpressionTextureBase>(Object))
                 Used.Add(Expression->Texture);
+            P4GatherEnvParamReferences(Object, Used);
             for (UObject* Asset : Used)
                 if (Asset && P4IsContentPackageIgnoringCase(Asset->GetOutermost()->GetName()))
                     if (!AddPackage(Asset->GetOutermost()->GetName()))

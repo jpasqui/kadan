@@ -1,4 +1,5 @@
 #include "P4KadanAssetPolicy.h"
+#include "P4EnvParamTools.h"
 #include "P4GameNames.h"
 #include "Misc/App.h"
 #include "P4OriginalRecord.h"
@@ -296,7 +297,7 @@ bool HasWholeGameAssetRoute(const UObject* Asset)
     return Asset->IsA<USkeletalMesh>() || Asset->IsA<USkeleton>() || Asset->IsA<UAnimSequence>() ||
         Asset->IsA<UAnimMontage>() || Asset->IsA<UAnimComposite>() || Asset->IsA<UBlendSpaceBase>() ||
         Asset->IsA<UTexture2D>() || Asset->IsA<UTextureCube>() || Asset->IsA<UTexture2DArray>() ||
-        Asset->IsA<UVolumeTexture>() || Asset->IsA<UStaticMesh>();
+        Asset->IsA<UVolumeTexture>() || Asset->IsA<UStaticMesh>() || P4IsEnvParamAsset(Asset);
 }
 
 FAssetPolicy GetAssetPolicy(UObject* Asset)

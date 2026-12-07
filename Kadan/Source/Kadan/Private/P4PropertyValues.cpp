@@ -1,5 +1,7 @@
 #include "P4AuthoringRows.h"
+#include "P4EnvParamTools.h"
 #include "P4GamePaths.h"
+#include "UObject/UObjectIterator.h"
 #include "P4GameNames.h"
 #include "P4NativeHash.h"
 #include "Serialization/JsonSerializer.h"
@@ -411,8 +413,18 @@ int32 UP4AuthoringTools::EnableOriginalAssetDetails()
             EnableOriginalFields(Class);
             ++Count;
         }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        if (P4IsEnvParamAssetClass(Class))
+        {
+            EnableOriginalFields(Class);
+            ++Count;
+        }
+    }
     // Factory CDOs can precede optional recovered modules during editor startup.
     GetMutableDefault<UP4ActorCountsFactory>()->ResolveSupportedClass();
+    GetMutableDefault<UP4EnvParamSceneFactory>()->ResolveSupportedClass();
     return Count;
 }
 

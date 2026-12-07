@@ -1,5 +1,6 @@
 #include "P4GameLighting.h"
 #include "P4ExportProgress.h"
+#include "Components/ReflectionCaptureComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "P4AddedLightingAttachment.h"
 #include "P4ExportContainer.h"
@@ -68,6 +69,13 @@ FString P4AddedBakedLightIssue(UWorld* Level)
         TInlineComponentArray<UActorComponent*> Parts(Actor);
         for (UActorComponent* Part : Parts)
         {
+            if (Cast<UReflectionCaptureComponent>(Part))
+            {
+                return FString::Printf(
+                    TEXT("%s in %s is an added reflection capture, which cannot be baked into an imported game level "
+                         "(leaving it unbaked causes white exposure blowup in-game). Remove it or place it in a custom level."),
+                    *Actor->GetActorLabel(), *FPackageName::GetShortName(Level->GetOutermost()->GetName()));
+            }
             // A sky light's build data is not kept under its own identity, as for the game's own sky lights.
             const ULightComponentBase* Light = Cast<ULightComponentBase>(Part);
             if (!Light || Light->IsA<USkyLightComponent>() || (!Light->HasStaticLighting() && !Light->HasStaticShadowing()))
