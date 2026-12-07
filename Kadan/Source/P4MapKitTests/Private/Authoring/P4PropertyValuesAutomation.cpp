@@ -1,14 +1,19 @@
 #include "P4AuthoringRows.h"
 #if WITH_DEV_AUTOMATION_TESTS && defined(P4_MAPKIT_TESTS) && P4_MAPKIT_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Editor.h"
 #include "Curves/CurveVector.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 #include "Engine/World.h"
+#include "Engine/Blueprint.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "Engine/SCS_Node.h"
 #include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Materials/Material.h"
 #include "Animation/AnimClassData.h"
 #include "Serialization/JsonSerializer.h"
@@ -613,6 +618,50 @@ bool FP4PropertyCallbackAutomation::RunTest(const FString& Parameters)
     TestEqual(TEXT("Native post-edit removal restores whole edited root"),
         UP4AuthoringTools::PropertyJson(Component.Get(), TEXT("OverrideMaterials")), BeforeInvalidSlot);
     TestFalse(TEXT("Native post-edit refusal restores previous clean package state"), Package->IsDirty());
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4EditableComponentRerunConstructionAutomation,
+    "P4MapKit.Quality.EditableComponentRerunConstruction",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4EditableComponentRerunConstructionAutomation::RunTest(const FString& Parameters)
+{
+    (void)Parameters;
+    UPackage* BpPackage = CreatePackage(TEXT("/Game/NativePropertyEditTests/SCSComponentBp"));
+    UBlueprint* Bp = FKismetEditorUtilities::CreateBlueprint(
+        AActor::StaticClass(), BpPackage, TEXT("SCSComponentBp"), BPTYPE_Normal, UBlueprint::StaticClass(),
+        UBlueprintGeneratedClass::StaticClass());
+    if (!TestNotNull(TEXT("Blueprint created"), Bp) || !TestNotNull(TEXT("SCS created"), Bp->SimpleConstructionScript))
+        return false;
+    USCS_Node* Node = Bp->SimpleConstructionScript->CreateNode(UStaticMeshComponent::StaticClass(), TEXT("MeshPart"));
+    Bp->SimpleConstructionScript->AddNode(Node);
+    FKismetEditorUtilities::CompileBlueprint(Bp);
+    if (!TestNotNull(TEXT("Blueprint compiled"), Bp->GeneratedClass.Get()))
+        return false;
+
+    UPackage* WorldPkg = CreatePackage(TEXT("/Game/NativePropertyEditTests/SCSComponentWorld"));
+    UWorld* World = UWorld::CreateWorld(EWorldType::Editor, false, TEXT("SCSComponentWorld"), WorldPkg, false);
+    ON_SCOPE_EXIT
+    {
+        if (World)
+            World->DestroyWorld(false);
+    };
+    if (!TestNotNull(TEXT("World created"), World))
+        return false;
+    AActor* Actor = World->SpawnActor<AActor>(Bp->GeneratedClass, FVector::ZeroVector, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Blueprint actor spawned"), Actor))
+        return false;
+    UStaticMeshComponent* Before = FindObjectFast<UStaticMeshComponent>(Actor, TEXT("MeshPart"));
+    if (!TestNotNull(TEXT("SCS component exists before edit"), Before))
+        return false;
+
+    const bool Edited = UP4AuthoringTools::SetEditablePropertyText(Before, TEXT("LDMaxDrawDistance"), TEXT("1234.0"));
+    TestTrue(TEXT("SetEditablePropertyText succeeds even when RerunConstructionScripts replaces the component"), Edited);
+    UStaticMeshComponent* After = FindObjectFast<UStaticMeshComponent>(Actor, TEXT("MeshPart"));
+    if (!TestNotNull(TEXT("SCS component exists after edit"), After))
+        return false;
+    TestEqual(TEXT("Edited value persists on the reconstructed SCS component"),
+        UP4AuthoringTools::PropertyJson(After, TEXT("LDMaxDrawDistance")), FString(TEXT("1234.0")));
     return !HasAnyErrors();
 }
 #endif

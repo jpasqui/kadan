@@ -107,6 +107,27 @@ bool FillVariant(P::Slot Slot, const P::Context& Context, UObject* Owner, AActor
             return false;
         }
     }
+    // LifeComponent.Life is EditConst (initialized to the C++ default 100 in stubs rather than MaxLife).
+    // When a creator changes MaxLife while Life remains untouched at its default, match Life to MaxLife
+    // so the actor spawns at full health instead of 100 HP.
+    if (!ClassDefaults && Slot == P::Slot::LifeDynamic && Owner)
+    {
+        if (UObject* Archetype = Owner->GetArchetype())
+        {
+            const FFloatProperty* MaxLifeProp = FindFProperty<FFloatProperty>(Owner->GetClass(), TEXT("MaxLife"));
+            const FFloatProperty* LifeProp = FindFProperty<FFloatProperty>(Owner->GetClass(), TEXT("Life"));
+            if (MaxLifeProp && LifeProp && LifeProp->HasAnyPropertyFlags(CPF_EditConst))
+            {
+                const float PlacedMax = MaxLifeProp->GetPropertyValue_InContainer(Owner);
+                const float DefaultMax = MaxLifeProp->GetPropertyValue_InContainer(Archetype);
+                const float PlacedLife = LifeProp->GetPropertyValue_InContainer(Owner);
+                const float DefaultLife = LifeProp->GetPropertyValue_InContainer(Archetype);
+                if (PlacedMax != DefaultMax && (PlacedLife == DefaultLife || PlacedLife == DefaultMax))
+                    if (P::Value* LifeVal = Out.Root.Find("LifeComponent.Life"))
+                        LifeVal->Bits = P::Value::FloatBits(PlacedMax);
+            }
+        }
+    }
     return true;
 }
 
