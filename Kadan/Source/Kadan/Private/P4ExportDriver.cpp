@@ -185,6 +185,8 @@ bool FP4ExportRun::ReadDeclarations()
             {
                 DestinationLevels.Add(Build.World);
                 DestinationWorlds.Add(Build.World);
+                if (Plan.bOlimar)
+                    OlimarWorlds.Add(Build.World);
                 DestinationLevels.Append(Build.Sublevels);
             }
         int32 WithNights = 0;
@@ -1636,7 +1638,8 @@ bool FP4ExportRun::CookOwnPackages()
                 if (DestinationWorlds.Contains(Package))
                 {
                     FString NavigationTold, NavigationWhy;
-                    if (!P4LevelGameNavigation(Cast<UWorld>(Asset), true, NavigationTold, NavigationWhy))
+                    if (!P4LevelGameNavigation(
+                            Cast<UWorld>(Asset), true, NavigationTold, NavigationWhy, OlimarWorlds.Contains(Package)))
                         return Fail(NavigationWhy);
                     Result.Told.AddUnique(NavigationTold);
                 }

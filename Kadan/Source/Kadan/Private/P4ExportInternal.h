@@ -276,6 +276,8 @@ private:
     // Of those, the levels the game opens as maps: a stage's, an area build's and a cave floor's own level. Each
     // brings the navigation Pikmin walk by (P4LevelGameNavigation).
     TSet<FString> DestinationWorlds;
+    // New area worlds offered in Olimar's Shipwreck Tale (bOlimar): also require the three Hero navigation meshes.
+    TSet<FString> OlimarWorlds;
     FString NewStages;
     TArray<TUniquePtr<FP4DandoriStageAssets>> StageAssets;
     // The mod's new areas: their plans, the "new_maps" section and each build's generated scene and counts.

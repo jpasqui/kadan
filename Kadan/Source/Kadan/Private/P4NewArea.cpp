@@ -179,6 +179,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     Plan.Id = Form->ShortName;
     Plan.Entry = Wide(Area::Entry(In, Builds));
     Plan.Nights = Form->Nights;
+    Plan.bOlimar = Form->bOlimar;
     for (const Area::Quest& Quest : Quests)
         Plan.Quests.Add({Wide(Quest.Row), Wide(Quest.Json)});
     for (const Area::Build& B : Builds)

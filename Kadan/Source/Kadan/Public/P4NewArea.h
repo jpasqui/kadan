@@ -155,6 +155,7 @@ struct KADAN_API FP4NewAreaPlan
     FString Entry; // the area's entry under "new_maps", JSON
     TArray<FP4NewAreaQuest> Quests;
     TArray<FP4AreaNight> Nights;
+    bool bOlimar = false;
 };
 
 // The object path of the game's DT_QuestEtc, the table an area's quest goes into.

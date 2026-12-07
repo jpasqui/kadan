@@ -43,6 +43,7 @@
 #include "P4CollisionDetails.h"
 #include "P4EnvControllerDetails.h"
 #include "P4WorldSettingsDetails.h"
+#include "P4GameplayVisualizers.h"
 #include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"
@@ -195,6 +196,7 @@ void FKadanModule::AfterEngineInit()
     P4StartOriginalComponentReferences();
     P4Kadan::InitializeMutationGuards();
     P4RegisterKadanEditor();
+    P4RegisterGameplayVisualizers();
     UP4AuthoringTools::EnableOriginalAssetDetails();
     if (GEngine && !ActorAddedHandle.IsValid())
         ActorAddedHandle = GEngine->OnLevelActorAdded().AddLambda(
@@ -405,6 +407,7 @@ void FKadanModule::ShutdownModule()
     P4StopGateWallPreviews();
     P4StopBuildObjectPreviews();
     P4CancelQueuedBuildPreviews();
+    P4UnregisterGameplayVisualizers();
     P4UnregisterKadanEditor();
     P4Kadan::ShutdownMutationGuards();
 #if P4_KADAN_TEST_SEAMS

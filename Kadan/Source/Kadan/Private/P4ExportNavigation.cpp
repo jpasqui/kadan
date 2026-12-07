@@ -6,6 +6,8 @@
 #include "P4GamePreviewNavigation.h"
 #include "P4KadanImport.h"
 #include "P4NavigationLayer.h"
+#include "P4NewArea.h"
+#include "P4WorldSettingsDetails.h"
 #include "P4LevelChanges.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4OriginalNavigationMesh.h"
@@ -582,7 +584,13 @@ struct FGameAgents
     TArray<FNavDataConfig> Agents;
 };
 
-bool GameAgents(FGameAgents& Out, FString& Error)
+bool WorldNeedsHeroNavigation(const UWorld* World)
+{
+    const UP4NewArea* Area = Cast<UP4NewArea>(P4FindLevelSettingsForm(World));
+    return Area && Area->bOlimar;
+}
+
+bool GameAgents(FGameAgents& Out, FString& Error, bool bIncludeHero = false)
 {
     UClass* Class = GameNavigationSystemClass();
     if (!Class)
@@ -595,7 +603,9 @@ bool GameAgents(FGameAgents& Out, FString& Error)
     for (int32 Index = 0; Index < All.Num(); ++Index)
     {
         UClass* Data = All[Index].GetNavDataClass<ANavigationData>();
-        if (!Data || !Data->IsChildOf(ARecastNavMesh::StaticClass()) || IsHero(All[Index].Name.ToString()))
+        if (!Data || !Data->IsChildOf(ARecastNavMesh::StaticClass()))
+            continue;
+        if (!bIncludeHero && IsHero(All[Index].Name.ToString()))
             continue;
         Out.Mask.Set(Index);
         Out.Agents.Add(All[Index]);
@@ -613,10 +623,13 @@ bool GameAgents(FGameAgents& Out, FString& Error)
 FString AgentLabel(const FNavDataConfig& Agent)
 {
     const FString Name = Agent.Name.ToString();
-    return Name == TEXT("Pikmin") ? FString(TEXT("Pikmin"))
-        : Name == TEXT("SmallOtakara") ? FString(TEXT("small loads"))
-        : Name == TEXT("BigOtakara")   ? FString(TEXT("large loads"))
-                                       : Name;
+    return Name == TEXT("Pikmin")           ? FString(TEXT("Pikmin"))
+        : Name == TEXT("SmallOtakara")      ? FString(TEXT("small loads"))
+        : Name == TEXT("BigOtakara")        ? FString(TEXT("large loads"))
+        : Name == TEXT("PikminHero")        ? FString(TEXT("Pikmin (Olimar)"))
+        : Name == TEXT("SmallOtakaraHero")  ? FString(TEXT("small loads (Olimar)"))
+        : Name == TEXT("BigOtakaraHero")    ? FString(TEXT("large loads (Olimar)"))
+                                            : Name;
 }
 
 void CountMesh(const ARecastNavMesh* Mesh, int32& Tiles, int32& Polygons)
@@ -708,11 +721,21 @@ bool BuildInCopy(UWorld* World, const FGameAgents& Game, const FString& Name, FS
             TEXT(". Open the level and choose Kadan > Set up level.");
         return false;
     }
+    bool HasHeroSublevel = false;
+    for (const TPair<ULevel*, bool>& Entry : Snapshot.Variants())
+        if (Entry.Value)
+            HasHeroSublevel = true;
+    const bool SplitHeroPass = HasHeroSublevel &&
+        Game.Agents.ContainsByPredicate([](const FNavDataConfig& Agent) { return IsHero(Agent.Name.ToString()); });
+
+    UPackage* Package = World->GetOutermost();
+    const bool WasDirty = Package->IsDirty();
+    auto RunPass = [&](bool bHeroPass, bool bOnlyHeroFilter) -> bool
     {
         FBuildScene Scene;
         Scene.World = Copy;
         Scene.LevelVariants = &Snapshot.Variants();
-        if (!Scene.Show(false, Why))
+        if (!Scene.Show(bHeroPass, Why))
             return false;
         FP4ResumeNativePreviews Previews;
         ON_SCOPE_EXIT
@@ -721,31 +744,45 @@ bool BuildInCopy(UWorld* World, const FGameAgents& Game, const FString& Name, FS
         };
         P4ApplyNavigationPreviews(Copy);
         Running.System->Build();
-    }
-    UPackage* Package = World->GetOutermost();
-    const bool WasDirty = Package->IsDirty();
-    for (const FNavDataConfig& Agent : Game.Agents)
-    {
-        ARecastNavMesh* Own = AgentMesh(World, Agent);
-        // A level without the mesh is told so after.
-        if (!Own)
-            continue;
-        // The copy keeps the names of the level's actors.
-        const ARecastNavMesh* Built = Own->GetLevel() == World->PersistentLevel
-            ? FindObject<ARecastNavMesh>(Copy->PersistentLevel, *Own->GetName())
-            : nullptr;
-        if (!P4CopyNavigationTiles(Built, *Own))
+        for (const FNavDataConfig& Agent : Game.Agents)
         {
-            Why = NoNavigation(Name, Agent);
+            if (bOnlyHeroFilter && IsHero(Agent.Name.ToString()) != bHeroPass)
+                continue;
+            ARecastNavMesh* Own = AgentMesh(World, Agent);
+            // A level without the mesh is told so after.
+            if (!Own)
+                continue;
+            // The copy keeps the names of the level's actors.
+            const ARecastNavMesh* Built = Own->GetLevel() == World->PersistentLevel
+                ? FindObject<ARecastNavMesh>(Copy->PersistentLevel, *Own->GetName())
+                : nullptr;
+            if (!P4CopyNavigationTiles(Built, *Own))
+            {
+                Why = NoNavigation(Name, Agent);
+                return false;
+            }
+        }
+        return true;
+    };
+    if (SplitHeroPass)
+    {
+        if (!RunPass(false, true) || !RunPass(true, true))
+        {
+            Package->SetDirtyFlag(WasDirty);
             return false;
         }
+    }
+    else if (!RunPass(false, false))
+    {
+        Package->SetDirtyFlag(WasDirty);
+        return false;
     }
     Package->SetDirtyFlag(WasDirty);
     return true;
 }
 } // namespace
 
-bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error)
+bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error, bool bIncludeHero)
 {
     Built.Reset();
     Error.Reset();
@@ -755,7 +792,7 @@ bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error
         return false;
     }
     FGameAgents Game;
-    if (!GameAgents(Game, Error))
+    if (!GameAgents(Game, Error, bIncludeHero || WorldNeedsHeroNavigation(World)))
         return false;
     UClass* GameClass = GameNavigationSystemClass();
     AWorldSettings* Settings = World->PersistentLevel->GetWorldSettings(false);
@@ -837,7 +874,7 @@ bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error
     return true;
 }
 
-bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& Why)
+bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& Why, bool bIncludeHero)
 {
     Told.Reset();
     Why.Reset();
@@ -846,8 +883,9 @@ bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& 
         Why = TEXT("The level is not loaded.");
         return false;
     }
+    const bool Hero = bIncludeHero || WorldNeedsHeroNavigation(World);
     FGameAgents Game;
-    if (!GameAgents(Game, Why))
+    if (!GameAgents(Game, Why, Hero))
         return false;
     const FString Name = FPackageName::GetShortName(World->GetOutermost()->GetName());
     if (!GameNavigationConfig(World))
