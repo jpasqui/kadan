@@ -7,6 +7,7 @@
 #include "dandori_stage.h"
 #include "new_area.h"
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,6 +55,21 @@ inline constexpr const char* kLumiknoll = "/Game/Carrot4/Placeables/Objects/Wasu
 inline constexpr const char* kGlow = "/Game/Carrot4/Placeables/Objects/Wasurena/GHikariStation.GHikariStation_C";
 inline constexpr const char* kNightPart = "Objects_Night";
 inline constexpr const char* kNavBounds = "/Script/NavigationSystem.NavMeshBoundsVolume";
+
+// Whether a sublevel part (the suffix after "<Base>_", e.g. "Objects", "Objects_Night", "Teki", "NPC", "Demo",
+// "Sound") uses LevelStreamingDynamic in stock maps (never auto-loaded at runtime; its gameplay objects are
+// spawned from AP_* placement lists instead). Visual/structural sublevels ("Ground", "GameArea", "Background",
+// "Foliage", "Plants", "Effects", "Player", "SoundOption") use LevelStreamingAlwaysLoaded.
+inline bool IsDynamicSublevelPart(const std::string& Part) {
+    std::string Tail = Part;
+    if (Tail.compare(0, 5, "Hero_") == 0) Tail.erase(0, 5);
+    const auto Matches = [&](const char* Prefix) {
+        const std::size_t Len = std::strlen(Prefix);
+        return Tail == Prefix || (Tail.size() > Len && Tail.compare(0, Len, Prefix) == 0 && Tail[Len] == '_');
+    };
+    return Matches("Objects") || Matches("Teki") || Matches("NPC") || Matches("Demo") || Matches("Sound") ||
+           Tail == "LVS_Objects" || Tail == "LVS_Demo";
+}
 // The height of a new level's ground: the top of the starter floor, where the base, the holes and a night's objects
 // stand. A captain starts this far above the camp.
 inline constexpr double kGround = 0;

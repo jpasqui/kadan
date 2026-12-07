@@ -13,8 +13,13 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/new_area.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/LevelStreaming.h"
+#include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/VolumeTexture.h"
+#include "GameFramework/WorldSettings.h"
+#include "Misc/ScopeExit.h"
 
 using namespace P4Export;
 
@@ -39,7 +44,8 @@ bool FP4ExportRun::Execute()
         &FP4ExportRun::PrepareWorkFolders,
         &FP4ExportRun::StageMaterials, &FP4ExportRun::BuildNavigation, &FP4ExportRun::ChooseLightingMap,
         &FP4ExportRun::TellGameMaterialUsage, &FP4ExportRun::ExportAddedLevels, &FP4ExportRun::BuildLighting,
-        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookDestinations, &FP4ExportRun::CookWholeLevels, &FP4ExportRun::CookNativeTables,
+        &FP4ExportRun::CookPlacementLists, &FP4ExportRun::CookDestinations, &FP4ExportRun::CookWholeLevels,
+        &FP4ExportRun::CookNativePlacements, &FP4ExportRun::CookNativeTables,
         &FP4ExportRun::CookOwnPackages, &FP4ExportRun::AddDestinationMaps,
         &FP4ExportRun::WriteManifest, &FP4ExportRun::PackContainer,
         &FP4ExportRun::WritePreparedFiles, &FP4ExportRun::Publish};
@@ -315,31 +321,76 @@ bool FP4ExportRun::ReadLevelEdits()
                 // The level keeps the game's built lighting only while nothing drawn with it changed. A mesh added
                 // to it or a lit actor of the game's moved, changed or taken out has no baked lighting there (it
                 // draws black in a cave), so the map's lighting is built again with the level as it is and ships
-                // with it. As in the export of a list of changes, a gameplay object the game builds from a row of its
-                // placement lists is only the editor's picture in the level: moving or removing one changes nothing
-                // the game draws with the level's lighting. When those lists cannot be read, every lit actor counts.
-                // A level whose changes cannot be read is built again too.
+                // with it. Gameplay objects the game builds from placement lists update those placement lists
+                // (through Tsuchi's PlacementChanges/Placements when WholeLevels, or by patching the stock AP_*
+                // assets directly when Native/Without Tsuchi) and leave the level's lighting as it is.
                 {
                     const FP4LevelChangesResult Changes = P4AnalyzeOriginalLevelChanges(World);
-                    Edit.RebuildLighting = !Changes.IsValid() || Changes.AddedUnlit.Num() > 0;
-                    if (!Edit.RebuildLighting && Changes.LitByGame.Num())
+                    const FString ListFolder = P4MapPlacementFolder(Request.ExtractedGameDirectory, Package);
+                    const bool NeedsRows = Changes.IsValid() &&
+                        (Changes.Moved.Num() || Changes.OtherChanged.Num() || Changes.Removed.Num() ||
+                            Changes.LitByGame.Num());
+                    if (NeedsRows && !ListFolder.IsEmpty() && !GameRows.Contains(ListFolder))
                     {
-                        const FString ListFolder = P4MapPlacementFolder(Request.ExtractedGameDirectory, Package);
-                        if (!ListFolder.IsEmpty() && !GameRows.Contains(ListFolder))
+                        TArray<FP4GamePlacementRow> Rows;
+                        if (!P4ReadGamePlacementLists(ListFolder, Rows, Error))
+                            return Fail(TEXT("The game's placement lists of ") + Groups[Index].Map +
+                                TEXT(" could not be read (") + Error + TEXT(")."));
+                        GameRows.Add(ListFolder, MoveTemp(Rows));
+                    }
+                    TArray<AActor*> Gameplay;
+                    if (World->PersistentLevel)
+                        for (AActor* Actor : World->PersistentLevel->Actors)
+                            if (P4IsGameplayActor(Actor))
+                                Gameplay.Add(Actor);
+                    const FP4PlaceInMap InLevel(Gameplay, FString());
+                    if (!WholeLevelPlacements(World, Changes, Maps[Index], Edit, Error,
+                            ListFolder.IsEmpty() ? nullptr : GameRows.Find(ListFolder)))
+                        return Fail(Error);
+                    Result.GameRowEdits.Append(Edit.RowEdits);
+                    Result.Told.Append(Edit.Told);
+                    // Gameplay actors placed inside a non-auto-loaded LevelStreamingDynamic sublevel (Objects, Teki,
+                    // NPC, etc.) stay in the cooked .umap just like stock maps; actors placed directly in an
+                    // AlwaysLoaded level (_P, GameArea, etc.) are left out of the cooked .umap so they do not spawn twice.
+                    if (Edit.Placed.Num())
+                    {
+                        bool bDynamicSublevel = false;
+                        if (Package != Groups[Index].Map)
                         {
-                            TArray<FP4GamePlacementRow> Rows;
-                            FString Unread;
-                            if (P4ReadGamePlacementLists(ListFolder, Rows, Unread))
-                                GameRows.Add(ListFolder, MoveTemp(Rows));
+                            if (UWorld* MapWorld = LoadObject<UWorld>(
+                                    nullptr, *P4ObjectPathOf(Groups[Index].Map), nullptr, LOAD_NoWarn | LOAD_Quiet))
+                            {
+                                for (const ULevelStreaming* Streaming : MapWorld->GetStreamingLevels())
+                                {
+                                    const ULevelStreamingDynamic* Dynamic = Cast<ULevelStreamingDynamic>(Streaming);
+                                    if (Dynamic && Dynamic->GetWorldAssetPackageName() == Package &&
+                                        !Dynamic->bInitiallyLoaded && !Dynamic->ShouldBeLoaded())
+                                    {
+                                        bDynamicSublevel = true;
+                                        break;
+                                    }
+                                }
+                            }
                         }
-                        TMap<FString, FP4GameRowEdit> RowEdits;
-                        FString Unread;
-                        const TArray<FP4GamePlacementRow>* Rows = GameRows.Find(ListFolder);
-                        const bool RowsRead = Rows && P4GameRowsOfLevelEdit(World, Changes, Rows, RowEdits, Unread);
-                        for (const FString& Lit : Changes.LitByGame)
-                            Edit.RebuildLighting = Edit.RebuildLighting || !RowsRead || !RowEdits.Contains(Lit) ||
-                                Changes.OtherChanged.ContainsByPredicate(
-                                    [&](const FP4LevelActorChanges& Changed) { return Changed.Actor == Lit; });
+                        if (!bDynamicSublevel && World->PersistentLevel)
+                        {
+                            TSet<const AActor*> PlacedSet;
+                            for (AActor* Actor : Edit.Placed)
+                            {
+                                PlacedSet.Add(Actor);
+                                LeftOutOfCook.FindOrAdd(Package).Add(Actor);
+                            }
+                            for (AActor* Actor : World->PersistentLevel->Actors)
+                            {
+                                if (!IsValid(Actor))
+                                    continue;
+                                const AActor* Top = Actor;
+                                while (const AActor* Parent = Top->GetParentActor())
+                                    Top = Parent;
+                                if (Top != Actor && PlacedSet.Contains(Top))
+                                    LeftOutOfCook.FindOrAdd(Package).Add(Actor);
+                            }
+                        }
                     }
                 }
                 // The creator's assets the level names (an added cube's mesh, the materials set on it), so they
@@ -393,6 +444,10 @@ bool FP4ExportRun::ReadLevelEdits()
 
 bool FP4ExportRun::BuildPlacementLists()
 {
+    // Without Tsuchi, added gameplay actors are appended directly into the stock map's AP_* assets in
+    // CookNativePlacements() instead of shipping separate mod placement lists.
+    if (Request.Native)
+        return true;
     for (int32 Index = 0; Index < Groups.Num(); ++Index)
     {
         PlacementLists.Add(MakeUnique<FP4PlacementList>());
@@ -438,11 +493,26 @@ bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray
     TArray<AActor*> Both, Day, Night;
     TArray<FString> Levels{World};
     Levels.Append(Sublevels);
+    // Non-auto-loaded LevelStreamingDynamic sublevels (Objects, Objects_Night, Teki, NPC, etc.) are never loaded
+    // automatically at runtime by the game: their gameplay actors stay in the cooked .umap (matching stock maps)
+    // while also going into the AP_* placement list. AlwaysLoaded levels (persistent _P, Ground, legacy AlwaysLoaded
+    // Objects) still strip gameplay actors from the cooked .umap to prevent duplicate spawns.
+    TSet<FString> DynamicSublevels;
+    if (const UWorld* MainWorld = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(World), nullptr, LOAD_NoWarn | LOAD_Quiet))
+    {
+        for (const ULevelStreaming* Streaming : MainWorld->GetStreamingLevels())
+        {
+            const ULevelStreamingDynamic* Dynamic = Cast<ULevelStreamingDynamic>(Streaming);
+            if (Dynamic && !Dynamic->bInitiallyLoaded && !Dynamic->ShouldBeLoaded())
+                DynamicSublevels.Add(Dynamic->GetWorldAssetPackageName());
+        }
+    }
     for (const FString& Package : Levels)
     {
         const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
         if (!Level || !Level->PersistentLevel)
             return Fail(Package + TEXT(" could not be loaded."));
+        const bool bStripFromCook = !DynamicSublevels.Contains(Package);
         const ETime Time =
             AtNight ? P4MapKit::NewArea::TimeOf(TCHAR_TO_UTF8(*FPackageName::GetShortName(Package))) : ETime::Both;
         TArray<AActor*>& Placed = Time == ETime::Night ? Night : Time == ETime::Day ? Day : Both;
@@ -452,20 +522,22 @@ bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray
             if (!IsValid(Actor))
                 continue;
             // A child actor is made by its parent's own component. The game makes it again when it places the
-            // parent from the list, so one whose parent is placed is neither a row of its own nor in the cooked level.
+            // parent from the list, so one whose parent is placed is neither a row of its own nor in the cooked level
+            // (when the level is AlwaysLoaded).
             const AActor* Top = Actor;
             while (const AActor* Parent = Top->GetParentActor())
                 Top = Parent;
             if (Top != Actor)
             {
-                if (Places(Top))
+                if (bStripFromCook && Places(Top))
                     LeftOutOfCook.FindOrAdd(Package).Add(Actor);
                 continue;
             }
             if (Places(Actor))
             {
                 Placed.Add(Actor);
-                LeftOutOfCook.FindOrAdd(Package).Add(Actor);
+                if (bStripFromCook)
+                    LeftOutOfCook.FindOrAdd(Package).Add(Actor);
             }
         }
     }
@@ -1277,6 +1349,11 @@ bool FP4ExportRun::CookWholeLevels()
         if (!World || !Materials->Remap(World, Error))
             return Fail(Error.IsEmpty() ? TEXT("Selected original World could not be loaded") : Error);
         const FString Base = CookedBase(Stage, Package);
+        TArray<TWeakObjectPtr<AActor>> LeaveActors;
+        P4EditorAddedNavigationActors(World, LeaveActors);
+        if (const auto* Left = LeftOutOfCook.Find(Package))
+            LeaveActors.Append(*Left);
+        FP4LeaveOutOfSave LeaveOut(LeaveActors);
         FP4CookMovableRoots Movable(World);
         FP4CookGateWalls Walls(World);
         if (!P4CookWholeOriginalLevel(World, Base, Error) || !Follow(Package, Base + TEXT(".umap")))
@@ -1290,6 +1367,173 @@ bool FP4ExportRun::CookWholeLevels()
         Result.Told.Add(FString::Printf(
             TEXT("%s is shipped whole at the game's path. Another mod that edits this level replaces it."),
             *FPackageName::GetShortName(Package)));
+    }
+    return true;
+}
+
+bool FP4ExportRun::CookNativePlacements()
+{
+    if (!Request.Native)
+        return true;
+
+    struct FNativeListWork
+    {
+        FString MapPackage;
+        FP4NativePlacementPatch Patch;
+        TArray<AActor*> AddedDay;
+        TArray<AActor*> AddedNight;
+    };
+    TMap<FString, FNativeListWork> WorkByList;
+
+    auto ResolveTargetList = [&](const FString& MapPackage, const FString& LevelPackage) -> FString
+    {
+        const FString MapLeaf = FPackageName::GetLongPackageAssetName(MapPackage);
+        FString MapBase = MapLeaf;
+        MapBase.RemoveFromEnd(TEXT("_P"));
+        const FString LevelLeaf = FPackageName::GetLongPackageAssetName(LevelPackage);
+        TArray<FString> Candidates;
+        if (LevelLeaf.StartsWith(MapBase + TEXT("_"), ESearchCase::CaseSensitive))
+        {
+            const FString Part = LevelLeaf.Mid(MapBase.Len());
+            Candidates.Add(P4GamePlacementListPackage(LevelPackage, TEXT("AP_") + MapLeaf + Part));
+        }
+        Candidates.Add(P4GamePlacementListPackage(LevelPackage, TEXT("AP_") + MapLeaf + TEXT("_Objects")));
+        Candidates.Add(P4GamePlacementListPackage(LevelPackage, TEXT("AP_") + MapLeaf + TEXT("_Objects_Day")));
+        for (const FString& Candidate : Candidates)
+            if (Inventory.Contains(FName(*Candidate)))
+                return Candidate;
+        if (UWorld* MapWorld = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(MapPackage), nullptr, LOAD_NoWarn | LOAD_Quiet))
+        {
+            AWorldSettings* Settings = MapWorld->PersistentLevel ? MapWorld->PersistentLevel->GetWorldSettings(false) : nullptr;
+            FArrayProperty* ListsField = Settings
+                ? FindFProperty<FArrayProperty>(Settings->GetClass(), TEXT("ActorPlacementInfoListAssets"))
+                : nullptr;
+            FObjectPropertyBase* EntryField = ListsField ? CastField<FObjectPropertyBase>(ListsField->Inner) : nullptr;
+            if (EntryField)
+            {
+                FScriptArrayHelper Lists(ListsField, ListsField->ContainerPtrToValuePtr<void>(Settings));
+                for (int32 i = 0; i < Lists.Num(); ++i)
+                {
+                    UObject* Holder = EntryField->GetObjectPropertyValue(Lists.GetRawPtr(i));
+                    FArrayProperty* AssetsField =
+                        Holder ? CastField<FArrayProperty>(Holder->GetClass()->FindPropertyByName(TEXT("AssetList"))) : nullptr;
+                    FObjectPropertyBase* AssetEntry =
+                        AssetsField ? CastField<FObjectPropertyBase>(AssetsField->Inner) : nullptr;
+                    if (!AssetEntry)
+                        continue;
+                    FScriptArrayHelper Assets(AssetsField, AssetsField->ContainerPtrToValuePtr<void>(Holder));
+                    for (int32 j = 0; j < Assets.Num(); ++j)
+                        if (UObject* Info = AssetEntry->GetObjectPropertyValue(Assets.GetRawPtr(j)))
+                            return Info->GetOutermost()->GetName();
+                }
+            }
+        }
+        return FString();
+    };
+
+    // 1. Collect removals, moves, and blob option updates on stock AP_* lists.
+    for (int32 Index = 0; Index < Groups.Num(); ++Index)
+    {
+        for (const auto& Pair : Maps[Index].PlacementChanges)
+        {
+            const FString ListPackage = UTF8_TO_TCHAR(Pair.first.c_str());
+            const P4MapKit::Export::PlacementEdit& Edit = Pair.second;
+            if (Edit.Remove.empty() && Edit.Move.empty() && Edit.Set.empty())
+                continue;
+            FNativeListWork& Work = WorkByList.FindOrAdd(ListPackage);
+            Work.MapPackage = Groups[Index].Map;
+            for (uint64 Id : Edit.Remove)
+                Work.Patch.Remove.AddUnique(Id);
+            for (const auto& Move : Edit.Move)
+            {
+                const auto& T = Move.second;
+                const FTransform Place(FRotator(T.Rotation[0], T.Rotation[1], T.Rotation[2]).Quaternion(),
+                    FVector(T.Location[0], T.Location[1], T.Location[2]),
+                    FVector(T.Scale[0], T.Scale[1], T.Scale[2]));
+                Work.Patch.Move.Add(Move.first, Place);
+            }
+            for (const auto& Set : Edit.Set)
+            {
+                TMap<FString, TArray<uint8>>& Blobs = Work.Patch.SetBlobs.FindOrAdd(Set.first);
+                for (const auto& Blob : Set.second)
+                    Blobs.Add(UTF8_TO_TCHAR(Blob.first.c_str()),
+                        TArray<uint8>(Blob.second.data(), int32(Blob.second.size())));
+            }
+        }
+    }
+
+    // 2. Collect added gameplay actors and map each to its target stock AP_* list.
+    for (const FLevelEdit& Edit : Edits)
+    {
+        if (!Edit.Placed.Num())
+            continue;
+        const FString MapPackage = Groups[Edit.MapIndex].Map;
+        const FString TargetList = ResolveTargetList(MapPackage, Edit.Package);
+        if (TargetList.IsEmpty())
+            return Fail(TEXT("No stock placement list (AP_*) was found for ") + FPackageName::GetShortName(MapPackage) +
+                TEXT(" to hold added gameplay objects without Tsuchi."));
+        FNativeListWork& Work = WorkByList.FindOrAdd(TargetList);
+        Work.MapPackage = MapPackage;
+        const bool bNight =
+            P4MapKit::NewArea::TimeOf(TCHAR_TO_UTF8(*FPackageName::GetLongPackageAssetName(Edit.Package))) ==
+            P4MapKit::NewArea::Time::Night;
+        TArray<AActor*>& Bucket = bNight ? Work.AddedNight : Work.AddedDay;
+        Bucket.Append(Edit.Placed);
+    }
+
+    if (!WorkByList.Num())
+        return true;
+
+    TArray<FString> ListPackages;
+    WorkByList.GetKeys(ListPackages);
+    ListPackages.Sort();
+    for (const FString& ListPackage : ListPackages)
+    {
+        FNativeListWork& Work = WorkByList[ListPackage];
+        UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(ListPackage));
+        if (!Asset)
+            return Fail(TEXT("The game's placement list ") + ListPackage +
+                TEXT(" is not imported in this project. Tick it on the Import page and import it, then export again."));
+        TArray<FP4PlacementList> Built;
+        ON_SCOPE_EXIT
+        {
+            for (FP4PlacementList& One : Built)
+                P4ReleasePlacementList(One);
+        };
+        const FString ListLeaf = FPackageName::GetShortName(ListPackage);
+        const auto BuildAdded = [&](const TArray<AActor*>& Actors, bool bNightly, const TCHAR* Suffix) -> bool
+        {
+            if (!Actors.Num())
+                return true;
+            FP4PlacementList& Made = Built.Emplace_GetRef();
+            if (!P4BuildPlacementList(Request.Mod.Id, Names.PackageRoot, Work.MapPackage, Actors, Made, Error, false,
+                    TEXT("_") + ListLeaf + Suffix, bNightly, true))
+                return Fail(Error);
+            Result.Told.Append(Made.Told);
+            if (!PlacedClassesShip(Made))
+                return false;
+            Result.PlacementRows.Append(Made.Rows);
+            Work.Patch.AppendFromAssets.Add(Made.Asset.Get());
+            return true;
+        };
+        if (!BuildAdded(Work.AddedDay, false, TEXT("")) || !BuildAdded(Work.AddedNight, true, TEXT("_Night")))
+            return false;
+
+        FP4ScopedPlacementPatch ScopedPatch;
+        if (!ScopedPatch.Apply(Asset, Work.Patch, Error))
+            return Fail(Error);
+        FString Base;
+        if (!P4CookGameAssetWhole(Asset, Stage, Base, Error) || !Follow(ListPackage, Base + TEXT(".uasset")))
+            return Fail(Error.IsEmpty() ? TEXT("An edited placement list could not be cooked whole: ") + ListPackage : Error);
+        Result.Replacements.Add(ListPackage);
+        Result.ReplacementFiles.Add(FString());
+        Result.ReplacementKinds.Add(TEXT("edited-game-placement-list"));
+        Result.ReplacementClasses.Add(Asset->GetClass()->GetPathName());
+        Result.ReplacementGeneratedClasses.Add(FString());
+        Result.ReplacementNativeParents.Add(FString());
+        Result.Told.Add(FString::Printf(
+            TEXT("%s is shipped whole at the game's path with your gameplay object changes. Another mod that edits this placement list replaces it."),
+            *ListLeaf));
     }
     return true;
 }

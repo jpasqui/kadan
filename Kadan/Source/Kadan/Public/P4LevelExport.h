@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 
+class AActor;
 class UWorld;
 
 enum class EP4LevelExportError : uint8
@@ -57,6 +58,8 @@ struct FP4LevelExportResult
 // An imported game level as it is in the editor, saved the way a cook saves it at Base (.umap and .uexp), by the
 // same cook an import compares with the game's file.
 KADAN_API bool P4CookWholeOriginalLevel(UWorld* World, const FString& Base, FString& Error);
+// Navigation mesh actors the editor spawned when opening an imported game map that the stock level never had.
+KADAN_API void P4EditorAddedNavigationActors(UWorld* World, TArray<TWeakObjectPtr<AActor>>& Out);
 // Leave names added actors that go elsewhere (the gameplay objects, which go into a placement list).
 // WhyNotBaked, when given, says why an added static mesh cannot have baked lighting. Empty means it can.
 KADAN_API FP4LevelExportResult P4ExportOriginalLevelActors(UWorld* World, const FString& ModLevel,

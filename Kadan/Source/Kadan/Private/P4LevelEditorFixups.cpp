@@ -56,6 +56,32 @@ void WithoutEditorNavigation(UWorld* World, TArray<FString>& Content, TArray<FSt
         Made->Sort();
     }
 }
+} // namespace P4LevelContent
+
+void P4EditorAddedNavigationActors(UWorld* World, TArray<TWeakObjectPtr<AActor>>& Out)
+{
+    Out.Reset();
+    if (!IsValid(World) || !World->PersistentLevel)
+        return;
+    TArray<FString> Imported;
+    if (!World->GetOutermost()->GetMetaData()->HasValue(World, P4LevelContent::ImportedKey) ||
+        !P4LevelContent::Unpack(World->GetOutermost()->GetMetaData()->GetValue(World, P4LevelContent::ImportedKey), Imported))
+        return;
+    const FString Level = World->GetName() + TEXT(".") + World->PersistentLevel->GetName();
+    TSet<FString, FLocKeySetFuncs> Had;
+    for (const FString& Line : Imported)
+    {
+        const FString Name = P4LevelContent::OwnerOf(Line, Level);
+        if (!Name.IsEmpty())
+            Had.Add(Name);
+    }
+    for (AActor* Actor : World->PersistentLevel->Actors)
+        if (Actor && !Actor->IsPendingKill() && Actor->IsA<ANavigationData>() && !Had.Contains(Actor->GetName()))
+            Out.Add(Actor);
+}
+
+namespace P4LevelContent
+{
 
 // When a map opens, the editor removes a streaming entry whose level package is not there. A game
 // map can name a level the game does not ship (a test or bake level). The game loads nothing for it

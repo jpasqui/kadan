@@ -188,7 +188,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Pikmin 4|Export")
     static FString NativeExportMod(const FString& ModId, const FString& Roots, const FString& MapPackage,
         const FString& GamePaks, const FString& OutputDirectory, const FString& WorkDirectory, const FString& Retoc,
-        const FString& Repak, const FString& GameFiles);
+        const FString& Repak, const FString& GameFiles, bool Native = false, bool WholeLevels = false);
     /** Put a map's bake setup into a level, for a lighting build to light the level with. Setup is JSON as the map's recovered lighting has it: sun, sky (with the game's cubemap or a capture of the map's sky sphere), importance_volumes, lights, game_sun and lightmass. Everything put in has a label that begins with P4Bake. The answer names what was put in and says what the sky light takes its light from (sky_source), so that a stand-in can be told. */
     UFUNCTION(BlueprintCallable, Category = "Pikmin 4|Export")
     static FString NativeLightingBakeSetup(UWorld* World, const FString& Setup);

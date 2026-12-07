@@ -9,6 +9,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
@@ -45,6 +46,13 @@ struct FAreaWorld
     {
         ULevelStreamingAlwaysLoaded* Streaming = NewObject<ULevelStreamingAlwaysLoaded>(World, NAME_None, RF_Transactional);
         Streaming->SetWorldAssetByPackageName(FName(*Sublevel));
+        World->AddStreamingLevel(Streaming);
+    }
+    void StreamDynamic(const FString& Sublevel)
+    {
+        ULevelStreamingDynamic* Streaming = NewObject<ULevelStreamingDynamic>(World, NAME_None, RF_Transactional);
+        Streaming->SetWorldAssetByPackageName(FName(*Sublevel));
+        Streaming->SetShouldBeVisibleInEditor(true);
         World->AddStreamingLevel(Streaming);
     }
 };
@@ -694,6 +702,102 @@ bool FP4ExportPlacementCountsTest::RunTest(const FString&)
         Read.FindRef(TEXT("Survivor")) == 0);
     TestFalse(TEXT("A category the game does not have is refused"),
         P4WriteCounts(Counts, 8626647386ull, {{TEXT("Bogus"), 1}}, Error));
+    return !HasAnyErrors();
+}
+
+// Stock-matching New Area layout: when Objects is streamed as LevelStreamingDynamic (bShouldBeLoaded=false,
+// bShouldBeVisible=false), its gameplay actors go into the AP_* placement list AND stay inside the cooked
+// Objects.umap (matching stock maps), while a gameplay actor placed inside AlwaysLoaded Ground is still stripped
+// from the cooked Ground.umap so nothing spawns twice.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportNewAreaDynamicObjectsRetainedTest,
+    "P4MapKit.Export.NewAreaDynamicObjectsRetained",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportNewAreaDynamicObjectsRetainedTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    UClass* GActor = P4GameClassNamed(TEXT("GActor"));
+    if (!GActor)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FP4ExportModRequest RequestData;
+    FP4ModNames Names;
+    if (!Request(*this, TEXT("test.newareadyn"), TEXT("New area dynamic"), RequestData, Names))
+        return false;
+
+    const FGameClassHere BulborbClass(GActor, TEXT("/Game/Carrot4/Placeables/Teki/GKochappy"), TEXT("GKochappy"));
+    const FGameClassHere TreasureClass(GActor, TEXT("/Game/Carrot4/Placeables/Objects/Otakara/GOtaKaki"), TEXT("GOtaKaki"));
+    if (!TestNotNull(TEXT("Bulborb class"), BulborbClass.Class) ||
+        !TestNotNull(TEXT("Treasure class"), TreasureClass.Class))
+        return false;
+
+    const FString WorldName = Names.PackageRoot / TEXT("Maps/Area005_P");
+    const FString GroundName = Names.PackageRoot / TEXT("Maps/Sublevels/Area005_Ground");
+    const FString ObjectsName = Names.PackageRoot / TEXT("Maps/Sublevels/Area005_Objects");
+    FAreaWorld Level(WorldName);
+    FAreaWorld Ground(GroundName);
+    FAreaWorld Objects(ObjectsName);
+    if (!TestTrue(TEXT("Area levels created"), Level.World && Ground.World && Objects.World))
+        return false;
+    Level.Stream(GroundName);
+    Level.StreamDynamic(ObjectsName);
+    P4GameNavigationTest::FAgents GameAgents;
+    if (!P4GameNavigationTest::Build(*this, Level.World))
+        return false;
+
+    FActorSpawnParameters Spawn;
+    Spawn.Name = TEXT("P4DynKochappy");
+    const FTransform DynPlace(FVector(120.f, -40.f, 10.f));
+    AActor* DynBulborb = Objects.World->SpawnActor(BulborbClass.Class, &DynPlace, Spawn);
+    Spawn.Name = TEXT("P4GroundKaki");
+    const FTransform GroundPlace(FVector(300.f, 60.f, 10.f));
+    AActor* GroundTreasure = Ground.World->SpawnActor(TreasureClass.Class, &GroundPlace, Spawn);
+    if (!TestTrue(TEXT("Gameplay actors placed"), DynBulborb && GroundTreasure))
+        return false;
+
+    const FString FormName = Names.PackageRoot / TEXT("Areas/NA_Dyn");
+    UPackage* FormPackage = CreatePackage(*FormName);
+    UP4NewArea* Form = NewObject<UP4NewArea>(FormPackage, TEXT("NA_Dyn"), RF_Public | RF_Standalone);
+    Form->ShortName = TEXT("dyn");
+    Form->DisplayName = TEXT("Dynamic Course");
+    Form->Level = Level.World;
+    Form->Pikmin = {EP4AreaPikmin::Red};
+    FAssetRegistryModule::AssetCreated(Form);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(Form);
+        Form->ClearFlags(RF_Public | RF_Standalone);
+        FormPackage->SetDirtyFlag(false);
+        FormPackage->MarkPendingKill();
+    };
+
+    FP4ExportRoot Root;
+    Root.Path = FormName;
+    RequestData.Roots.Add(Root);
+    FP4ExportModResult Exported;
+    FString Error;
+    if (!TestTrue(TEXT("Dynamic new area exports: ") + Error, P4ExportMod(RequestData, Exported, Error)))
+    {
+        AddError(Error);
+        for (const FString& Problem : Exported.Refused)
+            AddError(Problem);
+        return false;
+    }
+
+    TestTrue(TEXT("Placement list contains Bulborb from Dynamic Objects"),
+        Exported.PlacementRows.ContainsByPredicate([](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4DynKochappy"); }));
+    TestTrue(TEXT("Placement list contains Treasure from AlwaysLoaded Ground"),
+        Exported.PlacementRows.ContainsByPredicate([](const FP4PlacementRow& Row) { return Row.Actor == TEXT("P4GroundKaki"); }));
+
+    const FString CookedBase = RequestData.WorkDirectory /
+        (RequestData.Mod.Id + TEXT(".export-work/cooked/Carrot4/Content"));
+    const FString CookedObjects = CookedBase / (ObjectsName.RightChop(6) + TEXT(".umap"));
+    const FString CookedGround = CookedBase / (GroundName.RightChop(6) + TEXT(".umap"));
+    TestTrue(TEXT("Cooked LevelStreamingDynamic Objects.umap retains its Bulborb (matching stock)"),
+        FileNames(CookedObjects, TEXT("P4DynKochappy")));
+    TestFalse(TEXT("Cooked AlwaysLoaded Ground.umap still strips its Treasure to prevent duplicate spawns"),
+        FileNames(CookedGround, TEXT("P4GroundKaki")));
     return !HasAnyErrors();
 }
 #endif

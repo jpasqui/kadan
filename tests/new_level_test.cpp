@@ -158,6 +158,15 @@ int main() {
     CHECK(Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 15));
     CHECK(N.World == Root + "/Maps/Madori/Cave/Grotto/Grotto_F15/Grotto_F15_P" &&
           N.Form == Root + "/Maps/Madori/Cave/Grotto/NC_Grotto");
+
+    // Stock sublevel streaming split: placement/script/demo/sound sublevels are LevelStreamingDynamic
+    // (never auto-loaded at runtime), while visual/structural/player sublevels are LevelStreamingAlwaysLoaded.
+    for (const char* Dynamic : {"Objects", "Objects_Day", "Objects_Night", "Teki", "Teki_Day", "Teki_Night", "NPC",
+             "Demo", "Sound", "LVS_Objects", "LVS_Demo", "Hero_Objects", "Hero_Teki"})
+        CHECK(IsDynamicSublevelPart(Dynamic));
+    for (const char* Always : {"Ground", "GameArea", "Background", "Foliage", "Plants", "Effects", "Player",
+             "SoundOption", ""})
+        CHECK(!IsDynamicSublevelPart(Always));
     CHECK(!Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 16) && E.Code == "level-floors");
     // No two kinds share a level's package for one ID: a cave and a challenge named alike share only the cave's folder.
     Names Stage, Floor0;

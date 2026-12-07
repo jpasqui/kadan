@@ -25,6 +25,8 @@
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "Engine/PointLight.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
@@ -241,6 +243,30 @@ bool FP4NewLevelTest::RunTest(const FString&)
     UWorld* World = GEditor->GetEditorWorldContext().World();
     if (!TestTrue(TEXT("The new level is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
         return false;
+    // Sublevel streaming classes match stock maps: Ground and Player are AlwaysLoaded; Objects is Dynamic
+    // (visible in the editor, not auto-loaded at runtime so its objects spawn once from the AP_* placement list).
+    for (ULevelStreaming* Streaming : World->GetStreamingLevels())
+    {
+        if (!Streaming)
+            continue;
+        const FString Leaf = FPackageName::GetShortName(Streaming->GetWorldAssetPackageName());
+        if (Leaf == TEXT("Meadow_Objects"))
+        {
+            const ULevelStreamingDynamic* Dynamic = Cast<ULevelStreamingDynamic>(Streaming);
+            TestNotNull(TEXT("Objects sublevel uses LevelStreamingDynamic"), Dynamic);
+            TestTrue(TEXT("Objects sublevel is visible in editor"), Streaming->GetShouldBeVisibleInEditor());
+            if (Dynamic)
+            {
+                TestFalse(TEXT("Objects sublevel is not initially loaded at runtime"), bool(Dynamic->bInitiallyLoaded));
+                TestFalse(TEXT("Objects sublevel is not auto-loaded at runtime"), Dynamic->ShouldBeLoaded());
+            }
+        }
+        else if (Leaf == TEXT("Meadow_Ground") || Leaf == TEXT("Meadow_Player"))
+        {
+            TestTrue(Leaf + TEXT(" sublevel uses LevelStreamingAlwaysLoaded"),
+                Streaming->IsA<ULevelStreamingAlwaysLoaded>());
+        }
+    }
     auto CountIn = [&](const FString& Leaf, const FString& ClassPath)
     {
         UClass* Class = LoadObject<UClass>(nullptr, *ClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);

@@ -139,6 +139,11 @@ struct FLevelEdit
 // (P4ExportLevelEdits.cpp).
 bool LevelChanges(UWorld* World, const FP4LevelChangesResult& Changes, P4MapKit::Export::MapEdit& Map, FLevelEdit& Out,
     FString& Error, bool ReadRows = false, const TArray<FP4GamePlacementRow>* GameRows = nullptr);
+// Gameplay placement edits (added gameplay actors and moves/removals/option changes on stock rows) for a game
+// level shipped whole (WholeLevels or Native): updates Map.PlacementChanges, Out.Placed, Out.RowEdits, Out.Told
+// and Out.RebuildLighting without writing level actor deltas or added-actor sublevels.
+bool WholeLevelPlacements(UWorld* World, const FP4LevelChangesResult& Changes, P4MapKit::Export::MapEdit& Map,
+    FLevelEdit& Out, FString& Error, const TArray<FP4GamePlacementRow>* GameRows = nullptr);
 
 // Cooking (P4ExportCook.cpp).
 FString CookedBase(const FString& Stage, const FString& Package);
@@ -323,6 +328,8 @@ private:
     // The game levels shipped whole (FP4ExportModRequest::WholeLevels).
     TArray<FString> WholeLevels;
     bool CookWholeLevels();
+    // Without Tsuchi, edited gameplay placements patch the game's AP_* lists and cook them whole at their game paths.
+    bool CookNativePlacements();
     // Without Tsuchi, an edited game table ships whole at its game path instead of as the manifest's changes.
     bool CookNativeTables();
     FString GameFiles;

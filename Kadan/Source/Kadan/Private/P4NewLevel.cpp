@@ -29,6 +29,7 @@
 #include "Engine/DirectionalLight.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -705,17 +706,21 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
         return false;
     }
     World = GEditor->GetEditorWorldContext().World();
-    for (const std::string& Name : Planned.Names.Sublevels)
+    for (size_t i = 0; i < Planned.Names.Sublevels.size(); ++i)
     {
-        const FString Sublevel = Wide(Name);
-        ULevelStreaming* Streaming = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World,
-            ULevelStreamingAlwaysLoaded::StaticClass(),
+        const FString Sublevel = Wide(Planned.Names.Sublevels[i]);
+        const std::string& Part = i < Recipe.Sublevels.size() ? Recipe.Sublevels[i] : std::string();
+        UClass* StreamingClass = NL::IsDynamicSublevelPart(Part)
+            ? static_cast<UClass*>(ULevelStreamingDynamic::StaticClass())
+            : static_cast<UClass*>(ULevelStreamingAlwaysLoaded::StaticClass());
+        ULevelStreaming* Streaming = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World, StreamingClass,
             FPackageName::LongPackageNameToFilename(Sublevel, FPackageName::GetMapPackageExtension()), false, nullptr);
         if (!Streaming || !Streaming->GetLoadedLevel())
         {
             Error = TEXT("Kadan could not make the sublevel ") + Sublevel + TEXT(".");
             return false;
         }
+        Streaming->SetShouldBeVisibleInEditor(true);
         Out.Sublevels.Add(Sublevel);
     }
     World->SetCurrentLevel(World->PersistentLevel);
@@ -1057,10 +1062,14 @@ bool P4SetUpLevel(
                 !FindPackage(nullptr, *Sublevel))
             {
                 ULevel* Current = World->GetCurrentLevel();
-                Made = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World,
-                    ULevelStreamingAlwaysLoaded::StaticClass(),
+                UClass* StreamingClass = NL::IsDynamicSublevelPart(Entry.Sublevel)
+                    ? static_cast<UClass*>(ULevelStreamingDynamic::StaticClass())
+                    : static_cast<UClass*>(ULevelStreamingAlwaysLoaded::StaticClass());
+                Made = UEditorLevelUtils::CreateNewStreamingLevelForWorld(*World, StreamingClass,
                     FPackageName::LongPackageNameToFilename(Sublevel, FPackageName::GetMapPackageExtension()), false,
                     nullptr);
+                if (Made)
+                    Made->SetShouldBeVisibleInEditor(true);
                 World->SetCurrentLevel(Current);
             }
             if (!Made || !Made->GetLoadedLevel())

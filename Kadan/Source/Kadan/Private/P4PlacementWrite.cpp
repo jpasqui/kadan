@@ -1249,3 +1249,206 @@ void P4ReleasePlacementList(FP4PlacementList& List)
         Held->Reset();
     }
 }
+
+namespace
+{
+bool ReadRowDebugUniqueId(const FIn& Row, uint64& OutId)
+{
+    FIn Generate;
+    void* Value = nullptr;
+    if (!Inner(Row, TEXT("GenerateInfo"), Generate))
+        return false;
+    const FNumericProperty* Field = Numeric(MemberOf(Generate, TEXT("DebugUniqueId"), Value));
+    if (!Field || !Field->IsInteger())
+        return false;
+    OutId = Field->GetUnsignedIntPropertyValue(Value);
+    return true;
+}
+} // namespace
+
+FP4ScopedPlacementPatch::~FP4ScopedPlacementPatch()
+{
+    FStructProperty* RowField = RowsProp ? CastField<FStructProperty>(RowsProp->Inner) : nullptr;
+    if (RowField && BackupCount > 0)
+    {
+        const int32 Stride = RowField->ElementSize;
+        if (bApplied && Target.IsValid())
+        {
+            FScriptArrayHelper Array(RowsProp, RowsProp->ContainerPtrToValuePtr<void>(Target.Get()));
+            Array.Resize(BackupCount);
+            for (int32 i = 0; i < BackupCount; ++i)
+                RowField->Struct->CopyScriptStruct(Array.GetRawPtr(i), BackupStorage.GetData() + i * Stride);
+        }
+        for (int32 i = 0; i < BackupCount; ++i)
+            RowField->Struct->DestroyStruct(BackupStorage.GetData() + i * Stride);
+    }
+    BackupStorage.Reset();
+    BackupCount = 0;
+    bApplied = false;
+}
+
+bool FP4ScopedPlacementPatch::Apply(UObject* Asset, const FP4NativePlacementPatch& Patch, FString& Error)
+{
+    Error.Reset();
+    if (!IsInGameThread() || !IsValid(Asset))
+    {
+        Error = TEXT("A placement list must be loaded on the editor thread to patch it.");
+        return false;
+    }
+    if (bApplied)
+    {
+        Error = TEXT("Placement patch scope is already applied.");
+        return false;
+    }
+    FArrayProperty* Rows = CastField<FArrayProperty>(Asset->GetClass()->FindPropertyByName(TEXT("ActorGeneratorList")));
+    FStructProperty* RowField = Rows ? CastField<FStructProperty>(Rows->Inner) : nullptr;
+    if (!RowField)
+    {
+        Error = Asset->GetName() + TEXT(" has no ActorGeneratorList.");
+        return false;
+    }
+    Target = Asset;
+    RowsProp = Rows;
+    FScriptArrayHelper Array(Rows, Rows->ContainerPtrToValuePtr<void>(Asset));
+    const int32 Stride = RowField->ElementSize;
+    BackupCount = Array.Num();
+    if (BackupCount > 0)
+    {
+        BackupStorage.SetNumZeroed(BackupCount * Stride);
+        for (int32 i = 0; i < BackupCount; ++i)
+        {
+            void* Dst = BackupStorage.GetData() + i * Stride;
+            RowField->Struct->InitializeStruct(Dst);
+            RowField->Struct->CopyScriptStruct(Dst, Array.GetRawPtr(i));
+        }
+    }
+    bApplied = true;
+
+    // 1. Removals
+    if (Patch.Remove.Num() > 0)
+    {
+        TSet<uint64> WantRemove(Patch.Remove);
+        TSet<uint64> RemovedIds;
+        for (int32 i = Array.Num() - 1; i >= 0; --i)
+        {
+            const FIn Row{RowField->Struct, Array.GetRawPtr(i)};
+            uint64 Id = 0;
+            if (ReadRowDebugUniqueId(Row, Id) && WantRemove.Contains(Id))
+            {
+                Array.RemoveValues(i, 1);
+                RemovedIds.Add(Id);
+            }
+        }
+        for (uint64 Id : Patch.Remove)
+            if (!RemovedIds.Contains(Id))
+            {
+                Error = FString::Printf(
+                    TEXT("Row %llu to remove was not found in %s."), Id, *Asset->GetName());
+                return false;
+            }
+    }
+
+    // Index remaining rows by DebugUniqueId for moves, blob edits, and collision checks.
+    TMap<uint64, int32> RowIndexById;
+    for (int32 i = 0; i < Array.Num(); ++i)
+    {
+        const FIn Row{RowField->Struct, Array.GetRawPtr(i)};
+        uint64 Id = 0;
+        if (ReadRowDebugUniqueId(Row, Id))
+            RowIndexById.Add(Id, i);
+    }
+
+    // 2. Moves
+    for (const TPair<uint64, FTransform>& Pair : Patch.Move)
+    {
+        const int32* Found = RowIndexById.Find(Pair.Key);
+        if (!Found)
+        {
+            Error = FString::Printf(TEXT("Row %llu to move was not found in %s."), Pair.Key, *Asset->GetName());
+            return false;
+        }
+        const FIn Row{RowField->Struct, Array.GetRawPtr(*Found)};
+        const FTransform& Place = Pair.Value;
+        if (!SetStruct(Row, TEXT("InitTransform"), Place) || !SetStruct(Row, TEXT("Transform"), Place) ||
+            !SetStruct(Row, TEXT("LastNavPos"), Place.GetLocation()) ||
+            !SetStruct(Row, TEXT("LastNavRotator"), Place.Rotator()))
+        {
+            Error = FString::Printf(
+                TEXT("Row %llu in %s could not be moved (transform fields missing)."), Pair.Key, *Asset->GetName());
+            return false;
+        }
+    }
+
+    // 3. Option blob updates
+    for (const TPair<uint64, TMap<FString, TArray<uint8>>>& Entry : Patch.SetBlobs)
+    {
+        const int32* Found = RowIndexById.Find(Entry.Key);
+        if (!Found)
+        {
+            Error = FString::Printf(
+                TEXT("Row %llu to update options on was not found in %s."), Entry.Key, *Asset->GetName());
+            return false;
+        }
+        const FIn Row{RowField->Struct, Array.GetRawPtr(*Found)};
+        FIn Serialize;
+        if (!Inner(Row, TEXT("ActorSerializeParameter"), Serialize))
+        {
+            Error = FString::Printf(
+                TEXT("Row %llu in %s has no ActorSerializeParameter."), Entry.Key, *Asset->GetName());
+            return false;
+        }
+        for (const TPair<FString, TArray<uint8>>& Blob : Entry.Value)
+        {
+            FString SlotRow, Half;
+            if (!Blob.Key.Split(TEXT("."), &SlotRow, &Half) ||
+                (Half != TEXT("Static") && Half != TEXT("Dynamic")))
+            {
+                Error = TEXT("Invalid placement option blob key: ") + Blob.Key;
+                return false;
+            }
+            FIn SlotPair;
+            const std::vector<uint8> Bytes(Blob.Value.GetData(), Blob.Value.GetData() + Blob.Value.Num());
+            if (!Inner(Serialize, *SlotRow, SlotPair) || !SetBytes(SlotPair, *Half, Bytes))
+            {
+                Error = FString::Printf(TEXT("Row %llu in %s has no %s."), Entry.Key, *Asset->GetName(), *Blob.Key);
+                return false;
+            }
+        }
+    }
+
+    // 4. Appended rows from newly built placement assets
+    for (UObject* SrcAsset : Patch.AppendFromAssets)
+    {
+        if (!IsValid(SrcAsset))
+            continue;
+        FArrayProperty* SrcRows =
+            CastField<FArrayProperty>(SrcAsset->GetClass()->FindPropertyByName(TEXT("ActorGeneratorList")));
+        FStructProperty* SrcRowField = SrcRows ? CastField<FStructProperty>(SrcRows->Inner) : nullptr;
+        if (!SrcRowField || SrcRowField->Struct != RowField->Struct)
+        {
+            Error = TEXT("Appended placement asset ") + SrcAsset->GetName() +
+                TEXT(" has an incompatible ActorGeneratorList layout.");
+            return false;
+        }
+        FScriptArrayHelper SrcArray(SrcRows, SrcRows->ContainerPtrToValuePtr<void>(SrcAsset));
+        if (SrcArray.Num() == 0)
+            continue;
+        const int32 OldNum = Array.Num();
+        Array.Resize(OldNum + SrcArray.Num());
+        for (int32 i = 0; i < SrcArray.Num(); ++i)
+        {
+            const FIn SrcRow{RowField->Struct, SrcArray.GetRawPtr(i)};
+            uint64 Id = 0;
+            if (ReadRowDebugUniqueId(SrcRow, Id) && RowIndexById.Contains(Id))
+            {
+                Error = FString::Printf(
+                    TEXT("Added placement row %llu collides with an existing row in %s."), Id, *Asset->GetName());
+                return false;
+            }
+            RowField->Struct->CopyScriptStruct(Array.GetRawPtr(OldNum + i), SrcArray.GetRawPtr(i));
+            if (Id)
+                RowIndexById.Add(Id, OldNum + i);
+        }
+    }
+    return true;
+}

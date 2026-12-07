@@ -47,12 +47,15 @@ bool FP4ExportRun::WriteManifest()
         return Fail(Error);
     if (Preview.GameEditCandidates.Num() || !Maps.empty())
     {
-        // A map shipped whole says nothing here unless its navigation was built again.
+        // A map shipped whole says nothing here unless its navigation or placements changed.
         auto Listed = Maps;
         if (WholeLevels.Num())
             Listed.erase(std::remove_if(Listed.begin(), Listed.end(),
                              [](const P4MapKit::Export::MapEdit& Map)
-                             { return Map.Changes.empty() && Map.Levels.empty() && Map.Placements.empty() && !Map.Navigation; }),
+                             {
+                                 return Map.Changes.empty() && Map.Levels.empty() && Map.Placements.empty() &&
+                                     Map.PlacementChanges.empty() && !Map.Navigation;
+                             }),
                 Listed.end());
         if (!P4MapKit::Export::FrameworkFiles(Mod, Listed, Neutral, Why))
             return Fail(UTF8_TO_TCHAR(Why.c_str()));
@@ -240,6 +243,8 @@ bool FP4ExportRun::PackContainer()
 {
     TArray<FString> Shipped = Own;
     Shipped.Append(WholeLevels);
+    for (const FString& Package : Result.Replacements)
+        Shipped.AddUnique(Package);
     for (const FString& Package : SoundSources)
         Shipped.Remove(Package);
     for (const FString& Level : Result.Levels)

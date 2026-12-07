@@ -326,6 +326,163 @@ bool LevelChanges(UWorld* World, const FP4LevelChangesResult& Changes, P4MapKit:
     }
     return true;
 }
+
+bool WholeLevelPlacements(UWorld* World, const FP4LevelChangesResult& Changes, P4MapKit::Export::MapEdit& Map,
+    FLevelEdit& Out, FString& Error, const TArray<FP4GamePlacementRow>* GameRows)
+{
+    Out.RowEdits.Reset();
+    Out.Told.Reset();
+    Out.Placed.Reset();
+    if (!Changes.IsValid())
+    {
+        Out.RebuildLighting = true;
+        return true;
+    }
+    // Extract moved transforms for gameplay actors from both plain moves and multi-property changes.
+    std::map<std::string, P4MapKit::Export::Transform> Moves;
+    for (const FP4LevelActorMove& Move : Changes.Moved)
+    {
+        P4MapKit::Export::Transform Transform;
+        Transform.Location = {{Move.Location.X, Move.Location.Y, Move.Location.Z}};
+        Transform.Rotation = {{Move.Rotation.Pitch, Move.Rotation.Yaw, Move.Rotation.Roll}};
+        Transform.Scale = {{Move.Scale.X, Move.Scale.Y, Move.Scale.Z}};
+        Moves[TCHAR_TO_UTF8(*Move.Actor)] = Transform;
+    }
+    for (const FP4LevelActorChanges& Changed : Changes.OtherChanged)
+    {
+        AActor* Actor = FindObject<AActor>(World->PersistentLevel, *Changed.Actor);
+        USceneComponent* Root = Actor ? Actor->GetRootComponent() : nullptr;
+        if (!Actor || !Root || Root->GetAttachParent())
+            continue;
+        const FString Base = World->GetName() + TEXT(".") + World->PersistentLevel->GetName() + TEXT(".") + Changed.Actor;
+        TArray<FString> Lines = Changed.Lines.Before;
+        Lines.Append(Changed.Lines.After);
+        bool Moved = false;
+        for (const FString& Line : Lines)
+        {
+            const int32 Bar = Line.Find(TEXT(" | "), ESearchCase::CaseSensitive);
+            FString Below = Bar == INDEX_NONE ? FString() : Line.Left(Bar);
+            if (Bar == INDEX_NONE || !Below.StartsWith(Base, ESearchCase::CaseSensitive))
+                continue;
+            Below = Below.Mid(Base.Len());
+            Below.RemoveFromStart(TEXT("."), ESearchCase::CaseSensitive);
+            const FString Rest = Line.Mid(Bar + 3);
+            const int32 Is = Rest.Find(TEXT(" = "), ESearchCase::CaseSensitive);
+            FString Key = Is == INDEX_NONE ? FString() : Rest.Left(Is);
+            int32 Bracket = INDEX_NONE;
+            if (Key.FindChar(TEXT('['), Bracket))
+                Key.LeftInline(Bracket);
+            UObject* Object = nullptr;
+            FString Path;
+            if (Key.IsEmpty() || Below.Contains(TEXT(">")) || !Reach(Actor, Below, Object, Path))
+                continue;
+            if (Object == Root &&
+                (Key == TEXT("relativelocation") || Key == TEXT("relativerotation") || Key == TEXT("relativescale3d")))
+            {
+                Moved = true;
+                break;
+            }
+        }
+        if (Moved)
+        {
+            const FVector At = Root->GetRelativeLocation(), Scale = Root->GetRelativeScale3D();
+            const FRotator Turn = Root->GetRelativeRotation();
+            P4MapKit::Export::Transform Transform;
+            Transform.Location = {{At.X, At.Y, At.Z}};
+            Transform.Rotation = {{Turn.Pitch, Turn.Yaw, Turn.Roll}};
+            Transform.Scale = {{Scale.X, Scale.Y, Scale.Z}};
+            Moves[TCHAR_TO_UTF8(*Changed.Actor)] = Transform;
+        }
+    }
+
+    TMap<FString, FP4GameRowEdit> Rows;
+    if (!P4GameRowsOfLevelEdit(World, Changes, GameRows, Rows, Error))
+        return false;
+    const FString Level = FPackageName::GetLongPackageAssetName(World->GetOutermost()->GetName());
+    for (auto& Pair : Rows)
+    {
+        const std::string Actor = TCHAR_TO_UTF8(*Pair.Key);
+        if (Pair.Value.Removed)
+        {
+            P4MapKit::Export::PlacementEdit& Row = Map.PlacementChanges[TCHAR_TO_UTF8(*Pair.Value.List)];
+            Row.Remove.push_back(Pair.Value.Id);
+            Out.RowEdits.Add(Pair.Value);
+            continue;
+        }
+        std::map<std::string, std::vector<uint8>> Blobs;
+        const FP4LevelActorChanges* Changed = Changes.OtherChanged.FindByPredicate(
+            [&](const FP4LevelActorChanges& One) { return One.Actor == Pair.Key; });
+        AActor* Placed = Changed ? FindObject<AActor>(World->PersistentLevel, *Pair.Key) : nullptr;
+        const FP4GamePlacementRow* Game = Placed && GameRows
+            ? P4GamePlacementRowFor(Pair.Value.Id, Level, Placed->GetClass()->GetPathName(), *GameRows)
+            : nullptr;
+        if (Game)
+        {
+            TMap<FString, TArray<uint8>> Given;
+            TArray<FString> Left;
+            if (!P4GameRowBlobChanges(Placed, *Game, ChangedProperties(World, Placed, *Changed), Given, Left, Error))
+                return false;
+            for (const FString& Why : Left)
+                Out.Told.Add(FString::Printf(TEXT("%s of %s: the change to %s does not reach the game."),
+                    *Pair.Key, *Changes.Level, *Why));
+            for (const auto& Blob : Given)
+            {
+                Blobs[TCHAR_TO_UTF8(*Blob.Key)] =
+                    std::vector<uint8>(Blob.Value.GetData(), Blob.Value.GetData() + Blob.Value.Num());
+                Pair.Value.Options.Add(Blob.Key);
+            }
+            Pair.Value.Options.Sort();
+        }
+        const auto Moved = Moves.find(Actor);
+        if (Moved == Moves.end() && Blobs.empty())
+            continue;
+        P4MapKit::Export::PlacementEdit& Row = Map.PlacementChanges[TCHAR_TO_UTF8(*Pair.Value.List)];
+        if (Moved != Moves.end())
+        {
+            if (!Row.Move.emplace(Pair.Value.Id, Moved->second).second)
+            {
+                Error = FString::Printf(
+                    TEXT("%s is moved twice in the game's placement list %s."), *Pair.Key, *Pair.Value.List);
+                return false;
+            }
+            Pair.Value.Moved = true;
+        }
+        if (!Blobs.empty() && !Row.Set.emplace(Pair.Value.Id, std::move(Blobs)).second)
+        {
+            Error = FString::Printf(
+                TEXT("%s is given new options twice in the game's placement list %s."), *Pair.Key, *Pair.Value.List);
+            return false;
+        }
+        Out.RowEdits.Add(Pair.Value);
+    }
+    Out.RowEdits.Sort([](const FP4GameRowEdit& A, const FP4GameRowEdit& B) { return A.Actor < B.Actor; });
+
+    for (const FString& Name : Changes.Added)
+    {
+        AActor* Actor = FindObject<AActor>(World->PersistentLevel, *Name);
+        if (!IsValid(Actor))
+            continue;
+        const AActor* Top = Actor;
+        while (const AActor* Parent = Top->GetParentActor())
+            Top = Parent;
+        if (Top != Actor)
+            continue;
+        if (!P4IsGameplayActor(Actor) || P4IsCaptain(Actor))
+            continue;
+        const FString Issue = P4PlacementIssue(Actor);
+        if (!Issue.IsEmpty())
+        {
+            Error = Issue;
+            return false;
+        }
+        Out.Placed.Add(Actor);
+    }
+
+    Out.RebuildLighting = Changes.AddedUnlit.Num() > 0;
+    for (const FString& Lit : Changes.LitByGame)
+        Out.RebuildLighting = Out.RebuildLighting || !Rows.Contains(Lit);
+    return true;
+}
 } // namespace P4Export
 
 FString P4ExportLevelChangeIssue(UWorld* World, const FP4LevelChangesResult& Changes)

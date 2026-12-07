@@ -158,3 +158,33 @@ KADAN_API bool P4GameRowBlobChanges(AActor* Actor, const FP4GamePlacementRow& Ro
 // Where a gameplay object's values differ from what its row's decoded blobs say, one line each. Fields that the
 // stream counts or that no property holds are left out; blobs that are not read are told as such.
 KADAN_API TArray<FString> P4PlacementOptionDifferences(AActor* Actor, const FP4GamePlacementRow& Row);
+
+// Edits to apply temporarily to one of the game's ActorPlacementInfoAsset packages when cooking a stock
+// placement list whole (Without Tsuchi): removed row IDs, moved row transforms, updated serialized option blobs,
+// and newly built ActorPlacementInfoAssets whose rows are appended.
+struct FP4NativePlacementPatch
+{
+    TArray<uint64> Remove;
+    TMap<uint64, FTransform> Move;
+    TMap<uint64, TMap<FString, TArray<uint8>>> SetBlobs;
+    TArray<UObject*> AppendFromAssets;
+};
+
+// Temporarily applies an FP4NativePlacementPatch to a loaded ActorPlacementInfoAsset's ActorGeneratorList
+// in memory for cooking, restoring the exact original rows on destruction without dirtying the package.
+class KADAN_API FP4ScopedPlacementPatch
+{
+public:
+    FP4ScopedPlacementPatch() = default;
+    ~FP4ScopedPlacementPatch();
+    FP4ScopedPlacementPatch(const FP4ScopedPlacementPatch&) = delete;
+    FP4ScopedPlacementPatch& operator=(const FP4ScopedPlacementPatch&) = delete;
+    bool Apply(UObject* Asset, const FP4NativePlacementPatch& Patch, FString& Error);
+
+private:
+    TWeakObjectPtr<UObject> Target;
+    FArrayProperty* RowsProp = nullptr;
+    TArray<uint8> BackupStorage;
+    int32 BackupCount = 0;
+    bool bApplied = false;
+};

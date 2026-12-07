@@ -3,12 +3,19 @@
 #include "P4ExportSelection.h"
 #include "P4ExportContainer.h"
 #include "P4LevelExport.h"
+#include "P4PlacementExport.h"
+#include "P4GameNames.h"
 #include "AssetRegistryModule.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "NavMesh/RecastNavMesh.h"
+#include "UObject/MetaData.h"
+#include "UObject/UnrealType.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/Base64.h"
+#include "Misc/Compression.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -226,6 +233,7 @@ bool FP4ExportSelectionUnindexedTest::RunTest(const FString&)
     if (!TestTrue(TEXT("Saved seed world to disk"),
             GEditor->SavePackage(Pkg, World, RF_Standalone, *SrcFile, GError, nullptr, false, true, SAVE_NoError)))
         return false;
+    World->DestroyWorld(false);
     TestTrue(TEXT("Unloaded seed package"), UPackageTools::UnloadPackages({Pkg}));
     if (!TestEqual(TEXT("Copied unindexed map 1 to disk"), IFileManager::Get().Copy(*DiskFile, *SrcFile), (uint32)COPY_OK) ||
         !TestEqual(TEXT("Copied unindexed map 2 to disk"), IFileManager::Get().Copy(*DiskFile2, *SrcFile), (uint32)COPY_OK))
@@ -251,6 +259,131 @@ bool FP4ExportSelectionUnindexedTest::RunTest(const FString&)
         P4PreviewExportSelection(Req.Mod, {{EP4ExportRootKind::Folder, Folder2}}, Inventory, {}, FolderPreview, Error));
     TestTrue(TEXT("Folder root preview includes map 2"),
         FolderPreview.Rows.ContainsByPredicate([&](const FP4ExportSelectionRow& Row) { return Row.Package == PkgName2; }));
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NativePlacementPatchTest, "P4MapKit.Export.NativePlacementPatch",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4NativePlacementPatchTest::RunTest(const FString&)
+{
+    UClass* InfoClass = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".ActorPlacementInfoAsset"));
+    if (!InfoClass)
+    {
+        AddWarning(TEXT("P4MapKit test not run. The project has no game types (P4Stubs)."));
+        return true;
+    }
+    FArrayProperty* RowsProp = CastField<FArrayProperty>(InfoClass->FindPropertyByName(TEXT("ActorGeneratorList")));
+    FStructProperty* RowField = RowsProp ? CastField<FStructProperty>(RowsProp->Inner) : nullptr;
+    if (!TestNotNull(TEXT("ActorGeneratorList exists"), RowField))
+        return false;
+
+    auto ReadRowId = [&](const void* RowPtr) -> uint64
+    {
+        FStructProperty* GenProp = CastField<FStructProperty>(RowField->Struct->FindPropertyByName(TEXT("GenerateInfo")));
+        void* GenPtr = GenProp ? GenProp->ContainerPtrToValuePtr<void>(const_cast<void*>(RowPtr)) : nullptr;
+        FNumericProperty* IdProp =
+            GenProp ? CastField<FNumericProperty>(GenProp->Struct->FindPropertyByName(TEXT("DebugUniqueId"))) : nullptr;
+        return IdProp && GenPtr ? IdProp->GetUnsignedIntPropertyValue(IdProp->ContainerPtrToValuePtr<void>(GenPtr)) : 0;
+    };
+    auto WriteRowId = [&](void* RowPtr, uint64 Id)
+    {
+        FStructProperty* GenProp = CastField<FStructProperty>(RowField->Struct->FindPropertyByName(TEXT("GenerateInfo")));
+        void* GenPtr = GenProp->ContainerPtrToValuePtr<void>(RowPtr);
+        FNumericProperty* IdProp = CastField<FNumericProperty>(GenProp->Struct->FindPropertyByName(TEXT("DebugUniqueId")));
+        IdProp->SetIntPropertyValue(IdProp->ContainerPtrToValuePtr<void>(GenPtr), Id);
+    };
+    auto ReadRowLocation = [&](const void* RowPtr) -> FVector
+    {
+        FStructProperty* XfProp = CastField<FStructProperty>(RowField->Struct->FindPropertyByName(TEXT("InitTransform")));
+        return XfProp ? static_cast<const FTransform*>(XfProp->ContainerPtrToValuePtr<void>(const_cast<void*>(RowPtr)))->GetLocation()
+                      : FVector::ZeroVector;
+    };
+
+    UObject* StockAsset = NewObject<UObject>(GetTransientPackage(), InfoClass);
+    UObject* AddedAsset = NewObject<UObject>(GetTransientPackage(), InfoClass);
+    {
+        FScriptArrayHelper StockArr(RowsProp, RowsProp->ContainerPtrToValuePtr<void>(StockAsset));
+        StockArr.Resize(2);
+        WriteRowId(StockArr.GetRawPtr(0), 1001);
+        WriteRowId(StockArr.GetRawPtr(1), 1002);
+        FScriptArrayHelper AddedArr(RowsProp, RowsProp->ContainerPtrToValuePtr<void>(AddedAsset));
+        AddedArr.Resize(1);
+        WriteRowId(AddedArr.GetRawPtr(0), 2001);
+    }
+
+    const FTransform MovedXf(FRotator(0.f, 45.f, 0.f).Quaternion(), FVector(123.f, 456.f, 78.f), FVector::OneVector);
+    FP4NativePlacementPatch Patch;
+    Patch.Remove.Add(1001);
+    Patch.Move.Add(1002, MovedXf);
+    Patch.AppendFromAssets.Add(AddedAsset);
+    FString Error;
+    {
+        FP4ScopedPlacementPatch Scoped;
+        if (!TestTrue(TEXT("Apply native placement patch: ") + Error, Scoped.Apply(StockAsset, Patch, Error)))
+            return false;
+        FScriptArrayHelper PatchedArr(RowsProp, RowsProp->ContainerPtrToValuePtr<void>(StockAsset));
+        TestEqual(TEXT("Patched array has 2 rows (1 removed, 1 kept+moved, 1 appended)"), PatchedArr.Num(), 2);
+        if (PatchedArr.Num() == 2)
+        {
+            TestEqual(TEXT("First remaining row is 1002"), ReadRowId(PatchedArr.GetRawPtr(0)), uint64(1002));
+            TestTrue(TEXT("Moved row location matches"),
+                ReadRowLocation(PatchedArr.GetRawPtr(0)).Equals(MovedXf.GetLocation(), 0.01f));
+            TestEqual(TEXT("Appended row is 2001"), ReadRowId(PatchedArr.GetRawPtr(1)), uint64(2001));
+        }
+    }
+    // After scope exit, the exact original rows are restored.
+    {
+        FScriptArrayHelper RestoredArr(RowsProp, RowsProp->ContainerPtrToValuePtr<void>(StockAsset));
+        TestEqual(TEXT("Restored array has original 2 rows"), RestoredArr.Num(), 2);
+        if (RestoredArr.Num() == 2)
+        {
+            TestEqual(TEXT("Original row 0 restored"), ReadRowId(RestoredArr.GetRawPtr(0)), uint64(1001));
+            TestEqual(TEXT("Original row 1 restored"), ReadRowId(RestoredArr.GetRawPtr(1)), uint64(1002));
+            TestTrue(TEXT("Original row 1 location restored"),
+                ReadRowLocation(RestoredArr.GetRawPtr(1)).Equals(FVector::ZeroVector, 0.01f));
+        }
+    }
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4WholeLevelNavStripTest, "P4MapKit.Export.WholeLevelNavStrip",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4WholeLevelNavStripTest::RunTest(const FString&)
+{
+    const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    UPackage* Pkg = CreatePackage(*(TEXT("/Temp/P4WholeNavStrip_") + Id));
+    UWorld* World = UWorld::CreateWorld(EWorldType::Editor, false, TEXT("P4WholeNavStrip"), Pkg, false);
+    if (!TestNotNull(TEXT("World created"), World))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        World->DestroyWorld(false);
+    };
+    FActorSpawnParameters Params;
+    Params.OverrideLevel = World->PersistentLevel;
+    ARecastNavMesh* ImportedNav = World->SpawnActor<ARecastNavMesh>(ARecastNavMesh::StaticClass(), FTransform::Identity, Params);
+    ARecastNavMesh* EditorAddedNav = World->SpawnActor<ARecastNavMesh>(ARecastNavMesh::StaticClass(), FTransform::Identity, Params);
+    if (!TestNotNull(TEXT("Imported nav spawned"), ImportedNav) ||
+        !TestNotNull(TEXT("Editor-added nav spawned"), EditorAddedNav))
+        return false;
+    // Mark only ImportedNav as imported from the game via packed P4NativeLevelImported lines on World.
+    const FString ImportedLine = World->GetName() + TEXT(".") + World->PersistentLevel->GetName() + TEXT(".") +
+        ImportedNav->GetName() + TEXT(" | @class = /Script/NavigationSystem.RecastNavMesh");
+    const FTCHARToUTF8 Plain(*ImportedLine);
+    TArray<uint8> Packed;
+    int32 Size = FCompression::CompressMemoryBound(NAME_Zlib, Plain.Length());
+    Packed.SetNumUninitialized(Size);
+    if (!TestTrue(TEXT("Compressed imported lines"),
+            FCompression::CompressMemory(NAME_Zlib, Packed.GetData(), Size, Plain.Get(), Plain.Length())))
+        return false;
+    Packed.SetNum(Size);
+    Pkg->GetMetaData()->SetValue(World, TEXT("P4NativeLevelImported"),
+        *(FString::Printf(TEXT("%d:"), Plain.Length()) + FBase64::Encode(Packed)));
+    TArray<TWeakObjectPtr<AActor>> EditorNav;
+    P4EditorAddedNavigationActors(World, EditorNav);
+    TestEqual(TEXT("Exactly one editor-added navigation actor detected"), EditorNav.Num(), 1);
+    TestTrue(TEXT("Editor-added nav actor is selected, imported nav actor is kept"),
+        EditorNav.Num() == 1 && EditorNav[0].Get() == EditorAddedNav);
     return !HasAnyErrors();
 }
 #endif
