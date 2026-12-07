@@ -5,6 +5,8 @@
 #include "P4ModDescriptor.h"
 #include "P4GroundTypes.h"
 #include "P4NewLevel.h"
+#include "P4MapKitCore/terrain_tags.h"
+#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
@@ -589,6 +591,115 @@ FString UP4AuthoringTools::NativeSetGroundType(AActor* Actor, const FString& Typ
         return TEXT("No ground type is named ") + Type + TEXT(".");
     FString Error;
     return P4SetCreatorGroundType(Actor, Chosen, Error) ? FString() : Error;
+}
+
+namespace
+{
+bool ParseTagArgument(const FString& Raw, uint32& OutTag, FString& Error)
+{
+    const FString Trimmed = Raw.TrimStartAndEnd();
+    if (Trimmed.IsEmpty())
+    {
+        Error = TEXT("Tag argument cannot be empty.");
+        return false;
+    }
+    if (Trimmed.StartsWith(TEXT("0x"), ESearchCase::IgnoreCase))
+    {
+        const uint64 Value = FCString::Strtoui64(*Trimmed.Mid(2), nullptr, 16);
+        if (Value > 0xffffffffull || Value == 0ull)
+        {
+            Error = FString::Printf(TEXT("Invalid hex terrain tag '%s'."), *Trimmed);
+            return false;
+        }
+        OutTag = static_cast<uint32>(Value);
+        return true;
+    }
+    bool bAllDigits = true;
+    for (TCHAR C : Trimmed)
+        if (!FChar::IsDigit(C))
+            bAllDigits = false;
+    if (bAllDigits)
+    {
+        const uint64 Value = FCString::Strtoui64(*Trimmed, nullptr, 10);
+        if (Value > 0xffffffffull || Value == 0ull)
+        {
+            Error = FString::Printf(TEXT("Invalid numeric terrain tag '%s'."), *Trimmed);
+            return false;
+        }
+        OutTag = static_cast<uint32>(Value);
+        return true;
+    }
+    if (P4MapKit::TerrainTags::ParseSlotName(TCHAR_TO_UTF8(*Trimmed), OutTag))
+        return true;
+    Error = FString::Printf(TEXT("Unrecognized terrain tag or slot name '%s'."), *Trimmed);
+    return false;
+}
+} // namespace
+
+FString UP4AuthoringTools::NativeAttachCollisionComponent(
+    AActor* Actor, UStaticMesh* CollisionMesh, const FString& CollisionProfile, const TArray<FString>& SlotTags)
+{
+    auto MakeJson = [](bool bOk, const FString& CompPath, const FString& ErrorText)
+    {
+        TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+        Obj->SetBoolField(TEXT("ok"), bOk);
+        Obj->SetStringField(TEXT("component"), CompPath);
+        Obj->SetStringField(TEXT("error"), ErrorText);
+        FString Out;
+        const auto Writer = TJsonWriterFactory<>::Create(&Out);
+        FJsonSerializer::Serialize(Obj, Writer);
+        return Out;
+    };
+    TArray<uint32> ParsedTags;
+    FString Error;
+    for (const FString& Raw : SlotTags)
+    {
+        uint32 Tag = 0u;
+        if (!ParseTagArgument(Raw, Tag, Error))
+            return MakeJson(false, FString(), Error);
+        ParsedTags.Add(Tag);
+    }
+    const FName ProfileName = CollisionProfile.IsEmpty() ? FName(TEXT("CP_Terrain")) : FName(*CollisionProfile);
+    UStaticMeshComponent* Created = nullptr;
+    if (!P4AttachCreatorCollisionComponent(Actor, CollisionMesh, ProfileName, ParsedTags, Created, Error))
+        return MakeJson(false, FString(), Error);
+    return MakeJson(true, Created ? Created->GetPathName() : FString(), FString());
+}
+
+FString UP4AuthoringTools::NativeSetCollisionTags(
+    UStaticMeshComponent* Component, const TArray<FString>& SlotTags, const FString& CollisionProfile)
+{
+    TArray<uint32> ParsedTags;
+    FString Error;
+    for (const FString& Raw : SlotTags)
+    {
+        uint32 Tag = 0u;
+        if (!ParseTagArgument(Raw, Tag, Error))
+            return Error;
+        ParsedTags.Add(Tag);
+    }
+    const FName ProfileName = CollisionProfile.IsEmpty() ? NAME_None : FName(*CollisionProfile);
+    return P4SetComponentCollisionTags(Component, ParsedTags, ProfileName, Error) ? FString() : Error;
+}
+
+FString UP4AuthoringTools::NativeSetVisualDither(AActor* Actor, bool bEnableDither)
+{
+    if (!IsInGameThread() || !IsValid(Actor))
+        return TEXT("Choose an actor of the open level.");
+    TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
+    UStaticMeshComponent* Visual = nullptr;
+    for (UStaticMeshComponent* Part : Parts)
+    {
+        if (Part && Part->GetClass() == UStaticMeshComponent::StaticClass() && Part->GetStaticMesh())
+        {
+            Visual = Part;
+            break;
+        }
+    }
+    if (!Visual)
+        return TEXT("The selected actor has no visible StaticMeshComponent.");
+    FString Error;
+    return P4SetCreatorVisualDither(Visual, bEnableDither, Error) ? FString() : Error;
 }
 
 FString UP4AuthoringTools::NativeSetUpLevel(

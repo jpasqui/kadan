@@ -1,5 +1,4 @@
 #include "P4KadanPanel.h"
-#include "P4KadanGroundMenu.h"
 #include "P4NewLevel.h"
 namespace P4KadanEditorPrivate
 {
@@ -229,7 +228,6 @@ void P4RegisterKadanEditor()
         .GetMenuExtensibilityManager()
         ->AddExtender(MenuExtender);
     P4RegisterGameConnection();
-    P4RegisterGroundMenu();
 }
 void P4UnregisterKadanEditor()
 {
@@ -245,5 +243,4 @@ void P4UnregisterKadanEditor()
     MenuExtender.Reset();
     FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabName);
     P4UnregisterGameConnection();
-    P4UnregisterGroundMenu();
 }

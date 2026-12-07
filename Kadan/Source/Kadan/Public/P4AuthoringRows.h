@@ -153,6 +153,17 @@ public:
     /** The Details panel's ground type for a mesh the creator added, for scripts: gives the actor's mesh the game's terrain collision of the named type (Soil, or a type of an imported game level). Returns empty, or what stopped it. */
     UFUNCTION(BlueprintCallable, Category = "Kadan")
     static FString NativeSetGroundType(AActor* Actor, const FString& Type);
+    /** Attach a hidden StaticCollisionComponent to a creator scenery actor using CollisionMesh (or the actor's visual mesh when null), the named CP_* profile, and optional per-slot tags (hex like "0x80400022" or slot names like "MI_Tag_G_Soil_cx"; empty auto-detects from material slots). Returns JSON: ok, component, error. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeAttachCollisionComponent(AActor* Actor, UStaticMesh* CollisionMesh,
+        const FString& CollisionProfile, const TArray<FString>& SlotTags);
+    /** Update per-slot C4TerrainTagContainer tags and optional CP_* collision profile on a creator StaticCollisionComponent. Returns empty, or what stopped it. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeSetCollisionTags(
+        UStaticMeshComponent* Component, const TArray<FString>& SlotTags, const FString& CollisionProfile = TEXT(""));
+    /** Toggle CP_Dither vs NoCollision on a creator scenery actor's visible StaticMeshComponent. Returns empty, or what stopped it. */
+    UFUNCTION(BlueprintCallable, Category = "Kadan")
+    static FString NativeSetVisualDither(AActor* Actor, bool bEnableDither);
 
     /** The Content Browser's Replace with my own file action, for repeatable editor workflows. Leaves the replacement unsaved. */
     UFUNCTION(BlueprintCallable, Category = "Kadan")

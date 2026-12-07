@@ -40,6 +40,7 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4GameOptionsDetails.h"
+#include "P4CollisionDetails.h"
 #include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"
@@ -110,6 +111,7 @@ void FKadanModule::StartupModule()
     P4RegisterSwitchShaderCompiler();
     P4RegisterMaterialGameSettings();
     P4RegisterGameOptionsDetails();
+    P4RegisterCollisionDetails();
 #if P4_KADAN_TEST_SEAMS
     P4RegisterKadanTestSeams();
 #endif
@@ -370,6 +372,7 @@ void FKadanModule::ShutdownModule()
     P4UnregisterSwitchShaderCompiler();
     P4UnregisterMaterialGameSettings();
     P4UnregisterGameOptionsDetails();
+    P4UnregisterCollisionDetails();
     P4StopEditorExposure();
     P4StopOriginalComponentReferences();
     P4StopOriginalActorAttachments();

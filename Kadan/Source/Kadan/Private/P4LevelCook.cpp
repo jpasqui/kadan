@@ -131,6 +131,7 @@ class FMemoryCookPlatformFile final : public IPlatformFile
 {
 public:
     IPlatformFile* Lower = nullptr;
+    TAtomic<int32> ActiveCount{0};
     FString Root;
     FString RootNoSlash;
     mutable FRWLock Lock;
@@ -154,14 +155,15 @@ public:
 
     bool Owns(const TCHAR* Filename, FString& OutKey) const
     {
-        if (!Filename || !*Filename)
+        if (ActiveCount.Load() <= 0 || !Filename || !*Filename)
             return false;
         // Fast reject: avoid full path normalization for unrelated paths.
         if (FCString::Stristr(Filename, TEXT("LevelCompareMem")) == nullptr)
             return false;
         const FString Full = NormalizePath(Filename);
-        if (!Full.StartsWith(Root, ESearchCase::IgnoreCase) &&
-            !Full.Equals(RootNoSlash, ESearchCase::IgnoreCase))
+        FReadScopeLock Read(Lock);
+        if (Root.IsEmpty() || (!Full.StartsWith(Root, ESearchCase::IgnoreCase) &&
+            !Full.Equals(RootNoSlash, ESearchCase::IgnoreCase)))
             return false;
         OutKey = Full.ToLower();
         return true;
@@ -462,52 +464,62 @@ public:
     }
 };
 
-// Installs FMemoryCookPlatformFile for the duration of one comparison cook and restores
-// the previous platform file layer when the cook finishes, releasing all in-memory files.
+// Activates a process-lifetime FMemoryCookPlatformFile for the duration of one comparison cook.
+// The IPlatformFile wrapper is installed once and never unlinked or destroyed while background
+// engine threads may still hold a pointer to it from FPlatformFileManager::GetPlatformFile().
 class FScopedMemoryCookPlatformFile final
 {
 public:
     FScopedMemoryCookPlatformFile()
+        : Fs(AcquireShared())
     {
-        Fs.Root = FMemoryCookPlatformFile::NormalizePath(
+        FString NormalizedRoot = FMemoryCookPlatformFile::NormalizePath(
             *(FPaths::ProjectSavedDir() / TEXT("P4MapKit/LevelCompareMem")));
-        while (Fs.Root.EndsWith(TEXT("/")))
-            Fs.Root.LeftChopInline(1, false);
-        Fs.RootNoSlash = Fs.Root;
-        Fs.Root += TEXT("/");
-        IPlatformFile& Current = FPlatformFileManager::Get().GetPlatformFile();
-        Fs.Initialize(&Current, TEXT(""));
-        FPlatformFileManager::Get().SetPlatformFile(Fs);
+        while (NormalizedRoot.EndsWith(TEXT("/")))
+            NormalizedRoot.LeftChopInline(1, false);
+        {
+            FWriteScopeLock Write(Fs.Lock);
+            Fs.RootNoSlash = NormalizedRoot;
+            Fs.Root = NormalizedRoot + TEXT("/");
+            CachedRoot = Fs.Root;
+        }
+        ++Fs.ActiveCount;
     }
 
     ~FScopedMemoryCookPlatformFile()
     {
-        IPlatformFile& Top = FPlatformFileManager::Get().GetPlatformFile();
-        if (&Top == &Fs)
+        if (--Fs.ActiveCount <= 0)
         {
-            FPlatformFileManager::Get().SetPlatformFile(*Fs.GetLowerLevel());
-        }
-        else
-        {
-            for (IPlatformFile* Cursor = &Top; Cursor; Cursor = Cursor->GetLowerLevel())
-            {
-                if (Cursor->GetLowerLevel() == &Fs)
-                {
-                    Cursor->SetLowerLevel(Fs.GetLowerLevel());
-                    break;
-                }
-            }
+            FWriteScopeLock Write(Fs.Lock);
+            Fs.Files.Empty();
+            Fs.Directories.Empty();
         }
     }
 
     FScopedMemoryCookPlatformFile(const FScopedMemoryCookPlatformFile&) = delete;
     FScopedMemoryCookPlatformFile& operator=(const FScopedMemoryCookPlatformFile&) = delete;
 
-    const FString& Root() const { return Fs.Root; }
+    const FString& Root() const { return CachedRoot; }
     bool TakeBytes(const FString& Filename, TArray<uint8>& Out) { return Fs.TakeBytes(Filename, Out); }
 
 private:
-    FMemoryCookPlatformFile Fs;
+    static FMemoryCookPlatformFile& AcquireShared()
+    {
+        // Intentionally leaked process-lifetime singleton so background threads calling
+        // FPlatformFileManager::GetPlatformFile() never race with wrapper destruction.
+        static FMemoryCookPlatformFile* Shared = []()
+        {
+            auto* Instance = new FMemoryCookPlatformFile();
+            IPlatformFile& Current = FPlatformFileManager::Get().GetPlatformFile();
+            Instance->Initialize(&Current, TEXT(""));
+            FPlatformFileManager::Get().SetPlatformFile(*Instance);
+            return Instance;
+        }();
+        return *Shared;
+    }
+
+    FMemoryCookPlatformFile& Fs;
+    FString CachedRoot;
 };
 } //namespace
 struct FIntrinsicCookSlots
