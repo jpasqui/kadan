@@ -42,6 +42,7 @@
 #include "P4GameOptionsDetails.h"
 #include "P4CollisionDetails.h"
 #include "P4EnvControllerDetails.h"
+#include "P4WorldSettingsDetails.h"
 #include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"
@@ -65,8 +66,23 @@ bool P4VisitLoadedActorBlueprintParent(const FString& ParentExportText, TFunctio
 
 namespace
 {
-const FName Categories[] = {"P4Treasures", "P4Enemies", "P4Gameplay"};
-const TCHAR* Labels[] = {TEXT("Pikmin 4 Treasures"), TEXT("Pikmin 4 Enemies"), TEXT("Pikmin 4 Gameplay")};
+const FName Categories[] = {"P4Treasures", "P4Enemies", "P4Gameplay", "P4LevelAudio"};
+const TCHAR* Labels[] = {
+    TEXT("Pikmin 4 Treasures"), TEXT("Pikmin 4 Enemies"), TEXT("Pikmin 4 Gameplay"), TEXT("Pikmin 4 Level & Audio")};
+
+bool IsLevelUtilityActor(UClass* Class)
+{
+    for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
+        if (Parent->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE))
+        {
+            const FString Name = Parent->GetName();
+            if (Name == TEXT("WATERBOX") || Name == TEXT("CakMusicPlayerActor") ||
+                Name == TEXT("CakAmbientSoundActor") || Name == TEXT("EnvController") ||
+                Name == TEXT("CarrotSkySphere") || Name == TEXT("CarrotGameRule"))
+                return true;
+        }
+    return false;
+}
 
 bool RecoveredActor(UClass* Class)
 {
@@ -74,6 +90,8 @@ bool RecoveredActor(UClass* Class)
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists | CLASS_NotPlaceable) ||
         FKismetEditorUtilities::IsClassABlueprintSkeleton(Class))
         return false;
+    if (IsLevelUtilityActor(Class))
+        return true;
     // Membership follows the original ancestry, including user-authored Blueprint children.
     for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
         if (Parent->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE) &&
@@ -84,6 +102,8 @@ bool RecoveredActor(UClass* Class)
 
 FName CategoryFor(UClass* Class)
 {
+    if (IsLevelUtilityActor(Class))
+        return Categories[3];
     for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
     {
         if (Parent->GetPathName() == TEXT(P4_GAME_SCRIPT_PACKAGE ".OtakaraUniActor") ||
@@ -114,6 +134,7 @@ void FKadanModule::StartupModule()
     P4RegisterGameOptionsDetails();
     P4RegisterCollisionDetails();
     P4RegisterEnvControllerDetails();
+    P4RegisterWorldSettingsDetails();
 #if P4_KADAN_TEST_SEAMS
     P4RegisterKadanTestSeams();
 #endif
@@ -346,7 +367,7 @@ int32 FKadanModule::Refresh(bool bLoadAssets)
             continue;
         // Compilation notifications can arrive mid-batch. Never force a Blueprint
         // load or CDO construction from those callbacks; explicit refresh may load assets.
-        if (!Class->FindPropertyByName(TEXT("GenerateInfo")))
+        if (!IsLevelUtilityActor(Class) && !Class->FindPropertyByName(TEXT("GenerateInfo")))
             continue;
         const AActor* Default = Cast<AActor>(Class->GetDefaultObject(bLoadAssets && !Blueprint));
         if (!Default)
@@ -376,6 +397,7 @@ void FKadanModule::ShutdownModule()
     P4UnregisterGameOptionsDetails();
     P4UnregisterCollisionDetails();
     P4UnregisterEnvControllerDetails();
+    P4UnregisterWorldSettingsDetails();
     P4StopEditorExposure();
     P4StopOriginalComponentReferences();
     P4StopOriginalActorAttachments();

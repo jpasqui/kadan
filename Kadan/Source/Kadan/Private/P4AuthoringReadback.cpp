@@ -237,6 +237,36 @@ bool P4ReadbackValue(FProperty* Property, const TSharedPtr<FJsonValue>& Source, 
         ActualProjection = MakeShared<FJsonValueArray>(ActualPairs);
         return true;
     }
+    if (auto Set = CastField<FSetProperty>(Property))
+    {
+        if (Source->Type != EJson::Array || Actual->Type != EJson::Array ||
+            Source->AsArray().Num() != Actual->AsArray().Num())
+            return P4AdmissionFail(Error, Label, TEXT("native import changed set size"));
+        auto CollectSet = [&](const TSharedPtr<FJsonValue>& List, TArray<FString>& Keys,
+                              TArray<TSharedPtr<FJsonValue>>& Projs) -> bool
+        {
+            for (const auto& Item : List->AsArray())
+            {
+                TSharedPtr<FJsonValue> Elem;
+                FString Identity;
+                if (!P4ScalarProjection(Set->ElementProp, Item, Elem) || !P4ExactJson(Elem, Identity))
+                    return P4AdmissionFail(Error, Label, TEXT("unsupported native set element readback"));
+                Keys.Add(Identity);
+                Projs.Add(Elem);
+            }
+            Keys.Sort();
+            return true;
+        };
+        TArray<FString> ExpectedKeys, ObservedKeys;
+        TArray<TSharedPtr<FJsonValue>> ExpectedProjs, ObservedProjs;
+        if (!CollectSet(Source, ExpectedKeys, ExpectedProjs) || !CollectSet(Actual, ObservedKeys, ObservedProjs))
+            return false;
+        if (ExpectedKeys != ObservedKeys)
+            return P4AdmissionFail(Error, Label, TEXT("native import changed set elements"));
+        SourceProjection = MakeShared<FJsonValueArray>(ExpectedProjs);
+        ActualProjection = MakeShared<FJsonValueArray>(ObservedProjs);
+        return true;
+    }
     FString A, B;
     if (!P4ScalarProjection(Property, Source, SourceProjection) ||
         !P4ScalarProjection(Property, Actual, ActualProjection) || !P4ExactJson(SourceProjection, A) ||

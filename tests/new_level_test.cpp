@@ -55,10 +55,11 @@ int main() {
             if (A.Class == kCaptain || A.Class == kOlimar) CHECK(A.Z == kGround + 10);
         }
 
-    // An area with a night is an area with a Lumiknoll and glow there at night only. Its base is there at both.
+    // An area with a night is an area with Objects_Day (day-only objects) and Objects_Night (Lumiknoll and glow). Its base is in Objects (both).
     const Recipe Night = RecipeFor(Kind::NightArea);
-    CHECK(Night.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player", "Objects_Night"}));
-    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[3]) == P4MapKit::NewArea::Time::Night);
+    CHECK(Night.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player", "Objects_Day", "Objects_Night"}));
+    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[3]) == P4MapKit::NewArea::Time::Day);
+    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[4]) == P4MapKit::NewArea::Time::Night);
     CHECK(Count(Night, kLumiknoll) == 1 && Count(Night, kGlow) == 4 && Count(Area, kLumiknoll) == 0);
     for (const Actor& A : Night.Actors)
         CHECK((A.Sublevel == kNightPart) == (A.Class == kLumiknoll || A.Class == kGlow));
@@ -125,7 +126,8 @@ int main() {
     for (unsigned I = 13; I <= 31; ++I) All.push_back(I);
     CHECK(!Plan(Kind::Area, Root, "x", All, N, Number, E) && E.Code == "level-area-number");
     CHECK(Plan(Kind::NightArea, Root, "dusk", {5}, N, Number, E) && Number == 7);
-    CHECK(N.Sublevels[3] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Night" &&
+    CHECK(N.Sublevels[3] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Day" &&
+          N.Sublevels[4] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Night" &&
           N.Form == Root + "/Maps/Main/Area/Area007/NA_Dusk");
     // The area numbers of levels already in the mod, by their names.
     CHECK(AreaOf("Area005_P") == 5 && AreaOf("Area031_P") == 31 && AreaOf("Area5_P") == 0 && AreaOf("Area005") == 0 &&

@@ -245,6 +245,18 @@ bool P4CanonicalValue(FProperty* Property, TSharedPtr<FJsonValue>& Value, const 
         Value = MakeShared<FJsonValueArray>(Values);
         return true;
     }
+    if (auto Set = CastField<FSetProperty>(Property))
+    {
+        if (Value->Type != EJson::Array)
+            return P4AdmissionFail(Error, Label, TEXT("native set array required"));
+        TArray<TSharedPtr<FJsonValue>> Values = Value->AsArray();
+        for (int32 Index = 0; Index < Values.Num(); ++Index)
+            if (!P4CanonicalValue(Set->ElementProp, Values[Index], Label + FString::Printf(TEXT("[%d]"), Index), Error,
+                    Depth + 1, false, CheckReferences))
+                return false;
+        Value = MakeShared<FJsonValueArray>(Values);
+        return true;
+    }
     if ((CastField<FNameProperty>(Property) || CastField<FStrProperty>(Property)) && Value->Type == EJson::String &&
         P4HasNul(Value->AsString()))
         return P4AdmissionFail(Error, Label, TEXT("embedded NUL in native string"));
@@ -365,6 +377,9 @@ void P4CollectAssetReferences(
             P4CollectAssetReferences(Map->KeyProp, Pair->AsArray()[0], References);
             P4CollectAssetReferences(Map->ValueProp, Pair->AsArray()[1], References);
         }
+    else if (auto Set = CastField<FSetProperty>(Property))
+        for (const auto& Item : Value->AsArray())
+            P4CollectAssetReferences(Set->ElementProp, Item, References);
 }
 
 bool P4WriteAssetValue(
@@ -468,6 +483,19 @@ bool P4WriteAssetValue(
             const int32 Index = Helper.AddDefaultValue_Invalid_NeedsRehash();
             if (!P4WriteAssetValue(Map->KeyProp, Helper.GetKeyPtr(Index), Pair->AsArray()[0], Owner) ||
                 !P4WriteAssetValue(Map->ValueProp, Helper.GetValuePtr(Index), Pair->AsArray()[1], Owner))
+                return false;
+        }
+        Helper.Rehash();
+        return true;
+    }
+    if (auto Set = CastField<FSetProperty>(Property))
+    {
+        FScriptSetHelper Helper(Set, Destination);
+        Helper.EmptyElements();
+        for (const auto& Item : Value->AsArray())
+        {
+            const int32 Index = Helper.AddDefaultValue_Invalid_NeedsRehash();
+            if (!P4WriteAssetValue(Set->ElementProp, Helper.GetElementPtr(Index), Item, Owner))
                 return false;
         }
         Helper.Rehash();

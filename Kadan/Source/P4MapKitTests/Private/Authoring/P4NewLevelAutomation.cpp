@@ -599,6 +599,7 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     World = GEditor->GetEditorWorldContext().World();
     TestEqual(TEXT("The area is the first free one, in its own folder where the game keeps its areas"), Night.World,
         Areas + TEXT("Area005/Area005_P"));
+    TestTrue(TEXT("It has a sublevel for the day"), Night.Sublevels.Contains(Areas + TEXT("Area005/Sublevels/Area005_Objects_Day")));
     TestTrue(TEXT("It has a sublevel for the night"), Night.Sublevels.Contains(Areas + TEXT("Area005/Sublevels/Area005_Objects_Night")));
     TestEqual(TEXT("The area's form is beside it"), Night.Form, Areas + TEXT("Area005/NA_Dusk"));
     TestEqual(TEXT("The Lumiknoll is there at night only"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kLumiknoll), 1);

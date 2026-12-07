@@ -76,13 +76,18 @@ int main() {
     CHECK(Plan(In, B, E) && B[0].NightsPackage.empty() && B[0].Nights.empty());
     In.Nights = {{1, 100}, {5, 250}};
     In.CampName = "Riverside";
+    In.NightMessage = "Lumiknolls flicker along the ridge once the sun drops below the reeds.";
     CHECK(Plan(In, B, E));
     // The presets are rows of the area's own table, which export makes beside its scene.
     CHECK(B[0].NightsPackage == B[0].Folder + "/DT_" + B[0].Token + "_Nights");
     CHECK(B[0].Nights == B[0].NightsPackage + ".DT_" + B[0].Token + "_Nights");
     CHECK(Has(Entry(In, B), "\"explore\":false,\"olimar\":true,\"night\":[{\"preset\":\"" + B[0].Nights +
                                 "\",\"row\":\"Night1\",\"difficulty\":1},{\"preset\":\"" + B[0].Nights +
-                                "\",\"row\":\"Night2\",\"difficulty\":5}],\"camp_name\":\"Riverside\""));
+                                "\",\"row\":\"Night2\",\"difficulty\":5}],\"camp_name\":\"Riverside\","
+                                "\"night_message\":\"Lumiknolls flicker along the ridge once the\\u000asun drops below the reeds.\""));
+    In.NightMessage = std::string(601, 'b');
+    CHECK(!Plan(In, B, E) && E.Code == "area-night-message");
+    In.NightMessage.clear();
     // A night-only area needs no other menu.
     In.Olimar = false;
     CHECK(Plan(In, B, E));
@@ -128,6 +133,7 @@ int main() {
     In = Course(); In.Nights = {{1, kMostNightPoints + 1}}; CHECK(Refused(In, "area-night"));
     In = Course(); In.Nights.assign(4, {1, 100}); CHECK(Refused(In, "area-nights"));
     In = Course(); In.CampName = "Riverside"; CHECK(Refused(In, "area-camp"));
+    In = Course(); In.NightMessage = "Dark ridge."; CHECK(Refused(In, "area-night-message"));
     In = Course(); In.Explore = false; CHECK(Refused(In, "area-menus"));
     In = Course(); In.PackageRoot = "/Game/Mods/example.course"; CHECK(Refused(In, "area-folder"));
 

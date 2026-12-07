@@ -53,6 +53,7 @@ inline constexpr const char* kHole = "/Game/Carrot4/Placeables/Gimmicks/Portal/G
 inline constexpr const char* kExit = "/Game/Carrot4/Placeables/Gimmicks/Portal/GDungeonExit.GDungeonExit_C";
 inline constexpr const char* kLumiknoll = "/Game/Carrot4/Placeables/Objects/Wasurena/GWasurenagusa.GWasurenagusa_C";
 inline constexpr const char* kGlow = "/Game/Carrot4/Placeables/Objects/Wasurena/GHikariStation.GHikariStation_C";
+inline constexpr const char* kDayPart = "Objects_Day";
 inline constexpr const char* kNightPart = "Objects_Night";
 inline constexpr const char* kNavBounds = "/Script/NavigationSystem.NavMeshBoundsVolume";
 
@@ -92,7 +93,10 @@ inline Actor Make(std::string Class, std::string Sublevel, double X, double Y, d
 inline Recipe RecipeFor(Kind K) {
     Recipe R;
     R.Sublevels = {"Ground", "Objects", "Player"};
-    if (K == Kind::NightArea) R.Sublevels.push_back(kNightPart);
+    if (K == Kind::NightArea) {
+        R.Sublevels.push_back(kDayPart);
+        R.Sublevels.push_back(kNightPart);
+    }
     const bool Battle = K == Kind::HubBattle || K == Kind::TitleBattle;
     // The environment and sky the game's own level of the kind uses.
     std::string EnvDay, EnvNight, SkyMaterial, SkyLightSourceType, SkyLightCubemap;

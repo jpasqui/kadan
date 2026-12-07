@@ -166,6 +166,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
         In.Nights.push_back(One);
     }
     In.CampName = Utf8(Form->CampName);
+    In.NightMessage = Utf8(Form->NightMessage.Replace(TEXT("\r"), TEXT("")));
 
     std::vector<Area::Build> Builds;
     Area::Refusal Why;

@@ -109,6 +109,10 @@ public:
     UPROPERTY(EditAnywhere, Category = "Night Expeditions",
         meta = (ToolTip = "The first base's name in the Night Expedition list, up to 160 characters. Leave it empty for the area's name."))
     FString CampName;
+    UPROPERTY(EditAnywhere, Category = "Night Expeditions",
+        meta = (MultiLine = "true",
+            ToolTip = "Line shown beside the area in Night Expeditions, up to 600 characters. Wrapped at 45 characters. Leave empty for none."))
+    FString NightMessage;
 };
 
 UCLASS(HideCategories = Object, CollapseCategories)
