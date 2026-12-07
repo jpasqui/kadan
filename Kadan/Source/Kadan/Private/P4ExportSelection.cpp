@@ -197,6 +197,19 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         return false;
     }
     IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    auto AssetsForPackage = [&](const FName PackageName, TArray<FAssetData>& OutAssets)
+    {
+        Registry.GetAssetsByPackageName(PackageName, OutAssets);
+        if (!OutAssets.Num())
+        {
+            FString Filename;
+            if (FPackageName::DoesPackageExist(PackageName.ToString(), nullptr, &Filename))
+            {
+                Registry.ScanFilesSynchronous({Filename}, false);
+                Registry.GetAssetsByPackageName(PackageName, OutAssets);
+            }
+        }
+    };
     TSet<FName> Explicit, Seen;
     TArray<FName> Pending;
     TMap<FName, FName> UsedBy; // The first package that brought each dependency in.
@@ -205,9 +218,12 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
     {
         TArray<FAssetData> Assets;
         if (Root.Kind == EP4ExportRootKind::Folder)
+        {
+            Registry.ScanPathsSynchronous({Root.Path}, false);
             Registry.GetAssetsByPath(FName(*Root.Path), Assets, true);
+        }
         else
-            Registry.GetAssetsByPackageName(FName(*Root.Path), Assets);
+            AssetsForPackage(FName(*Root.Path), Assets);
         if (!Assets.Num())
         {
             Error = Root.Path + TEXT(" holds no project assets.");
@@ -243,7 +259,7 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         Row.Explicit = Explicit.Contains(Identity);
         Row.SelectingRoot = SelectingRoots.FindRef(Identity);
         TArray<FAssetData> Assets;
-        Registry.GetAssetsByPackageName(Identity, Assets);
+        AssetsForPackage(Identity, Assets);
         const bool Game = Inventory.Contains(Identity);
         auto Refuse = [&](const FString& Why)
         {

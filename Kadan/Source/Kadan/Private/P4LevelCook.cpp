@@ -8,6 +8,7 @@
 #include "P4MapKitCore/export_package.h"
 #include "P4MapKitCore/cooked_name_sort.h"
 #include "P4OriginalNavigationMesh.h"
+#include "Components/PrimitiveComponent.h"
 #include "GenericPlatform/GenericPlatformFile.h"
 #include "HAL/PlatformFilemanager.h"
 #include "Misc/ScopeRWLock.h"
@@ -757,6 +758,40 @@ bool Cooked(UObject* World, bool Map, FFile& Out, FString& Error, const FString&
                 SavedLevel->bAreComponentsCurrentlyRegistered = false;
             if (NoScene)
                 SavedWorld->SetPhysicsScene(nullptr);
+        };
+        // When a streaming sublevel is open inside a persistent world, UEditorEngine::OnPreSaveWorld runs
+        // SavedWorld->UpdateCullDistanceVolumes() on the wrapper world whose Levels array is empty, leaving
+        // transient CachedMaxDrawDistance values computed by the open persistent world's CullDistanceVolumes.
+        // Cooking the same sublevel closed resets volume-affected components to LDMaxDrawDistance (0 when
+        // bNeverDistanceCull is set). Normalize open sublevels for this cook only and restore afterwards so
+        // open and closed cooks produce identical packages without disturbing the live viewport.
+        TArray<TPair<TWeakObjectPtr<UPrimitiveComponent>, float>> SavedCullDistances;
+        if (SavedWorld && SavedLevel && SavedLevel->OwningWorld && SavedLevel->OwningWorld != SavedWorld)
+        {
+            for (AActor* Actor : SavedLevel->Actors)
+            {
+                if (!IsValid(Actor))
+                    continue;
+                for (UActorComponent* Component : Actor->GetComponents())
+                {
+                    UPrimitiveComponent* Prim = Cast<UPrimitiveComponent>(Component);
+                    if (!Prim || Prim->Mobility != EComponentMobility::Static || !Prim->bAllowCullDistanceVolume ||
+                        !Prim->IsVisible() || Prim->IsTemplate())
+                        continue;
+                    const float Expected = Prim->bNeverDistanceCull ? 0.f : Prim->LDMaxDrawDistance;
+                    if (!FMath::IsNearlyEqual(Prim->CachedMaxDrawDistance, Expected))
+                    {
+                        SavedCullDistances.Emplace(Prim, Prim->CachedMaxDrawDistance);
+                        Prim->CachedMaxDrawDistance = Expected;
+                    }
+                }
+            }
+        }
+        ON_SCOPE_EXIT
+        {
+            for (const auto& Entry : SavedCullDistances)
+                if (UPrimitiveComponent* Prim = Entry.Key.Get())
+                    Prim->CachedMaxDrawDistance = Entry.Value;
         };
         GConfig->SetArray(WindowsTarget, TEXT("TargetedRHIs"), TArray<FString>(), GEngineIni);
         bool Saved = false;
