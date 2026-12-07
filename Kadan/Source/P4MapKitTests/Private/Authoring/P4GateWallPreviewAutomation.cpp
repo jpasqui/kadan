@@ -127,7 +127,7 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
     // Import can rebuild construction-script components. Keep the editor's saved state to check that
     // suspending the preview restores it, and check the drawn pieces against the original layout separately.
     TArray<FPiece> Level;
-    FVector FarSide, NavAt, NavExtent, LaterAt, LaterExtent, InsideScale;
+    FVector FarSide, NavAt, NavExtent, LaterAt, LaterExtent, InsideAt, InsideScale;
     {
         FP4SuspendNativePreviews Out;
         Level = SavedPieces();
@@ -142,6 +142,7 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
         NavExtent = Nav->GetUnscaledBoxExtent();
         LaterAt = Later->GetRelativeLocation();
         LaterExtent = Later->GetUnscaledBoxExtent();
+        InsideAt = Inside->GetRelativeLocation();
         InsideScale = Inside->GetRelativeScale3D();
         TestTrue(TEXT("suspending the preview preserves the gate's authored helper visibility"),
             Nav->GetVisibleFlag() && Later->GetVisibleFlag());
@@ -226,12 +227,14 @@ bool FP4GateWallPreviewTest::RunTest(const FString&)
             FP4SuspendNativePreviews Out;
             TestEqual(TEXT("no preview piece while the previews are out"), P4GateWallPreviewPieces(Gate).Num(), 0);
             Same(SavedPieces(), Level, TEXT("suspending the preview restores the level's saved pieces"));
-            TestTrue(TEXT("the map's far side while the previews are out"),
-                Component(TEXT("OutSideR"))->GetRelativeLocation().Equals(FarSide, 0.01f));
+            TestEqual(TEXT("the map's far side is restored bit-for-bit while previews are out"),
+                Component(TEXT("OutSideR"))->GetRelativeLocation(), FarSide);
+            TestEqual(TEXT("the map's inside collision location is restored bit-for-bit while previews are out"),
+                Component(TEXT("Col_Inside"))->GetRelativeLocation(), InsideAt);
             TestTrue(TEXT("the map's navigation box while the previews are out"),
                 Cast<UBoxComponent>(Component(TEXT("Nav_Box")))->GetUnscaledBoxExtent().Equals(NavExtent, 0.01f));
-            TestTrue(TEXT("the map's inside collision while the previews are out"),
-                Component(TEXT("Col_Inside"))->GetRelativeScale3D().Equals(InsideScale, 0.001f));
+            TestEqual(TEXT("the map's inside collision scale is restored bit-for-bit while previews are out"),
+                Component(TEXT("Col_Inside"))->GetRelativeScale3D(), InsideScale);
         }
         TestEqual(TEXT("the pieces come back with the previews"), P4GateWallPreviewPieces(Gate).Num(), 2);
 
