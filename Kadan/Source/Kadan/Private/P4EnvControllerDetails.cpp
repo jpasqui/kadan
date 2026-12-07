@@ -136,8 +136,10 @@ public:
                             {
                                 UObject* Scene = GetSceneSlot(WeakController.Get(), bNight);
                                 if (!Scene)
-                                    return FText::FromString(bNight ? TEXT("Create Night Copy") : TEXT("Create Scene"));
-                                return FText::FromString(TEXT("Make Editable Copy"));
+                                    return FText::FromString(bNight ? TEXT("Create Night") : TEXT("Create"));
+                                if (!IsStockAsset(Scene))
+                                    return FText::FromString(TEXT("Duplicate"));
+                                return FText::FromString(TEXT("Make Copy"));
                             })
                             .ToolTipText(FText::FromString(bNight
                                 ? TEXT("Clone the Night environment scene and its child EnvParam DataAssets into an editable copy and assign it here.")

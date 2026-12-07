@@ -582,7 +582,11 @@ bool FP4ExportRun::BuildDestinationPlacements(const FString& World, const TArray
             for (const AActor* Actor : Placed)
             {
                 const bool Base = P4IsBaseObject(Actor);
-                if (Base || P4IsPreviewBuildObject(Actor))
+                // GHikariStation (night glow pile) derives from PieceStationAIComponent for its preview mesh
+                // but is a night-only pickup, not a raw-material buildable.
+                const bool bNightGlow =
+                    Actor && Actor->GetClass()->GetName().StartsWith(TEXT("GHikariStation"));
+                if (Base || (!bNightGlow && P4IsPreviewBuildObject(Actor)))
                     Result.Told.AddUnique(FString::Printf(
                         TEXT("%s: %s is in a sublevel for the day or the night only, so the game gets it after the level has started. %s Put it in a sublevel without _Day or _Night in its name."),
                         *FPackageName::GetShortName(World), *Actor->GetName(),

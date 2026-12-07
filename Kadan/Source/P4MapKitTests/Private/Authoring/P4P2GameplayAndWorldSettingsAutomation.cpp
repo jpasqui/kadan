@@ -182,19 +182,26 @@ bool FP4P2WorldSettingsAndPlaceActorsTest::RunTest(const FString&)
         UP4AuthoringTools::RefreshPlaceActors();
         const TArray<FString> LevelAudio = UP4AuthoringTools::PlaceActorPaths(FName(TEXT("P4LevelAudio")));
         TestTrue(TEXT("P4LevelAudio Place Actors category is populated"), LevelAudio.Num() > 0);
-        auto HasClassNamed = [&](const TCHAR* Name)
+        auto HasPath = [&](const TCHAR* Needle)
         {
-            const FString Needle = FString(TEXT(".")) + Name;
             for (const FString& Path : LevelAudio)
-                if (Path.EndsWith(Needle) || Path.Contains(Name))
+                if (Path.Contains(Needle))
                     return true;
             return false;
         };
-        TestTrue(TEXT("P4LevelAudio includes CakAmbientSoundActor"), HasClassNamed(TEXT("CakAmbientSoundActor")));
-        TestTrue(TEXT("P4LevelAudio includes CakMusicPlayerActor"), HasClassNamed(TEXT("CakMusicPlayerActor")));
-        TestTrue(TEXT("P4LevelAudio includes WATERBOX"), HasClassNamed(TEXT("WATERBOX")));
-        TestTrue(TEXT("P4LevelAudio includes EnvController"), HasClassNamed(TEXT("EnvController")));
-        TestTrue(TEXT("P4LevelAudio includes CarrotGameRule"), HasClassNamed(TEXT("CarrotGameRule")));
+        // Non-GActor level utility actors are placeable natively or via Blueprint.
+        TestTrue(TEXT("P4LevelAudio includes EnvController"), HasPath(TEXT("EnvController")));
+        TestTrue(TEXT("P4LevelAudio includes CarrotGameRule"), HasPath(TEXT("CarrotGameRule")));
+        // Raw C++ GActor utility stubs must NOT appear (export refuses raw C++ GActors; only Blueprints ship).
+        TestFalse(TEXT("P4LevelAudio excludes raw C++ CakAmbientSoundActor"),
+            HasPath(TEXT("/Script/Carrot4.CakAmbientSoundActor")));
+        TestFalse(TEXT("P4LevelAudio excludes raw C++ CakMusicPlayerActor"),
+            HasPath(TEXT("/Script/Carrot4.CakMusicPlayerActor")));
+        TestFalse(TEXT("P4LevelAudio excludes raw C++ WATERBOX"),
+            HasPath(TEXT("/Script/Carrot4.WATERBOX")));
+        // If BP_AmbientSound_Area001 is imported in the test project, verify its Blueprint IS listed.
+        if (FindObject<UObject>(nullptr, TEXT("/Game/Carrot4/Audio/Blueprints/BP_AmbientSound_Area001.BP_AmbientSound_Area001")))
+            TestTrue(TEXT("P4LevelAudio includes imported BP_AmbientSound Blueprint"), HasPath(TEXT("BP_AmbientSound")));
     }
 
     return !HasAnyErrors();

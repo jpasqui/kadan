@@ -82,6 +82,23 @@ bool FP4MaterialEditorPreviewGraphTest::RunTest(const FString&)
     const auto Refused = P4CompileCreatorMaterial(Request);
     TestTrue(TEXT("Compile refuses the preview before compiling"), !Refused.Succeeded && Refused.Error == OriginIssue);
 
+    // Under the default Switch shader route, all UE4 material graphs/blend modes are accepted for editor preview.
+    if (P4UseSwitchShaderRoute())
+    {
+        Preview->BlendMode = BLEND_Additive;
+        TestTrue(TEXT("Switch shader route accepts Additive blend mode in editor preview"),
+            P4CreatorMaterialEditorGraphIssue(Preview.Get()).IsEmpty());
+        Preview->BlendMode = BLEND_Opaque;
+    }
+
+    // Exercise the legacy emitter preview-graph checks with KADAN_SWITCH_ROUTE=0.
+    const FString SavedSwitchRoute = FPlatformMisc::GetEnvironmentVariable(TEXT("KADAN_SWITCH_ROUTE"));
+    FPlatformMisc::SetEnvironmentVar(TEXT("KADAN_SWITCH_ROUTE"), TEXT("0"));
+    ON_SCOPE_EXIT
+    {
+        FPlatformMisc::SetEnvironmentVar(TEXT("KADAN_SWITCH_ROUTE"), *SavedSwitchRoute);
+    };
+
     Preview->BlendMode = BLEND_Additive;
     const FString EditedIssue = P4CreatorMaterialEditorGraphIssue(Preview.Get());
     TestTrue(TEXT("Unsupported unsaved preview settings remain visible"),

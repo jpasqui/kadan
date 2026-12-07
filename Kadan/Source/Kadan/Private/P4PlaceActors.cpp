@@ -73,16 +73,26 @@ const TCHAR* Labels[] = {
 
 bool IsLevelUtilityActor(UClass* Class)
 {
+    bool bIsGameActor = false;
+    bool bIsUtility = false;
     for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
         if (Parent->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE))
         {
             const FString Name = Parent->GetName();
+            if (Name == TEXT("GActor"))
+                bIsGameActor = true;
             if (Name == TEXT("WATERBOX") || Name == TEXT("CakMusicPlayerActor") ||
                 Name == TEXT("CakAmbientSoundActor") || Name == TEXT("EnvController") ||
                 Name == TEXT("CarrotSkySphere") || Name == TEXT("CarrotGameRule"))
-                return true;
+                bIsUtility = true;
         }
-    return false;
+    if (!bIsUtility)
+        return false;
+    // GActor-derived utility actors (WATERBOX, CakAmbientSoundActor, CakMusicPlayerActor) must be placed from
+    // their Blueprints, not raw C++ classes (export refuses raw GActor C++ classes in P4PlacementIssue).
+    if (bIsGameActor && !Class->ClassGeneratedBy)
+        return false;
+    return true;
 }
 
 bool RecoveredActor(UClass* Class)

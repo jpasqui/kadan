@@ -139,49 +139,53 @@ public:
                 .Text(FText::FromString(TEXT("Settings Asset")))
             ]
             .ValueContent()
-            .MinDesiredWidth(260.f)
+            .MinDesiredWidth(180.f)
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0, 0, 6, 0)
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 2)
                 [
                     SNew(STextBlock)
                     .Font(IDetailLayoutBuilder::GetDetailFont())
                     .Text(FText::FromString(Form->GetName()))
                     .ToolTipText(FText::FromString(Form->GetOutermost()->GetName()))
                 ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 2)
                 [
-                    SNew(SButton)
-                    .Text(FText::FromString(TEXT("Save")))
-                    .ToolTipText(FText::FromString(TEXT("Save changes to this level settings asset.")))
-                    .OnClicked_Lambda([WeakForm]() -> FReply
-                    {
-                        FString Error;
-                        if (SaveFormAsset(WeakForm.Get(), Error))
-                            Notify(TEXT("Saved ") + WeakForm->GetName() + TEXT("."), false);
-                        else
-                            Notify(Error, true);
-                        return FReply::Handled();
-                    })
-                ]
-                + SHorizontalBox::Slot().AutoWidth()
-                [
-                    SNew(SButton)
-                    .Text(FText::FromString(TEXT("Browse")))
-                    .ToolTipText(FText::FromString(TEXT("Locate and open this settings asset in the Content Browser.")))
-                    .OnClicked_Lambda([WeakForm]() -> FReply
-                    {
-                        UObject* Asset = WeakForm.Get();
-                        if (!IsValid(Asset) || !GEditor)
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 4, 0)
+                    [
+                        SNew(SButton)
+                        .Text(FText::FromString(TEXT("Save")))
+                        .ToolTipText(FText::FromString(TEXT("Save changes to this level settings asset.")))
+                        .OnClicked_Lambda([WeakForm]() -> FReply
+                        {
+                            FString Error;
+                            if (SaveFormAsset(WeakForm.Get(), Error))
+                                Notify(TEXT("Saved ") + WeakForm->GetName() + TEXT("."), false);
+                            else
+                                Notify(Error, true);
                             return FReply::Handled();
-                        FContentBrowserModule& CB =
-                            FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
-                        TArray<UObject*> Assets{Asset};
-                        CB.Get().SyncBrowserToAssets(Assets);
-                        if (UAssetEditorSubsystem* Sub = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
-                            Sub->OpenEditorForAsset(Asset);
-                        return FReply::Handled();
-                    })
+                        })
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth()
+                    [
+                        SNew(SButton)
+                        .Text(FText::FromString(TEXT("Browse")))
+                        .ToolTipText(FText::FromString(TEXT("Locate and open this settings asset in the Content Browser.")))
+                        .OnClicked_Lambda([WeakForm]() -> FReply
+                        {
+                            UObject* Asset = WeakForm.Get();
+                            if (!IsValid(Asset) || !GEditor)
+                                return FReply::Handled();
+                            FContentBrowserModule& CB =
+                                FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"));
+                            TArray<UObject*> Assets{Asset};
+                            CB.Get().SyncBrowserToAssets(Assets);
+                            if (UAssetEditorSubsystem* Sub = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+                                Sub->OpenEditorForAsset(Asset);
+                            return FReply::Handled();
+                        })
+                    ]
                 ]
             ];
 
