@@ -130,7 +130,7 @@ class FKadanPanelClick : public IAutomationLatentCommand
         NextAt = FPlatformTime::Seconds() + 0.5;
         if (FPlatformTime::Seconds() - StepStarted > 60)
             return Fail(TEXT("Step ") + FString::FromInt(Step) + TEXT(" did not finish within a minute. ") + Last);
-        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan"))));
+        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("KadanMods"))));
         const TSharedPtr<SWidget> Panel = Tab ? TSharedPtr<SWidget>(Tab->GetContent()) : TSharedPtr<SWidget>();
         if (Step > 0 && !Panel)
             return false;
@@ -255,7 +255,7 @@ class FKadanPanelClick : public IAutomationLatentCommand
 
     void Picture()
     {
-        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan"))));
+        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("KadanMods"))));
         TArray<FColor> Pixels;
         FIntVector Size;
         if (Tab && FSlateApplication::Get().TakeScreenshot(Tab->GetContent(), Pixels, Size) && Size.X > 100 && Size.Y > 100)
@@ -289,8 +289,9 @@ bool FP4KadanPanelClickTest::RunTest(const FString&)
         GEditorPerProjectIni);
     GConfig->Flush(false, GEditorPerProjectIni);
     P4RegisterKadanEditor();
-    if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan")))))
-        Restored->RequestCloseTab();
+    for (const TCHAR* Id : {TEXT("KadanImport"), TEXT("KadanMods")})
+        if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(Id))))
+            Restored->RequestCloseTab();
     const FString Folder = FPaths::ProjectSavedDir() / TEXT("KadanPanelClick");
     IFileManager::Get().MakeDirectory(*Folder, true);
     const FString Name = TEXT("Click ") + FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(6);

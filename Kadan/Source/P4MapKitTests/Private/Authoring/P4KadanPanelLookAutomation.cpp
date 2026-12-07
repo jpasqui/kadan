@@ -37,7 +37,8 @@ class FKadanPanelLook : public IAutomationLatentCommand
         // Let the panel read its settings and paint the page before taking its pixels.
         if (FPlatformTime::Seconds() - Started < (Page == 0 ? 8.0 : 30.0))
             return false;
-        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan"))));
+        const FName TabIdName = Page == 0 ? FName(TEXT("KadanImport")) : FName(TEXT("KadanMods"));
+        const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(TabIdName));
         const TSharedPtr<SWindow> Window = Tab ? FSlateApplication::Get().FindWidgetWindow(Tab.ToSharedRef()) : nullptr;
         if (Window)
             Window->Resize(FVector2D(720, 900));
@@ -107,8 +108,9 @@ bool FP4KadanPanelLookTest::RunTest(const FString&)
     GConfig->Flush(false, GEditorPerProjectIni);
     P4RegisterKadanEditor();
     // A panel the editor restored from its layout read the settings at startup: a new one reads them now.
-    if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan")))))
-        Restored->RequestCloseTab();
+    for (const TCHAR* Id : {TEXT("KadanImport"), TEXT("KadanMods")})
+        if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(Id))))
+            Restored->RequestCloseTab();
     const FString Folder = FPaths::ProjectSavedDir() / TEXT("KadanPanelLook");
     IFileManager::Get().MakeDirectory(*Folder, true);
     ADD_LATENT_AUTOMATION_COMMAND(FKadanPanelLook(this, Folder));

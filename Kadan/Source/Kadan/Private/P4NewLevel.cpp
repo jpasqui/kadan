@@ -394,7 +394,7 @@ bool ReadStockBaseTemplate(const FString& BaseLevel, LT::Template& Out, FString&
     }
     else
     {
-        Error = TEXT("Set the game's Paks folder and retoc on Kadan's Import page to base a level on ") +
+        Error = TEXT("Set the game Paks folder and retoc in Kadan Import to base a level on ") +
             FPackageName::GetShortName(Package) + TEXT(".");
         return false;
     }
@@ -671,16 +671,16 @@ FText P4LevelKindTip(EP4LevelKind Kind)
 {
     switch (Kind)
     {
-    case EP4LevelKind::Area: return FText::FromString(TEXT("A story area the player lands in by day."));
+    case EP4LevelKind::Area: return FText::FromString(TEXT("Story area (day)."));
     case EP4LevelKind::NightArea:
-        return FText::FromString(TEXT("A story area that also has a Night Expedition, with a Lumiknoll and glow sources."));
-    case EP4LevelKind::Cave: return FText::FromString(TEXT("A cave of one or more floors. A floor with a hole leads to the next."));
-    case EP4LevelKind::CaveLastFloor: return FText::FromString(TEXT("A cave's last floor, which has the way out."));
+        return FText::FromString(TEXT("Story area with a Night Expedition (Lumiknoll and glow sources)."));
+    case EP4LevelKind::Cave: return FText::FromString(TEXT("Multi-floor cave."));
+    case EP4LevelKind::CaveLastFloor: return FText::FromString(TEXT("Final cave floor with exit."));
     case EP4LevelKind::Challenge:
-        return FText::FromString(TEXT("A timed stage for one player, in the list of Dandori Challenges that Jin gives in the hub."));
+        return FText::FromString(TEXT("Timed single-player Dandori Challenge (hub list)."));
     case EP4LevelKind::HubBattle:
-        return FText::FromString(TEXT("A battle against the game, in the list of Dandori Battles that Corgwin gives in the hub."));
-    default: return FText::FromString(TEXT("A battle in the title screen's Dandori Battle list."));
+        return FText::FromString(TEXT("Dandori Battle vs CPU (hub list)."));
+    default: return FText::FromString(TEXT("Dandori Battle (title screen list)."));
     }
 }
 
@@ -873,9 +873,9 @@ bool MakeNewLevelWithTemplate(EP4LevelKind Kind, const FP4ModDescriptor& Mod, co
         TArray<FString> Missing, Told;
         if (!HaveGameObjects(RecipePaths(One.Recipe), Options.ImportClasses, Missing, &Told))
         {
-            Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
-                TEXT(". Import them from Kadan's Import page, then make the level again.") +
-                (Told.Num() ? TEXT(" The import said: ") + FString::Join(Told, TEXT(" ")) : FString());
+            Error = TEXT("Missing required game assets: ") + FString::Join(Missing, TEXT(", ")) +
+                TEXT(". Import them in Kadan Import first.") +
+                (Told.Num() ? TEXT(" Import log: ") + FString::Join(Told, TEXT(" ")) : FString());
             return false;
         }
     }
@@ -950,7 +950,7 @@ bool P4ListBaseLevels(EP4LevelKind Kind, bool IncludeAll, TArray<FP4BaseLevelEnt
     }
     else
     {
-        Error = TEXT("Set your game's Paks folder and retoc on Kadan's Import page to pick another stock level.");
+        Error = TEXT("Set the game Paks folder and retoc in Kadan Import to choose another stock level.");
         return false;
     }
     TArray<FP4BaseLevelEntry> Matching, Other;
@@ -996,8 +996,8 @@ bool P4SetUpLevel(
     TArray<FString> Missing;
     if (!HaveGameObjects(ClassPaths(Recipe), true, Missing))
     {
-        Error = TEXT("The project lacks the game's ") + FString::Join(Missing, TEXT(", ")) +
-            TEXT(". Import them from Kadan's Import page first.");
+        Error = TEXT("Missing required game assets: ") + FString::Join(Missing, TEXT(", ")) +
+            TEXT(". Import them in Kadan Import first.");
         return false;
     }
     Out.World = World->GetOutermost()->GetName();
@@ -1134,10 +1134,8 @@ bool P4SetUpLevel(
             if (IsValid(Actor) && (Actor->IsA(ADirectionalLight::StaticClass()) || Actor->IsA(ASkyLight::StaticClass())))
                 Own.Add(Actor->GetActorLabel());
         if (Own.Num())
-            Out.Problems.Add(TEXT("The level has its own sun or sky light (") + FString::Join(Own, TEXT(", ")) +
-                TEXT("). The environment controller now lights the level too, as it does in the game, so the level is ")
-                TEXT("lit twice and looks brighter than before. Remove your sun and sky light to see the level as the ")
-                TEXT("game draws it, or choose another environment in the controller's Env Param Scene Day."));
+            Out.Problems.Add(TEXT("Level has its own directional/sky light (") + FString::Join(Own, TEXT(", ")) +
+                TEXT(") while BP_EnvController also lights the scene, so it is lit twice. Remove the extra lights or change EnvParamSceneDay on BP_EnvController."));
     }
     if (Kind == EP4LevelKind::NightArea)
         Out.Problems.Add(TEXT("Add the night under Nights in the area's New area form, if it is not there."));
@@ -1358,9 +1356,9 @@ public:
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
                 [
-                    SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(
-                        ModIds.Num() ? TEXT("Kadan makes the level and its sublevels in the mod's Maps folder, in the folders where the game keeps its own levels of the kind, with the game's rule, base, captain, lighting, a starter floor and navigation, and the form that declares it.")
-                                     : TEXT("Make a mod first, from Kadan > Mods and export.")))
+                    SNew(STextBlock).AutoWrapText(true)
+                    .Visibility(ModIds.Num() ? EVisibility::Collapsed : EVisibility::Visible)
+                    .Text(FText::FromString(TEXT("Create a mod in Kadan Mods first.")))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 4)
                 [
@@ -1377,7 +1375,7 @@ public:
                         SNew(SComboBox<TSharedPtr<FString>>)
                         .OptionsSource(&ModIds)
                         .InitiallySelectedItem(Chosen)
-                        .ToolTipText(FText::FromString(TEXT("The mod the level is made in. Make a mod from Kadan > Mods and export.")))
+                        .ToolTipText(FText::FromString(TEXT("Target mod for this level. Create mods in Kadan Mods.")))
                         .OnSelectionChanged_Lambda([this](TSharedPtr<FString> Item, ESelectInfo::Type) { Chosen = Item; })
                         .OnGenerateWidget_Lambda([](TSharedPtr<FString> Item) { return SNew(STextBlock).Text(FText::FromString(*Item)); })
                         [
@@ -1398,9 +1396,9 @@ public:
                     + SHorizontalBox::Slot().FillWidth(1.f)
                     [
                         SAssignNew(IdBox, SEditableTextBox)
-                        .HintText(FText::FromString(TEXT("Lowercase letters and digits, such as ") + Hint))
+                        .HintText(FText::FromString(TEXT("Lowercase letters and digits, e.g. ") + Hint))
                         .ToolTipText(FText::FromString(IdLabel(Kind) +
-                            TEXT(": a short name of lowercase letters and digits for this level, not for the mod. It names the level's files and its form.")))
+                            TEXT(" (lowercase letters and digits; used for level and form asset names).")))
                         .OnTextChanged_Lambda([this](const FText&) { Problem.Reset(); })
                         .OnTextCommitted_Lambda([this](const FText&, ETextCommit::Type How) {
                             if (How == ETextCommit::OnEnter && Chosen.IsValid())
@@ -1498,10 +1496,9 @@ private:
             (Result.Floors.Num() > 1 ? TEXT(" to ") + FPackageName::GetShortName(Result.Floors.Last()) : FString()) +
             TEXT(" in ") + FPackageName::GetLongPackagePath(Result.Form.IsEmpty() ? Result.World : Result.Form) + TEXT(".");
         if (!Result.Form.IsEmpty())
-            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to change the level details. To ship the level, add ") +
-                FPackageName::GetShortName(Result.Form) + TEXT(" to the mod in Kadan > Mods and export.");
+            Text += TEXT(" Edit ") + FPackageName::GetShortName(Result.Form) + TEXT(" to configure level details, and add it to the mod in Kadan Mods to export.");
         if (Result.Problems.Num())
-            Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
+            Text += TEXT("\n\nNotes:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
         FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
         return FReply::Handled();
     }
@@ -1613,9 +1610,9 @@ private:
         }
         Close();
         FString Text = Result.Added.Num() ? TEXT("Added / updated: ") + FString::Join(Result.Added, TEXT(", ")) + TEXT(". Save the level to keep changes.")
-                                          : FString(TEXT("The level already has what a level of this kind needs."));
+                                          : FString(TEXT("Level already has all required actors and settings."));
         if (Result.Problems.Num())
-            Text += TEXT("\n\nTo look at:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
+            Text += TEXT("\n\nNotes:\n- ") + FString::Join(Result.Problems, TEXT("\n- "));
         FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Text));
         return FReply::Handled();
     }
@@ -1667,14 +1664,14 @@ void P4NewLevelMenu(FMenuBuilder& Menu)
     TArray<EP4LevelKind> SetUp = Kinds;
     SetUp.Insert(EP4LevelKind::CaveLastFloor, SetUp.Find(EP4LevelKind::Cave) + 1);
     Menu.AddSubMenu(FText::FromString(TEXT("New level")),
-        FText::FromString(TEXT("Make a level that is ready to play: the game's rule, base, captain and lighting, a starter floor, navigation and its form.")),
+        FText::FromString(TEXT("Create a new playable level with required game actors, lighting, and navigation.")),
         FNewMenuDelegate::CreateLambda([Kinds](FMenuBuilder& Sub) {
             for (EP4LevelKind Kind : Kinds)
                 Sub.AddMenuEntry(P4LevelKindName(Kind), P4LevelKindTip(Kind), FSlateIcon(),
                     FUIAction(FExecuteAction::CreateLambda([Kind] { OpenNewLevel(Kind); })));
         }));
     Menu.AddSubMenu(FText::FromString(TEXT("Set up level")),
-        FText::FromString(TEXT("Add what the open level lacks for its kind, and build its navigation.")),
+        FText::FromString(TEXT("Add missing game actors, lighting, and navigation to the open level.")),
         FNewMenuDelegate::CreateLambda([SetUp](FMenuBuilder& Sub) {
             for (EP4LevelKind Kind : SetUp)
                 Sub.AddMenuEntry(Kind == EP4LevelKind::Cave ? FText::FromString(TEXT("Cave: floor with a hole to the next"))

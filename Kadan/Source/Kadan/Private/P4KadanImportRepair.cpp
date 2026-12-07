@@ -239,7 +239,7 @@ TArray<FString> P4KadanImportOutcomes(const FP4KadanImportResult& Result)
                                 : Result.Imported.Contains(Pair.Key) ? TEXT("Imported")
                                 : Valid                              ? TEXT("Retained")
                                                                      : TEXT("Refused");
-        Rows.Add(Outcome + TEXT(" · ") + Pair.Key + (Error.IsEmpty() ? FString() : TEXT("\n") + Error));
+        Rows.Add(Outcome + TEXT(": ") + Pair.Key + (Error.IsEmpty() ? FString() : TEXT("\n") + Error));
     }
     Rows.Sort();
     return Rows;

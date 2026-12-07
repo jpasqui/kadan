@@ -19,11 +19,11 @@ const FName LayoutClass(TEXT("GActor"));
 bool bRegistered = false;
 
 const FText NotHeld = FText::FromString(TEXT(
-    "The game makes this object from its placement list, which does not hold this value, so a change here does not reach the game."));
+    "Not stored in the game's placement list (edits have no effect in-game)."));
 const FText NotWritten = FText::FromString(TEXT(
-    "Kadan cannot write this option into the game's placement list yet, so a change here does not reach the game."));
+    "Export for this property is not supported yet."));
 const FText NotWrittenForNewPlacement = FText::FromString(TEXT(
-    "Kadan cannot write this option for a new placement yet. The game uses the class's default value."));
+    "Export for this property on new placements is not supported yet (game uses class default)."));
 
 bool IsNewPlacement(const AActor* Actor)
 {

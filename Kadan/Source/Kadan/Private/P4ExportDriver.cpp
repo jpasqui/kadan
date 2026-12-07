@@ -1492,8 +1492,8 @@ bool FP4ExportRun::CookNativePlacements()
         FNativeListWork& Work = WorkByList[ListPackage];
         UObject* Asset = LoadObject<UObject>(nullptr, *P4ObjectPathOf(ListPackage));
         if (!Asset)
-            return Fail(TEXT("The game's placement list ") + ListPackage +
-                TEXT(" is not imported in this project. Tick it on the Import page and import it, then export again."));
+            return Fail(TEXT("Missing game placement list: ") + ListPackage +
+                TEXT(". Import it in Kadan Import and export again."));
         TArray<FP4PlacementList> Built;
         ON_SCOPE_EXIT
         {

@@ -41,13 +41,13 @@ bool FKadanImportOutcomes::RunTest(const FString&)
     const auto Rows = P4KadanImportOutcomes(Result);
     TestEqual(TEXT("Every attempted package has an outcome"), Rows.Num(), 4);
     TestTrue(TEXT("Refreshed packages are labeled from the actual import result"),
-             Rows.Contains(TEXT("Imported · /Game/Fixture/Refreshed")));
+             Rows.Contains(TEXT("Imported: /Game/Fixture/Refreshed")));
     TestTrue(TEXT("Creator changes remain distinct from refreshed imports"),
-             Rows.Contains(TEXT("Kept · /Game/Fixture/Creator")));
+             Rows.Contains(TEXT("Kept: /Game/Fixture/Creator")));
     TestTrue(TEXT("Retained dependencies are not described as reconstructed"),
-             Rows.Contains(TEXT("Kept · /Game/Fixture/Dependency")));
+             Rows.Contains(TEXT("Kept: /Game/Fixture/Dependency")));
     TestTrue(TEXT("Refusals retain their exact diagnostic"),
-             Rows.Contains(TEXT("Refused · /Game/Fixture/Dirty\nExact backend diagnostic")));
+             Rows.Contains(TEXT("Refused: /Game/Fixture/Dirty\nExact backend diagnostic")));
     Result.Report = TEXT("not json");
     TestEqual(TEXT("Missing report data does not invent outcomes"), P4KadanImportOutcomes(Result).Num(), 0);
     return !HasAnyErrors();

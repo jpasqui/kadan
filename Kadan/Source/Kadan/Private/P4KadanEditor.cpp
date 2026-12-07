@@ -2,7 +2,8 @@
 #include "P4NewLevel.h"
 namespace P4KadanEditorPrivate
 {
-const FName TabName(TEXT("Kadan"));
+const FName TabNameImport(TEXT("KadanImport"));
+const FName TabNameMods(TEXT("KadanMods"));
 // Linear tint caps even the lightest pixels of stock raised-button brushes.
 // White text has at least 5.5:1 contrast against either enabled tint.
 const FLinearColor ButtonTint(0.12f, 0.14f, 0.18f);
@@ -34,18 +35,32 @@ FString Disposition(EP4ExportDisposition Value)
     }
 }
 
-TWeakPtr<SKadanPanel> CurrentPanel;
-TSharedRef<SDockTab> Spawn(const FSpawnTabArgs &)
+TWeakPtr<SKadanPanel> CurrentImportPanel;
+TWeakPtr<SKadanPanel> CurrentModsPanel;
+TSharedRef<SDockTab> SpawnImport(const FSpawnTabArgs &)
 {
-    const TSharedRef<SKadanPanel> Panel = SNew(SKadanPanel);
-    CurrentPanel = Panel;
+    const TSharedRef<SKadanPanel> Panel = SNew(SKadanPanel).FixedPage(0);
+    CurrentImportPanel = Panel;
     return SNew(SDockTab).TabRole(ETabRole::NomadTab)[Panel];
+}
+TSharedRef<SDockTab> SpawnMods(const FSpawnTabArgs &)
+{
+    const TSharedRef<SKadanPanel> Panel = SNew(SKadanPanel).FixedPage(1);
+    CurrentModsPanel = Panel;
+    return SNew(SDockTab).TabRole(ETabRole::NomadTab)[Panel];
+}
+void SyncOtherPanels(const SKadanPanel *Source)
+{
+    for (const TWeakPtr<SKadanPanel> &Weak : {CurrentImportPanel, CurrentModsPanel})
+    {
+        if (const auto Panel = Weak.Pin())
+            if (Panel.Get() != Source)
+                Panel->ReloadSharedSettings();
+    }
 }
 void Open(int32 Page)
 {
-    FGlobalTabmanager::Get()->TryInvokeTab(TabName);
-    if (const auto Panel = CurrentPanel.Pin())
-        Panel->ShowPage(Page);
+    FGlobalTabmanager::Get()->TryInvokeTab(Page == 1 ? TabNameMods : TabNameImport);
 }
 } // namespace P4KadanEditorPrivate
 void P4KadanShowPanel(int32 Page)
@@ -57,16 +72,16 @@ namespace P4KadanEditorPrivate
 void BuildMenu(FMenuBuilder &Menu)
 {
     Menu.AddMenuEntry(Label(TEXT("Import from game")),
-                      Label(TEXT("Choose game content and its required assets.")),
+                      Label(TEXT("Import maps and assets from Pikmin 4.")),
                       FSlateIcon(),
                       FUIAction(FExecuteAction::CreateStatic(&Open, 0)));
     Menu.AddMenuEntry(Label(TEXT("Mods and export")),
-                      Label(TEXT("Manage the project's mods and review what each ships.")),
+                      Label(TEXT("Manage and export mods.")),
                       FSlateIcon(),
                       FUIAction(FExecuteAction::CreateStatic(&Open, 1)));
     P4NewLevelMenu(Menu);
     Menu.AddMenuEntry(Label(TEXT("Game connection")),
-                      Label(TEXT("Talk to the game running in Eden with the Dev Server mod.")),
+                      Label(TEXT("Connect to Pikmin 4 (Dev Server).")),
                       FSlateIcon(),
                       FUIAction(FExecuteAction::CreateStatic(&P4OpenGameConnection)));
     P4KadanHelpMenu(Menu);
@@ -90,7 +105,7 @@ class SKadanMenuBar : public SMultiBlockBaseWidget
                       .ContentPadding(FMargin(10, 2))
                       .HasDownArrow(false)
                       .ForegroundColor(FSlateColor::UseForeground())
-                      .ToolTipText(Label(TEXT("Content authoring for Pikmin 4")))
+                      .ToolTipText(Label(TEXT("Kadan (Pikmin 4 Modding)")))
                       .OnGetMenuContent_Lambda(
                           []
                           {
@@ -141,7 +156,7 @@ FString P4KadanImportCompletionMessage(const FP4KadanImportResult &Result)
     }
     FString Out;
     if (Result.Cancelled)
-        Out = TEXT("The import was canceled. Completed assets are kept. Click Import to continue.");
+        Out = TEXT("Import canceled. Completed assets were kept.");
     else if (!Result.Imported.Num())
         Out = Result.Ok ? TEXT("Import finished. No new packages were imported.")
                         : TEXT("No new packages were imported.") + Why;
@@ -164,12 +179,11 @@ FString P4KadanImportCompletionMessage(const FP4KadanImportResult &Result)
         Kept.Add(P4KadanNotePackage(Asset));
     if (Kept.Num())
         Out += FString::Printf(
-            TEXT(
-                " %d reference%s the game's original assets. Those assets stay in the game and cannot be edited here."),
+            TEXT(" %d reference%s base game assets (read-only)."),
             Kept.Num(),
             Kept.Num() == 1 ? TEXT(" uses") : TEXT("s use"));
     if (Result.Ok && (Result.Warnings.Num() || Kept.Num()))
-        Out += TEXT(" The import finished with notes.");
+        Out += TEXT(" Finished with notes (see Output Log).");
     return Out;
 }
 
@@ -200,9 +214,9 @@ bool P4KadanActiveCreatorRoot(FString &Root, FString &Error)
 {
     Root.Empty();
     Error.Empty();
-    if (const auto Panel = CurrentPanel.Pin())
+    if (const auto Panel = CurrentModsPanel.Pin())
         return Panel->CreatorPackageRoot(Root, Error);
-    Error = TEXT("Choose a mod in Kadan before creating content from a game asset.");
+    Error = TEXT("Choose a mod in Kadan Mods before creating content from a game asset.");
     return false;
 }
 
@@ -218,8 +232,12 @@ void P4RegisterKadanEditor()
     P4Kadan::InitializeAssetPolicy();
     P4Kadan::InitializeAssetActions();
     FGlobalTabmanager::Get()
-        ->RegisterNomadTabSpawner(TabName, FOnSpawnTab::CreateStatic(&Spawn))
-        .SetDisplayName(Label(TEXT("Kadan")))
+        ->RegisterNomadTabSpawner(TabNameImport, FOnSpawnTab::CreateStatic(&SpawnImport))
+        .SetDisplayName(Label(TEXT("Kadan Import")))
+        .SetMenuType(ETabSpawnerMenuType::Hidden);
+    FGlobalTabmanager::Get()
+        ->RegisterNomadTabSpawner(TabNameMods, FOnSpawnTab::CreateStatic(&SpawnMods))
+        .SetDisplayName(Label(TEXT("Kadan Mods")))
         .SetMenuType(ETabSpawnerMenuType::Hidden);
     MenuExtender = MakeShared<FExtender>();
     MenuExtender->AddMenuBarExtension(
@@ -241,6 +259,7 @@ void P4UnregisterKadanEditor()
             .GetMenuExtensibilityManager()
             ->RemoveExtender(MenuExtender);
     MenuExtender.Reset();
-    FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabName);
+    FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabNameImport);
+    FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabNameMods);
     P4UnregisterGameConnection();
 }

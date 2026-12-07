@@ -209,7 +209,10 @@ const FString& FFlow::FailureReason() const
 
 TSharedPtr<SDockTab> FFlow::Tab() const
 {
-    return FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan"))));
+    if (auto Current = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(ActiveTabName)))
+        return Current;
+    const FName Other = ActiveTabName == FName(TEXT("KadanImport")) ? FName(TEXT("KadanMods")) : FName(TEXT("KadanImport"));
+    return FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(Other));
 }
 
 TSharedPtr<SWidget> FFlow::Tagged(const FString& Tag)

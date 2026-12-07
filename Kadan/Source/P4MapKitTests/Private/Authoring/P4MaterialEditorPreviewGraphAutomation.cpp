@@ -106,4 +106,67 @@ bool FP4MaterialEditorPreviewGraphTest::RunTest(const FString&)
     TestFalse(TEXT("The controlled material was never saved"), FPackageName::DoesPackageExist(Name));
     return !HasAnyErrors();
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4OutsideModMaterialPathTest, "P4MapKit.Parity.OutsideModMaterialPath",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4OutsideModMaterialPathTest::RunTest(const FString&)
+{
+    auto MakeCreatorMat = [](const FString& PackagePath, const TCHAR* LeafName, TStrongObjectPtr<UPackage>& OutPkg)
+    {
+        OutPkg.Reset(CreatePackage(*PackagePath));
+        auto* Factory = NewObject<UP4CreatorMaterialFactory>();
+        TStrongObjectPtr<UMaterial> Mat(Cast<UMaterial>(
+            Factory->FactoryCreateNew(UMaterial::StaticClass(), OutPkg.Get(), FName(LeafName), RF_Public | RF_Standalone,
+                nullptr, GWarn)));
+        if (Mat.IsValid())
+        {
+            auto* Color = NewObject<UMaterialExpressionConstant3Vector>(Mat.Get());
+            Color->Material = Mat.Get();
+            Color->Constant = FLinearColor(0.2f, 0.5f, 0.8f);
+            Mat->Expressions = {Color};
+            Mat->BaseColor.Expression = Color;
+        }
+        return Mat;
+    };
+
+    const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8);
+    TStrongObjectPtr<UPackage> OutsidePkg, CarrotPkg, PreviewPkg;
+    TStrongObjectPtr<UMaterial> Outside =
+        MakeCreatorMat(TEXT("/Game/Beach002/RadarMap_") + Suffix, *(TEXT("RadarMap_") + Suffix), OutsidePkg);
+    TStrongObjectPtr<UMaterial> InCarrot =
+        MakeCreatorMat(TEXT("/Game/Carrot4/FakeMat_") + Suffix, *(TEXT("FakeMat_") + Suffix), CarrotPkg);
+    TStrongObjectPtr<UMaterial> InPreview =
+        MakeCreatorMat(TEXT("/Game/KadanPreview/FakeMat_") + Suffix, *(TEXT("FakeMat_") + Suffix), PreviewPkg);
+    ON_SCOPE_EXIT
+    {
+        for (UMaterial* M : {Outside.Get(), InCarrot.Get(), InPreview.Get()})
+            if (M)
+            {
+                M->ClearFlags(RF_Public | RF_Standalone);
+                M->MarkPendingKill();
+            }
+        for (UPackage* P : {OutsidePkg.Get(), CarrotPkg.Get(), PreviewPkg.Get()})
+            if (P)
+            {
+                P->SetDirtyFlag(false);
+                P->SetFlags(RF_Transient);
+            }
+    };
+
+    if (!TestNotNull(TEXT("Outside-mod creator material created"), Outside.Get()) ||
+        !TestNotNull(TEXT("Carrot4 material created"), InCarrot.Get()) ||
+        !TestNotNull(TEXT("Preview material created"), InPreview.Get()))
+        return false;
+
+    const FString OutsideIssue = P4CreatorMaterialGraphIssue(Outside.Get());
+    TestTrue(TEXT("Creator material outside /Game/Mods/ is allowed"), OutsideIssue.IsEmpty());
+    if (!OutsideIssue.IsEmpty())
+        AddError(OutsideIssue);
+
+    TestFalse(TEXT("Creator material inside /Game/Carrot4/ is refused"),
+        P4CreatorMaterialGraphIssue(InCarrot.Get()).IsEmpty());
+    TestFalse(TEXT("Creator material inside /Game/KadanPreview/ is refused"),
+        P4CreatorMaterialGraphIssue(InPreview.Get()).IsEmpty());
+    return !HasAnyErrors();
+}
 #endif

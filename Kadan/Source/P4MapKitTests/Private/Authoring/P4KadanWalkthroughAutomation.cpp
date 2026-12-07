@@ -1047,8 +1047,8 @@ bool FWalkthroughStage::CheckExport()
                 if (Widget->GetType() == FName(TEXT("STextBlock")))
                 {
                     const FString Tag = StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString();
-                    Yours += Tag == TEXT("yours") ? 1 : 0;
-                    Rows += Tag == TEXT("yours") || Tag == TEXT("your changes") ? 1 : 0;
+                    Yours += Tag == TEXT("Added") ? 1 : 0;
+                    Rows += Tag == TEXT("Added") || Tag == TEXT("Modified") ? 1 : 0;
                 }
                 return false;
             });
@@ -1133,7 +1133,7 @@ void FWalkthroughStage::AddSteps()
             [this]() { return ActorKept(); }},
         900);
     Step(TEXT("new-mod"), TEXT("On the Mods page, click New mod and name the mod"), EView::Dialog,
-        {[this]() { return ClickTagged(TEXT("KadanPage.Mods")); }, [this]() { return Flow.Click(TEXT("New mod")); },
+        {[this]() { return Flow.Click(TEXT("Mods")); }, [this]() { return Flow.Click(TEXT("New mod")); },
             [this]() { return NameMod(); }},
         120);
     Step(TEXT("save-mod"), TEXT("Save the mod"), EView::Panel, {[this]() { return SaveMod(); }}, 120);
@@ -1220,8 +1220,9 @@ bool StartWalkthrough(FAutomationTestBase& Test, const TCHAR* Stage, const TCHAR
     GConfig->Flush(false, GEditorPerProjectIni);
     P4RegisterKadanEditor();
     // A panel the editor restored from its layout read the settings at startup: a new one reads them now.
-    if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(TEXT("Kadan")))))
-        Restored->RequestCloseTab();
+    for (const TCHAR* Id : {TEXT("KadanImport"), TEXT("KadanMods")})
+        if (const TSharedPtr<SDockTab> Restored = FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(FName(Id))))
+            Restored->RequestCloseTab();
     FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFlow>(Test, Stage, Folder / TEXT("flow")));
     return true;
 }

@@ -370,7 +370,7 @@ void FP4GamePreviewUpload::SendNextChunk()
         return;
     }
     Progress = FString::Printf(
-        TEXT("Sending imported assets · %.1f / %.1f MiB"), double(Sent) / (1 << 20), double(Total) / (1 << 20));
+        TEXT("Sending imported assets (%.1f / %.1f MiB)"), double(Sent) / (1 << 20), double(Total) / (1 << 20));
     SendChunk();
 }
 

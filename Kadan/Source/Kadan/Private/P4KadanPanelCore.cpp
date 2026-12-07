@@ -19,37 +19,43 @@ SKadanPanel::~SKadanPanel()
 void SKadanPanel::ShowPage(int32 Number)
 {
     Page = FMath::Clamp(Number, 0, 1);
-    // A running operation keeps writing the notice of the page that started it.
     if (!Busy)
         SettleNotice();
 }
 
-void SKadanPanel::Construct(const FArguments&)
+void SKadanPanel::Construct(const FArguments& Args)
 {
-    ImportPage = MakeUnique<FKadanImportPage>(*this);
-    ModsPage = MakeUnique<FKadanModsPage>(*this);
+    Page = FMath::Clamp(Args._FixedPage, 0, 1);
+    MessagePage = Page;
+    Message = PageMessages[Page];
     ReadSettings();
-    ModsPage->Prepare();
-    ImportPage->Prepare();
-    ModsPage->ReloadMods();
-    ModsPage->RestoreLastModSelection();
+    if (Page == 0)
+    {
+        ImportPage = MakeUnique<FKadanImportPage>(*this);
+        ImportPage->Prepare();
+    }
+    else
+    {
+        ModsPage = MakeUnique<FKadanModsPage>(*this);
+        ModsPage->Prepare();
+        ModsPage->ReloadMods();
+        ModsPage->RestoreLastModSelection();
+    }
     ModifiedHandle = FCoreUObjectDelegates::OnObjectModified.AddSP(this, &SKadanPanel::AssetModified);
     RegisterActiveTimer(0.5f, FWidgetActiveTimerDelegate::CreateSP(this, &SKadanPanel::TickPages));
+    const FString PanelTitle = Page == 0 ? TEXT("Kadan Import") : TEXT("Kadan Mods");
     ChildSlot[SNew(SVerticalBox) +
         SVerticalBox::Slot().AutoHeight().Padding(10, 8)[SNew(SHorizontalBox) +
             SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-                [SNew(STextBlock).Text(Label(TEXT("Kadan"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))] +
+                [SNew(STextBlock).Text(Label(PanelTitle)).Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))] +
             SHorizontalBox::Slot()
                 .AutoWidth()
                 .VAlign(VAlign_Center)
                 .Padding(8, 0)[SNew(SThrobber).Visibility_Lambda(
-                    [this]() { return Busy ? EVisibility::Visible : EVisibility::Collapsed; })] +
-            SHorizontalBox::Slot().AutoWidth()[PageButton(TEXT("Import"), 0)] +
-            SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)[PageButton(TEXT("Mods"), 1)]] +
+                    [this]() { return Busy ? EVisibility::Visible : EVisibility::Collapsed; })]] +
         SVerticalBox::Slot().AutoHeight().Padding(10, 0, 10, 6)[NoticeArea()] +
-        SVerticalBox::Slot().FillHeight(1).Padding(10, 0, 10, 8)[ImportPage->Build()] +
-        SVerticalBox::Slot().FillHeight(1).Padding(10, 0, 10, 8)[ModsPage->Build()]];
-    if (!GameLocation.IsEmpty() && !UseExtractedPackages)
+        SVerticalBox::Slot().FillHeight(1).Padding(10, 0, 10, 8)[Page == 0 ? ImportPage->Build() : ModsPage->Build()]];
+    if (Page == 0 && !GameLocation.IsEmpty() && !UseExtractedPackages)
         ImportPage->QueueGameFolder();
 }
 
@@ -58,6 +64,7 @@ TSharedRef<SWidget> SKadanPanel::NoticeArea()
     return SNew(SBorder)
         .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
         .Padding(FMargin(8, 5))
+        .Visibility_Lambda([this]() { return ShownMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
         .BorderBackgroundColor_Lambda(
             [this]() { return ShownError() ? FLinearColor(0.35f, 0.10f, 0.10f) : FLinearColor(0.10f, 0.20f, 0.28f); })
             [SNew(SHorizontalBox) +
@@ -70,7 +77,7 @@ TSharedRef<SWidget> SKadanPanel::NoticeArea()
                  [SNew(SHyperlink)
                       .Tag(TEXT("KadanOutputLog"))
                       .Text(Label(TEXT("Output Log")))
-                      .ToolTipText(Label(TEXT("Kadan writes the full reasons and file paths there.")))
+                      .ToolTipText(Label(TEXT("Open Output Log for details.")))
                       .Visibility_Lambda([this]()
                           { return HasNoticeDetails() ? EVisibility::Visible : EVisibility::Collapsed; })
                       .OnNavigate_Lambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(FName(TEXT("OutputLog"))); })]];
@@ -78,7 +85,10 @@ TSharedRef<SWidget> SKadanPanel::NoticeArea()
 
 bool SKadanPanel::CreatorPackageRoot(FString& Root, FString& Error) const
 {
-    return ModsPage->CreatorPackageRoot(Root, Error);
+    if (ModsPage)
+        return ModsPage->CreatorPackageRoot(Root, Error);
+    Error = TEXT("Choose a mod in Kadan Mods before creating content from a game asset.");
+    return false;
 }
 
 FKadanImportPage& SKadanPanel::Import()
@@ -103,16 +113,16 @@ FString SKadanPanel::ShownMessage() const
 
 bool SKadanPanel::HasNoticeDetails() const
 {
-    return (Page == 1 && !ModsPage->Details().IsEmpty()) || (Page == 0 && !ImportPage->Details().IsEmpty());
+    return (ModsPage && !ModsPage->Details().IsEmpty()) || (ImportPage && !ImportPage->Details().IsEmpty());
 }
 
 FString SKadanPanel::NoticeDetails() const
 {
-    if (Page == 1 && !ModsPage->Details().IsEmpty())
+    if (ModsPage && !ModsPage->Details().IsEmpty())
     {
         return ModsPage->Details();
     }
-    if (Page == 0 && !ImportPage->Details().IsEmpty())
+    if (ImportPage && !ImportPage->Details().IsEmpty())
     {
         return ImportPage->Details();
     }
@@ -137,7 +147,8 @@ void SKadanPanel::SettleNotice()
 
 void SKadanPanel::AssetModified(UObject* Object)
 {
-    ModsPage->AssetModified(Object);
+    if (ModsPage)
+        ModsPage->AssetModified(Object);
 }
 
 EActiveTimerReturnType SKadanPanel::TickPages(double, float)
@@ -145,9 +156,9 @@ EActiveTimerReturnType SKadanPanel::TickPages(double, float)
     // Work a page does by itself once its inputs settle: the import and export reviews.
     if (!Busy)
     {
-        if (Page == 0)
+        if (ImportPage)
             ImportPage->Tick();
-        else
+        if (ModsPage)
             ModsPage->Tick();
     }
     return EActiveTimerReturnType::Continue;
@@ -155,29 +166,16 @@ EActiveTimerReturnType SKadanPanel::TickPages(double, float)
 
 void SKadanPanel::SettingsChanged()
 {
-    ModsPage->SettingsChanged();
+    if (ModsPage)
+        ModsPage->SettingsChanged();
+    SyncOtherPanels(this);
 }
 
-TSharedRef<SWidget> SKadanPanel::PageButton(const FString& Text, int32 Number)
+void SKadanPanel::ReloadSharedSettings()
 {
-    return SNew(SButton)
-        .ButtonStyle(FEditorStyle::Get(), "Button")
-        .ButtonColorAndOpacity(ButtonTint)
-        .TextStyle(FEditorStyle::Get(), "NormalText")
-        .ForegroundColor(FLinearColor::White)
-        .ContentPadding(FMargin(10, 5))
-        .Tag(FName(*(TEXT("KadanPage.") + Text)))
-        .Text(Label(Text))
-        .ButtonColorAndOpacity_Lambda([this, Number]() { return Page == Number ? PrimaryButtonTint : ButtonTint; })
-        .ToolTipText(Label(Number == 0 ? TEXT("Find, review and import original game content.")
-                : Number == 1          ? TEXT("Create a mod and review the exact content it will ship.")
-                                       : TEXT("Inspect selected assets and apply ground types to your scenery.")))
-        .OnClicked_Lambda(
-            [this, Number]()
-            {
-                ShowPage(Number);
-                return FReply::Handled();
-            });
+    ReadSettings();
+    if (ModsPage)
+        ModsPage->SettingsChanged();
 }
 
 void SKadanPanel::QueueOperation(const FString& Status, TFunction<void()> Operation, bool BackendOwnsProgress)
@@ -187,7 +185,7 @@ void SKadanPanel::QueueOperation(const FString& Status, TFunction<void()> Operat
         return;
     }
     Busy = true;
-    if (Page == 0)
+    if (ImportPage)
     {
         ImportPage->ClearDetails();
     }
@@ -411,13 +409,13 @@ void SKadanPanel::ReadSettings()
         for (int32 Index = Defaults.MissingTools.Num() - 2; Index >= 0; --Index)
             Tools = Defaults.MissingTools[Index] +
                 (Index == Defaults.MissingTools.Num() - 2 ? TEXT(" and ") : TEXT(", ")) + Tools;
-        Message = TEXT("Kadan needs ") + Tools +
-            TEXT(". Choose them on the Import page, or put them in Kadan's Tools folder.");
+        Message = TEXT("Missing ") + Tools + TEXT(".");
     }
 }
 
 void SKadanPanel::WriteSettings()
 {
     TransferSettings(true);
+    SyncOtherPanels(this);
 }
 } // namespace P4KadanEditorPrivate

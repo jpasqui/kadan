@@ -53,7 +53,7 @@ struct FP4KadanImportPlan
     int64 SourceBytes = 0, RemainingSourceBytes = 0;
 };
 // The start of an import note about game objects a level keeps in the game and the editor does not show.
-#define P4KadanNotInEditorPrefix TEXT("Not in the editor · ")
+#define P4KadanNotInEditorPrefix TEXT("Not in editor: ")
 
 struct FP4KadanImportResult
 {

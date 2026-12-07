@@ -56,9 +56,6 @@ class FKadanImportPage
     TArray<TSharedPtr<FSourceFolder>> FolderRoots;
     TSharedPtr<STreeView<TSharedPtr<FSourceFolder>>> FolderTree;
     TArray<TSharedPtr<FString>> ImportNotes;
-    TArray<TSharedPtr<FString>> Kinds;
-    TSharedPtr<FString> SelectedKind;
-    TSharedPtr<SComboBox<TSharedPtr<FString>>> KindPicker;
     TWeakPtr<SWindow> RepairWindow;
 
     void RefreshProjectSetup();

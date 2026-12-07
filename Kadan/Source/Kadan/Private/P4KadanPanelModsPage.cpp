@@ -69,20 +69,16 @@ TSharedRef<SWidget> FKadanModsPage::Build()
                .IsEnabled_Lambda([this]() { return !Host.Busy; })
                .Visibility_Lambda([this]() { return Host.Page == 1 ? EVisibility::Visible : EVisibility::Collapsed; }) +
         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)[ModRow()] +
-        SVerticalBox::Slot().AutoHeight()[SNew(STextBlock)
-                .AutoWrapText(true)
-                .Text(Label(TEXT("Click New mod to start one.")))
-                .Visibility_Lambda([this]() { return ActiveMod ? EVisibility::Collapsed : EVisibility::Visible; })] +
         SVerticalBox::Slot().FillHeight(1)[SNew(SVerticalBox)
                 .Visibility_Lambda([this]() { return ActiveMod ? EVisibility::Visible : EVisibility::Collapsed; }) +
             SVerticalBox::Slot().AutoHeight()[SNew(SHorizontalBox) +
                 SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Host.Heading(TEXT("Content"))] +
                 SHorizontalBox::Slot().AutoWidth()[Host.Action(TEXT("Add selected"), [this]() { AddSelected(); }, false,
-                    nullptr, TEXT("Add the maps, assets or folders selected in the Content Browser. What they need comes "
-                                  "along by itself, but the levels you changed don't: add each one, a map's sublevels too."))]] +
+                    nullptr, TEXT("Add Content Browser selection. Dependencies are included automatically, except "
+                                  "edited sublevels which must be added explicitly."))]] +
             SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 8)[RootList()] +
             SVerticalBox::Slot().AutoHeight()[SNew(SHorizontalBox) +
-                SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Host.Heading(TEXT("What ships"))] +
+                SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Host.Heading(TEXT("Package contents"))] +
                 SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock)
                         .Tag(TEXT("KadanExportReview"))
                         .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
@@ -121,7 +117,7 @@ TSharedRef<SWidget> FKadanModsPage::Build()
                     .OnClicked_Lambda(
                         [this]()
                         {
-                            Host.QueueOperation(TEXT("Kadan is exporting the mod."),
+                            Host.QueueOperation(TEXT("Exporting mod..."),
                                 [this]()
                                 {
                                     P4KadanProgressOperation([this]() { ExportMod(); });
@@ -157,11 +153,11 @@ TSharedRef<SWidget> FKadanModsPage::ModRow()
         SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0)[SNew(SBox)
                 .Visibility_Lambda([this]() { return ActiveMod ? EVisibility::Visible : EVisibility::Collapsed; })
                     [Host.Action(TEXT("Edit"), [this]() { EditIdentity(false); }, false, nullptr,
-                        TEXT("Change the mod's name and version."))]] +
+                        TEXT("Edit mod name and version"))]] +
         SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0)[SNew(SBox)
                 .Visibility_Lambda([this]() { return ActiveMod ? EVisibility::Visible : EVisibility::Collapsed; })
                     [Host.Action(TEXT("Content folder"), [this]() { OpenContentFolder(); }, false, nullptr,
-                        TEXT("Show the mod's own folder in the Content Browser, making it first if needed."))]] +
+                        TEXT("Open this mod's folder in the Content Browser"))]] +
         SHorizontalBox::Slot().AutoWidth().Padding(6, 0, 0, 0)[Host.Action(TEXT("New mod"), [this]() { EditIdentity(true); })];
 }
 
@@ -188,8 +184,7 @@ void FKadanModsPage::EditIdentity(bool New)
                 SVerticalBox::Slot().AutoHeight().Padding(0, 3)[SNew(SBox)
                         .Tag(TEXT("KadanModIdLock"))
                         .IsEnabled(New)
-                        .ToolTipText(Label(TEXT("The ID names the mod's folder and files. It can't change after the mod is "
-                                                "saved, so an update replaces the earlier export.")))[TextField(TEXT("ID"), ModId)]] +
+                        .ToolTipText(Label(TEXT("Permanent mod ID (used for folder and pak names; cannot be changed later).")))[TextField(TEXT("ID"), ModId)]] +
                 SVerticalBox::Slot().AutoHeight().Padding(0, 3)[TextField(TEXT("Version"), ModVersion)] +
                 SVerticalBox::Slot().FillHeight(1) +
                 SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[SNew(SHorizontalBox) +
@@ -265,9 +260,9 @@ TSharedRef<SWidget> FKadanModsPage::RootList()
                         .ToolTipText(Label(Root->Path))[SNew(SHorizontalBox) +
                             SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(4, 3)[SNew(STextBlock)
                                     .Text(Label((Folder ? Root->Path : FPackageName::GetShortName(Root->Path)) +
-                                        (Folder ? TEXT("  · folder") : FString())))] +
+                                        (Folder ? TEXT(" (folder)") : FString())))] +
                             SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)[SNew(SHyperlink)
-                                    .ToolTipText(Label(TEXT("Take this out of the mod")))
+                                    .ToolTipText(Label(TEXT("Remove from mod")))
                                     .Text(Label(TEXT("Remove")))
                                     .OnNavigate_Lambda(
                                         [this, Root]()
@@ -332,7 +327,7 @@ void FKadanModsPage::ChooseExportFolder()
 FString FKadanModsPage::ShippingSummary() const
 {
     if (!SelectionRows.Num())
-        return TEXT("Add content to see what ships");
+        return FString();
     if (!HasReview || !ReviewCurrent)
         return TEXT("Checking…");
     // The rows the list shows: what ships and what can't, and what the game already has.
@@ -344,11 +339,11 @@ FString FKadanModsPage::ShippingSummary() const
             ++Game;
         else
             ++Fix;
-    FString Line = FString::Printf(TEXT("%d ship · %d from the game"), Ships, Game);
+    FString Line = FString::Printf(TEXT("%d included, %d base game"), Ships, Game);
     if (Fix)
-        Line += FString::Printf(TEXT(" · %d to fix"), Fix);
+        Line += FString::Printf(TEXT(", %d to fix"), Fix);
     else if (CreatorReview.Blockers.Num() || CreatorReview.NeedsTsuchi.Num())
-        Line += TEXT(" · see the Output Log");
+        Line += TEXT(" (see Output Log)");
     return Line;
 }
 
@@ -362,7 +357,7 @@ TSharedRef<ITableRow> FKadanModsPage::ShippingRow(TSharedPtr<FP4ExportSelectionR
                 SHorizontalBox::Slot().FillWidth(1).Padding(4, 3)[SNew(STextBlock).Text(Label(Name))] +
                 SHorizontalBox::Slot().AutoWidth().Padding(8, 3)[SNew(STextBlock)
                         .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
-                        .Text(Label(Row->Disposition == EP4ExportDisposition::GameEdit ? TEXT("your changes") : TEXT("yours")))]];
+                        .Text(Label(Row->Disposition == EP4ExportDisposition::GameEdit ? TEXT("Modified") : TEXT("Added")))]];
     const auto Issue = P4KadanExportIssue(*Row);
     const FString Map = KnownPersistentMap(*Row);
     const FString Root = Issue.SelectingRoot;

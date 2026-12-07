@@ -207,16 +207,6 @@ void FCreateStage::AddFilterSteps()
                         0,
                 TEXT("Cleared filter leaves stale search input/results"));
         });
-    Flow.Add(
-        TEXT("Choose texture kind through the native dropdown"), [this] { return Flow.ChooseKind(TEXT("Texture2D")); });
-    Flow.Add(TEXT("Clear filters also resets the kind picker"), [this] { return Flow.Click(TEXT("Clear filters")); });
-    Flow.Add(TEXT("Kind picker paints the cleared kind"),
-        [this]
-        {
-            auto Picker = StaticCastSharedPtr<SComboBox<TSharedPtr<FString>>>(Flow.Tagged(TEXT("KadanKindPicker")));
-            return Flow.Expect(Picker && Picker->GetSelectedItem() && *Picker->GetSelectedItem() == TEXT("All kinds"),
-                TEXT("Clear filters did not reset kind selection"));
-        });
 }
 
 void FCreateStage::AddExtractedImportSteps()

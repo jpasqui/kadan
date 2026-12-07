@@ -55,7 +55,7 @@ bool FKadanModsPage::CreatorPackageRoot(FString& Root, FString& Error) const
 {
     if (!ActiveMod)
     {
-        Error = TEXT("Choose a mod in Kadan before creating content from a game asset.");
+        Error = TEXT("Select a mod in Kadan Mods first.");
         return false;
     }
     FP4ModNames Names;
@@ -77,15 +77,14 @@ bool FKadanModsPage::OpenContentFolder()
     if (!FPackageName::TryConvertLongPackageNameToFilename(Root + TEXT("/"), Directory) ||
         !IFileManager::Get().MakeDirectory(*Directory, true))
     {
-        Host.Message = TEXT("Kadan could not make the mod's content folder ") + Root + TEXT(".");
+        Host.Message = TEXT("Could not create mod content folder ") + Root + TEXT(".");
         Host.NoticeError = true;
         return false;
     }
     FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get().AddPath(Root);
     FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser")).Get().SyncBrowserToFolders({Root});
     Host.NoticeError = false;
-    Host.Message = TEXT("Your mod's content folder is ") + Root +
-        TEXT(". Keep what you make for this mod in it.");
+    Host.Message = TEXT("Mod content folder: ") + Root;
     return true;
 }
 
@@ -100,8 +99,8 @@ FString FKadanModsPage::ExportDisabledReason() const
     if (Host.ExportFolder.IsEmpty())
         return TEXT("Choose where to export to first.");
     if (ReviewCurrent && !ExportReady)
-        return TEXT("Fix what What ships lists first.");
-    return TEXT("Export the mod. Kadan checks it again first.");
+        return TEXT("Resolve listed export issues first.");
+    return TEXT("Export mod");
 }
 
 void FKadanModsPage::LocatePackage(const FString& Package)
@@ -116,7 +115,7 @@ void FKadanModsPage::LocatePackage(const FString& Package)
             .SyncBrowserToAssets(Found);
     else
     {
-        Host.Message = TEXT("Kadan could not find this asset in the project. Check its path in Details.");
+        Host.Message = TEXT("Asset not found in project (see Output Log).");
         ExportDetails = Package;
     }
 }
@@ -337,10 +336,10 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
     }
     if (ModName != ActiveMod->Name || ModVersion != ActiveMod->Version)
     {
-        ExportSummary = TEXT("Save the mod before reviewing its export.");
+        ExportSummary = TEXT("Save mod changes before exporting.");
         Host.Message = ExportSummary;
-        ExportDetails = TEXT("The current name or version differs from the saved mod descriptor.");
-        ExportIssueNext = TEXT("Open Mod details and save the name and version, then review the export again.");
+        ExportDetails = TEXT("Unsaved name or version changes.");
+        ExportIssueNext = TEXT("Click Edit and save the mod, then try again.");
         IdentityIssue = true;
         return;
     }
@@ -352,16 +351,15 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
     {
         UE_LOG(LogTemp, Warning, TEXT("Kadan export review: %s"), *Why);
         ExportDetails = Why;
-        ExportIssueNext = TEXT("Check the exact diagnostic in Details. Check the game folder and tools in "
-                               "Import, then review the export again.");
-        ExportSummary = TEXT("The export review could not finish.");
+        ExportIssueNext = TEXT("Export review failed (see Output Log). Verify game folder and tools in Kadan Import.");
+        ExportSummary = TEXT("Export review failed.");
         Host.Message = ExportSummary;
         return;
     }
     Inventory = MoveTemp(Review.Inventory);
     ExportPreview = MoveTemp(Review.Selection);
     CreatorReview = MoveTemp(Review.Creator);
-    ExportSummary = FString::Printf(TEXT("%d items ship · %d use the game · %d need attention"), CreatorReview.Ships,
+    ExportSummary = FString::Printf(TEXT("%d included, %d base game, %d to fix"), CreatorReview.Ships,
         CreatorReview.UsesGame, CreatorReview.Blockers.Num());
     for (const auto& Row : CreatorReview.Rows)
         ShippingRows.Add(MakeShared<FP4ExportSelectionRow>(Row));
@@ -381,21 +379,20 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
                 return Row.Disposition == EP4ExportDisposition::Refused ||
                     Row.Disposition == EP4ExportDisposition::NeedsReplacementProof;
             }))
-        ExportIssueNext = TEXT(
-            "Check the listed assets and the exact diagnostic in Details, then review the export again.");
+        ExportIssueNext = TEXT("Check the listed assets and Output Log for details.");
     if (MapIssue)
     {
         ExportIssueNext = TEXT(
-            "Open an imported persistent game map before exporting this level. Use Import to find a map if it is missing.");
+            "Open an imported persistent game map before exporting this level.");
     }
     if (Host.ExportFolder.IsEmpty())
         ExportSummary += TEXT("\nChoose an output folder.");
     ExportReady = CreatorReview.CanExport() && !Host.ExportFolder.IsEmpty();
     Host.NoticeError = !ExportReady;
     if (!ExportReady)
-        Host.Message = TEXT("Some of the mod can't ship yet. What ships lists it.");
+        Host.Message = TEXT("Export blocked. Resolve the issues listed below.");
     else if (PublishReadyStatus)
-        Host.Message = TEXT("The mod is ready to export.");
+        Host.Message = TEXT("Ready to export.");
     FilterShipping();
 }
 
@@ -421,7 +418,7 @@ void FKadanModsPage::ExportMod()
     ReviewExport(false);
     if (!ExportReady)
     {
-        Host.Message = TEXT("Some of the mod can't ship yet. What ships lists it.");
+        Host.Message = TEXT("Export blocked. Resolve the issues listed below.");
         return;
     }
     FP4ExportModResult Result;
@@ -474,7 +471,7 @@ void FKadanModsPage::ExportMod()
             ShippingRows.Add(Row);
             ++Generated;
         }
-        ExportSummary = FString::Printf(TEXT("%d items ship · %d use the game · %d need attention"),
+        ExportSummary = FString::Printf(TEXT("%d included, %d base game, %d to fix"),
             CreatorReview.Ships + Generated, CreatorReview.UsesGame, CreatorReview.Blockers.Num());
         FilterShipping();
     }
@@ -490,23 +487,22 @@ void FKadanModsPage::ExportMod()
             CreatorReview.Rows.ContainsByPredicate([](const FP4ExportSelectionRow& Row)
                 { return Row.Issue == EP4ExportIssueKind::PersistentMapRequired; });
         // The reason, in the notice and in a window, so a stopped export never looks like a finished one.
-        const FString Reason = ExportDetails.IsEmpty() ? TEXT("Kadan did not say why. The Output Log may.") : ExportDetails;
+        const FString Reason = ExportDetails.IsEmpty() ? TEXT("Export failed (see Output Log).") : ExportDetails;
         FString FirstLine = Reason;
         Reason.Split(TEXT("\n"), &FirstLine, nullptr);
-        Host.Message = TEXT("The export stopped: ") + FirstLine.Left(400);
-        ExportIssueNext = MapIssue ? TEXT("Open an imported persistent game map before exporting this level. "
-                                          "Use Import to find a map if it is missing.")
-                                   : TEXT("Check the exact diagnostic in Details before exporting again.");
+        Host.Message = TEXT("Export stopped: ") + FirstLine.Left(400);
+        ExportIssueNext = MapIssue ? TEXT("Open the imported persistent map before exporting this level.")
+                                   : TEXT("See Output Log for details.");
         if (P4ExportCancelRequested())
         {
             Host.NoticeError = false;
-            Host.Message = TEXT("The export was canceled. The earlier export is unchanged.");
-            ExportIssueNext = TEXT("Review the export to try again when you are ready.");
+            Host.Message = TEXT("Export canceled.");
+            ExportIssueNext.Reset();
         }
         else
-            ExportStoppedReport = TEXT("The export of ") + ActiveMod->Name +
-                TEXT(" stopped, and nothing was published.\n\n") + Reason.Left(4000) +
-                TEXT("\n\nThe Output Log has the same message.");
+            ExportStoppedReport = TEXT("Export of ") + ActiveMod->Name +
+                TEXT(" failed. Nothing was written.\n\n") + Reason.Left(4000) +
+                TEXT("\n\nSee Output Log for full details.");
     }
     if (Finished && Result.Published && Result.GameRowEdits.Num())
     {

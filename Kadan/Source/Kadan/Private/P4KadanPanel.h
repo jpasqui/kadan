@@ -89,7 +89,8 @@ struct FSourceFolder
     int32 Assets = 0;
     TArray<TSharedPtr<FSourceFolder>> Children;
 };
-extern const FName TabName;
+extern const FName TabNameImport;
+extern const FName TabNameMods;
 extern const FLinearColor ButtonTint;
 extern const FLinearColor PrimaryButtonTint;
 extern TSharedPtr<FExtender> MenuExtender;
@@ -107,8 +108,10 @@ class SKadanPanel : public SCompoundWidget
 {
   public:
     SLATE_BEGIN_ARGS(SKadanPanel)
+        : _FixedPage(0)
     {
     }
+        SLATE_ARGUMENT(int32, FixedPage)
     SLATE_END_ARGS()
 
     SKadanPanel();
@@ -117,7 +120,7 @@ class SKadanPanel : public SCompoundWidget
 
     void ShowPage(int32 Number);
 
-    void Construct(const FArguments &);
+    void Construct(const FArguments &Args);
 
     bool CreatorPackageRoot(FString &Root, FString &Error) const;
 
@@ -159,13 +162,14 @@ class SKadanPanel : public SCompoundWidget
 
     void WriteSettings();
 
+    void ReloadSharedSettings();
+
     int32 Page = 0;
     // The page whose notice Message and NoticeError hold.
     int32 MessagePage = 0;
-    FString Message = TEXT("Import brings in the game's maps and assets. Mods is where you export your changes.");
+    FString Message;
     bool NoticeError = false, Busy = false;
-    FString PageMessages[3] = {TEXT("Choose your game folder to browse maps and assets."),
-                               TEXT("A mod is what Kadan exports for the game."), FString()};
+    FString PageMessages[3] = {FString(), FString(), FString()};
     bool PageErrors[3] = {};
 
     // Saved per project: the game and tool paths, the output folder and the source mode.
@@ -189,8 +193,6 @@ class SKadanPanel : public SCompoundWidget
 
     TSharedRef<SWidget> NoticeArea();
 
-    TSharedRef<SWidget> PageButton(const FString &Text, int32 Number);
-
     void AssetModified(UObject *Object);
 
     EActiveTimerReturnType TickPages(double, float);
@@ -201,5 +203,7 @@ class SKadanPanel : public SCompoundWidget
 
     void ReadSettings();
 };
-extern TWeakPtr<SKadanPanel> CurrentPanel;
+extern TWeakPtr<SKadanPanel> CurrentImportPanel;
+extern TWeakPtr<SKadanPanel> CurrentModsPanel;
+void SyncOtherPanels(const SKadanPanel *Source);
 } // namespace P4KadanEditorPrivate

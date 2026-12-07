@@ -373,7 +373,7 @@ bool P4KadanProjectReady(FString& Why)
     }
     if (!GEngine || !GEngine->WorldSettingsClass || !P4KadanDeclaredClass(GEngine->WorldSettingsClass))
     {
-        Why = TEXT("Choose Set up project on the Import page, then restart Unreal Editor before importing.");
+        Why = TEXT("Run Set up project in Kadan Import and restart Unreal Editor before importing.");
         return false;
     }
     TArray<FString> Channels;
@@ -384,7 +384,7 @@ bool P4KadanProjectReady(FString& Why)
         Channels.Num() != 18 || !UCollisionProfile::Get()->GetProfileTemplate(FName(TEXT("CP_Terrain")), Terrain))
     {
         Why = TEXT(
-            "Choose Set up project on the Import page to add the game collision channels, then restart Unreal Editor before importing.");
+            "Run Set up project in Kadan Import to add game collision channels, then restart Unreal Editor.");
         return false;
     }
     return true;

@@ -106,7 +106,7 @@ UObject* UP4AddedContentFactory::FactoryCreateNew(
     // The editor's own message for a failed creation does not say why, so the reason is told here.
     FString Root, Error;
     if (!P4KadanActiveCreatorRoot(Root, Error))
-        Error = TEXT("Open Kadan and choose your mod on Mods and export before making a treasure or creature.");
+        Error = TEXT("Select a mod in Kadan Mods before creating a treasure or creature.");
     else
         Error = P4ModContentPathIssue(Root, Parent->GetName());
     if (Error.IsEmpty() && (FindObjectFast<UObject>(Parent, Name) || FPackageName::DoesPackageExist(Parent->GetName())))

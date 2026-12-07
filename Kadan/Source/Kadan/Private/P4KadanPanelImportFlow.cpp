@@ -118,7 +118,7 @@ void FKadanImportPage::QueueGameFolder()
         return;
     if (PreparedGameLocation == Host.GameLocation && Assets.Num() && P4KadanSourceCatalogCurrent(SourceCatalog))
         return;
-    Host.QueueOperation(TEXT("Kadan is reading the game folder."), [this]() { PrepareGameFolder(); });
+    Host.QueueOperation(TEXT("Scanning game folder..."), [this]() { PrepareGameFolder(); });
 }
 
 void FKadanImportPage::FieldChanged(FString& Value)
@@ -205,43 +205,20 @@ bool FKadanImportPage::ReadSource()
             }
         }
     }
-    Kinds.Empty();
-    Kinds.Add(MakeShared<FString>(TEXT("All kinds")));
-    TSet<FString> Found;
-    for (const auto& Asset : Assets)
-        Found.Add(Asset->Kind);
-    TArray<FString> Names = Found.Array();
-    Names.Sort();
-    for (const FString& Name : Names)
-        Kinds.Add(MakeShared<FString>(Name));
-    Kinds.Add(MakeShared<FString>(TEXT("In project")));
     InProjectCache.Empty();
-    // The list opens on the maps: most people come for one.
-    SelectedKind = Kinds[0];
-    for (const auto& Kind : Kinds)
-        if (*Kind == TEXT("World"))
-            SelectedKind = Kind;
-    if (KindPicker)
-        KindPicker->SetSelectedItem(SelectedKind);
     RebuildFolders();
     Filter();
-    if (KindPicker)
-    {
-        KindPicker->RefreshOptions();
-        KindPicker->SetSelectedItem(SelectedKind);
-    }
     const bool Cancelled = !Complete &&
         Problems.ContainsByPredicate(
             [](const FString& Problem) { return Problem.Contains(TEXT("scan was cancelled")); });
     Host.NoticeError = !Complete && !Cancelled;
     ImportDetails = FString::Join(Problems, TEXT("\n"));
     Host.Message = Complete
-        ? FString::Printf(
-              TEXT("Kadan is ready to browse %d maps and assets. Select the content to import."), Assets.Num())
+        ? FString::Printf(TEXT("%d assets ready to browse."), Assets.Num())
         : Cancelled      ? TEXT("The folder scan was canceled. Completed rows are kept. Choose the game folder "
                                 "again to retry.")
         : Problems.Num() ? Problems[0]
-                         : TEXT("The game folder could not be read. The Output Log says why.");
+                         : TEXT("The game folder could not be read. See Output Log.");
     for (const FString& Problem : Problems)
         UE_LOG(LogTemp, Warning, TEXT("Kadan source: %s"), *Problem);
     Host.WriteSettings();
@@ -251,7 +228,7 @@ bool FKadanImportPage::ReadSource()
 void FKadanImportPage::RequestReimport()
 {
     Host.QueueOperation(
-        TEXT("Kadan is reviewing the reimport selection."),
+        TEXT("Reviewing reimport selection..."),
         [this]()
         {
             if (!ReviewImport(false))
@@ -274,20 +251,19 @@ void FKadanImportPage::RequestReimport()
 void FKadanImportPage::QueueImport(bool KeepExisting)
 {
     Host.QueueOperation(
-        KeepExisting ? TEXT("Kadan is importing selected game content.")
-                     : TEXT("Kadan is reimporting selected game content."),
+        KeepExisting ? TEXT("Importing selected assets...")
+                     : TEXT("Reimporting selected assets..."),
         [this, KeepExisting]()
         {
             {
                 FScopedSlowTask ReviewProgress(
-                    1.f, Label(TEXT("Kadan is reviewing selected content and required packages.")));
+                    1.f, Label(TEXT("Reviewing selected assets and dependencies...")));
                 ReviewProgress.MakeDialog(true);
                 ReviewProgress.EnterProgressFrame(1.f);
                 if (ReviewProgress.ShouldCancel())
                 {
                     Host.NoticeError = false;
-                    Host.Message = TEXT("The import was canceled. Completed content is kept. Click Import "
-                                        "to continue.");
+                    Host.Message = TEXT("Import canceled. Completed assets were kept.");
                     return;
                 }
                 if (!P4KadanProjectReady(Host.Message))
@@ -300,8 +276,8 @@ void FKadanImportPage::QueueImport(bool KeepExisting)
                 if (!ReviewImport(KeepExisting))
                     return;
             }
-            Host.Message = KeepExisting ? TEXT("Kadan is importing selected game content.")
-                                        : TEXT("Kadan is reimporting selected game content.");
+            Host.Message = KeepExisting ? TEXT("Importing selected assets...")
+                                        : TEXT("Reimporting selected assets...");
             ShowImportResult(P4KadanRunImport(EffectiveSettings(), ImportPlan, KeepExisting));
         },
         true);
@@ -311,7 +287,7 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
 {
     if (!Host.UseExtractedPackages && !P4KadanSourceCatalogCurrent(SourceCatalog))
     {
-        ImportSummary = TEXT("The game files or tools changed. Choose the game folder again before importing.");
+        ImportSummary = TEXT("Game files or tools changed. Re-select the game folder before importing.");
         Host.Message = ImportSummary;
         Host.NoticeError = true;
         return false;
@@ -325,7 +301,7 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
     if (ProjectDiskFull)
     {
         ImportPlan = FP4KadanImportPlan();
-        ImportSummary = FString::Printf(TEXT("%d selected · not counted: the project's disk is almost full"),
+        ImportSummary = FString::Printf(TEXT("%d selected (not counted: disk almost full)"),
             SelectedPackages.Num());
         Host.Message = DiskFull;
         Host.NoticeError = true;
@@ -339,7 +315,7 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
     if (ImportPlan.Problems.ContainsByPredicate(
             [](const FString& Problem) { return Problem.Contains(TEXT("scan was cancelled")); }))
     {
-        ImportSummary = TEXT("The count was canceled. Completed original sources are kept.");
+        ImportSummary = TEXT("Dependency scan canceled.");
         Host.Message = ImportSummary;
         Host.NoticeError = false;
         return false;
@@ -348,12 +324,12 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
     const bool Disk = FPlatformMisc::GetDiskTotalAndFreeSpace(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()), Total, Free);
     // What the selection's sources name and Kadan has not read yet is found during the import, with what it needs.
     const FString Later = ImportPlan.NotYetRead
-        ? FString::Printf(TEXT(" so far, %d more found in the game's files on import"), ImportPlan.NotYetRead)
+        ? FString::Printf(TEXT(", +%d discovered on import"), ImportPlan.NotYetRead)
         : FString();
-    ImportSummary = FString::Printf(TEXT("%d selected · %d more they need%s · %d already in the project · %s to read from the game%s"),
+    ImportSummary = FString::Printf(TEXT("%d selected (+%d dependencies%s, %d already imported), %s to read%s"),
         ImportPlan.Roots, ImportPlan.Dependencies, *Later, ImportPlan.AlreadyPresent,
         *Size(KeepExisting ? ImportPlan.RemainingSourceBytes : ImportPlan.SourceBytes),
-        Disk ? *(TEXT(" · ") + Size(int64(Free)) + TEXT(" free")) : TEXT(""));
+        Disk ? *(TEXT(" (") + Size(int64(Free)) + TEXT(" free)")) : TEXT(""));
     for (const FString& Problem : ImportPlan.Problems)
         UE_LOG(LogTemp, Warning, TEXT("Kadan import review: %s"), *Problem);
     for (const FString& Warning : ImportPlan.Warnings)
@@ -362,7 +338,7 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
     if (ImportPlan.Problems.Num() || !Quiet)
     {
         Host.Message = ImportPlan.Problems.Num()
-            ? TEXT("Some of the selection can't be imported. The Output Log says which and why.")
+            ? TEXT("Some of the selection can't be imported (see Output Log).")
             : TEXT("Ready to import.");
         Host.NoticeError = ImportPlan.Problems.Num() > 0;
     }
@@ -430,9 +406,8 @@ void FKadanImportPage::ShowImportResult(const FP4KadanImportResult& Result)
         if (Noted.Contains(Package))
             continue;
         Noted.Add(Package);
-        ImportNotes.Add(MakeShared<FString>(TEXT("Uses the game's original asset · ") + Package +
-            TEXT("\nThis asset stays in the game and cannot be edited here. "
-                 "A map can keep this reference when it is exported.")));
+        ImportNotes.Add(MakeShared<FString>(TEXT("Game reference: ") + Package +
+            TEXT(" (read-only; referenced directly from the base game on export).")));
     }
     for (const FString& Asset : Result.ReferenceOnly)
     {
@@ -440,8 +415,7 @@ void FKadanImportPage::ShowImportResult(const FP4KadanImportResult& Result)
         if (Noted.Contains(Package))
             continue;
         Noted.Add(Package);
-        ImportNotes.Add(MakeShared<FString>(TEXT("Read-only reference · ") + Package +
-            TEXT(" It can't be edited here.")));
+        ImportNotes.Add(MakeShared<FString>(TEXT("Read-only reference: ") + Package));
     }
     for (const FString& Asset : Result.NotImported)
     {
@@ -449,13 +423,13 @@ void FKadanImportPage::ShowImportResult(const FP4KadanImportResult& Result)
         if (Noted.Contains(Package))
             continue;
         Noted.Add(Package);
-        ImportNotes.Add(MakeShared<FString>(TEXT("Not imported · ") + Package));
+        ImportNotes.Add(MakeShared<FString>(TEXT("Not imported: ") + Package));
     }
     for (const FString& Problem : Result.Problems)
-        ImportNotes.Add(MakeShared<FString>(TEXT("Issue · ") + Problem));
+        ImportNotes.Add(MakeShared<FString>(TEXT("Issue: ") + Problem));
     for (const FString& Warning : Result.Warnings)
         if (!Warning.StartsWith(P4KadanNotInEditorPrefix))
-            ImportNotes.Add(MakeShared<FString>(TEXT("Note · ") + Warning));
+            ImportNotes.Add(MakeShared<FString>(TEXT("Note: ") + Warning));
     // The notes go to the Output Log, which the notice links when there are any.
     for (const auto& Note : ImportNotes)
         UE_LOG(LogTemp, Display, TEXT("Kadan import: %s"), **Note);

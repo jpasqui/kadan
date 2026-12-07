@@ -64,11 +64,11 @@ void Troubleshooting()
                     .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
                     .Padding(16)[SNew(SVerticalBox) +
                         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)[Message(TEXT(
-                            "Check the mesh's UV channels and texture scale, then check its normals and tangents in the modeling tool."))] +
+                            "1. Check mesh UVs, texture scale, normals, and tangents."))] +
                         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)[Message(TEXT(
-                            "Check whether the material reads vertex colors, world position, or additional UV channels. Inspect the material inputs and the scene's lighting separately."))] +
+                            "2. Check vertex colors, world position, extra UV channels, and scene lighting."))] +
                         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)[Message(TEXT(
-                            "Apply and save the material, export the mod, and verify it in the game. A dark or stretched patch does not identify its cause."))]]];
+                            "3. Apply and save the material, export the mod, and verify in-game."))]]];
     FSlateApplication::Get().AddWindow(Window);
 }
 
