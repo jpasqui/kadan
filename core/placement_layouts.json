@@ -30,9 +30,9 @@
     "the actor has its component (a spline's points, a tagged box, a nav link), the one with the part comes first."
   ],
   "complete": [
-    {"slot": "ActorParameter.Static", "classes": ["BranchActor", "BuildBaseActor", "CakAmbientSoundActor", "CampBaseActor", "CirculatorActor", "ConveyorNavActor", "DEMOACTOR", "ExcavationActor", "FenceFallActor", "GActor", "GeyserActor", "HandleBoardActor", "HappyDoorActor", "LookTriggerActor", "MoveFloorActor", "NPCPLACEACTOR", "NavMeshTriggerActor", "ObjectBaseActor", "OoAshibaKinokoActor", "PullNekkoActor", "StringActor", "VarGateBaseActor", "WATERBOX", "WarpCarryActor", "WaterBoxNavActor", "XBoxActor", "YBoxActor", "ZiplineActor"]},
-    {"slot": "AI.Static", "classes": ["ActorSpawnerComponent", "AirWallAIComponent", "AreaBaseCampComponent", "ArikuiAIComponent", "AwadakoAIComponent", "BabyAIComponent", "BabyCrowAIComponent", "BigFrogAIComponent", "BigUjinkoAIComponent", "BillyAIComponent", "BokeNamekoAIComponent", "BookendAIComponent", "BossInu2AIComponent", "BranchAIComponent", "BridgeFlexibleAIComponent", "BuildWallFlexibleAIComponent", "ChappyAIComponent", "CharcoalAIComponent", "ChaserAIComponent", "ColdBoxAIComponent", "ConveyorAAIComponent", "ConveyorNavAIComponent", "CrackPotAIComponent", "CrushJellyAIComponent", "DecoSpawnerAIComponent", "DokuNamekoAIComponent", "DownFloorAIComponent", "DweevilBaseAIComponent", "EggAIComponent", "ElecMushiAIComponent", "ExcavationAIComponent", "FenceFallAIComponent", "FireFloorAIComponent", "FrogAIComponent", "FutakuchiAIComponent", "GasKoganeAIComponent", "GeyserAIComponent", "GroupDropManagerComponent", "HamboAIComponent", "HandleBoardAIComponent", "HappyDoorAIComponent", "HariAIComponent", "HibaBaseAIComponent", "HiddenBoxAIComponent", "HikariKinokoAIComponent", "IceChappyAIComponent", "IwakkoCrystalAIComponent", "KaburiAIComponent", "KajiokoshiAIComponent", "KanitamaAIComponent", "KareHamboAIComponent", "KemekujiAIComponent", "KingChappyAIComponent", "KochappyAIComponent", "KoganeAIComponent", "KomushAIComponent", "KumaChappyAIComponent", "KumaKochappyAIComponent", "KurageAIComponent", "KurioneAIComponent", "MarAIComponent", "MiniMochiAIComponent", "MitsuMochiAIComponent", "MiulinAIComponent", "MoveFloorAIComponent", "NamazuAIComponent", "NightKochappyAIComponent", "NiseBossAIComponent", "NiseZakoAIComponent", "NomiAIComponent", "NoraSpawnerAIComponent", "NpcAIComponent", "ObjectAIComponent", "OjamaBlockAIComponent", "OjamaBlockPhotoAIComponent", "OnyonAIComponent", "OnyonCarryAIComponent", "OoKoganeAIComponent", "OtaBankCardAIComponent", "OtakaraAIComponent", "OtamaAIComponent", "PelplantAIComponent", "PieceAIComponent", "PieceStationAIComponent", "PodAIComponent", "PoisonMushAIComponent", "PortalBaseAIComponent", "PullNekkoAIComponent", "PushGimmickAIComponent", "QueenAIComponent", "RopeBranchAIComponent", "RopeFishingAIComponent", "RusherAIComponent", "SakadachiAIComponent", "SenbeiBaseAIComponent", "ShakeObjectAIComponent", "ShijimiAIComponent", "ShippoAIComponent", "SingleSwitchAIComponent", "SlopeBothAIComponent", "SnakeCrowAIComponent", "SpaceBusAIComponent", "SprinklerAIComponent", "StringAIComponent", "TamagoMushiAIComponent", "TanebiStationAIComponent", "TankBaseAIComponent", "TateanaAIComponent", "TentenChappyAIComponent", "ThrowEaterAIComponent", "TobiKaburiAIComponent", "TobinkoAIComponent", "TrampolineAIComponent", "TriggerColdAIComponent", "TwinSwitchAIComponent", "UjinkoAAIComponent", "UjinkoBAIComponent", "ValveAIComponent", "VarGateAIComponent", "WasurenagusaMiniAIComponent", "WaterBoxAIComponent", "WaterBoxNavAIComponent"]},
-    {"slot": "AI.Dynamic", "classes": ["AirWallAIComponent", "AmemboAIComponent", "AreaBaseCampComponent", "ArikuiAIComponent", "AwadakoAIComponent", "BabyAIComponent", "BabyCrowAIComponent", "BigFrogAIComponent", "BigKingChappyAIComponent", "BigUjinkoAIComponent", "BikkuriGikuAIComponent", "BillyAIComponent", "BokeNamekoAIComponent", "BranchAIComponent", "BridgeFlexibleAIComponent", "BuildWallFlexibleAIComponent", "BurningAIComponent", "ChappyAIComponent", "CharcoalAIComponent", "ColdBoxAIComponent", "ConveyorAAIComponent", "ConveyorNavAIComponent", "CrackPotAIComponent", "CrushJellyAIComponent", "CushionAIComponent", "DemejakoAIComponent", "DownFloorAIComponent", "DweevilBaseAIComponent", "EggAIComponent", "ElecMushiAIComponent", "ExcavationAIComponent", "FenceFallAIComponent", "FireChappyAIComponent", "FireFloorAIComponent", "FrogAIComponent", "FutakuchiAIComponent", "FutakuchiAdultAIComponent", "GasKoganeAIComponent", "GeyserAIComponent", "GroupDropManagerComponent", "HamboAIComponent", "HanachirashiAIComponent", "HandleBoardAIComponent", "HappyDoorAIComponent", "HariAIComponent", "HariuoAIComponent", "HibaBaseAIComponent", "HiddenBoxAIComponent", "HikariKinokoAIComponent", "HoneyAIComponent", "IceChappyAIComponent", "IcicleAIComponent", "IwakkoCrystalAIComponent", "KaburiAIComponent", "KajiokoshiAIComponent", "KanitamaAIComponent", "KareHamboAIComponent", "KemekujiAIComponent", "KingChappyAIComponent", "KochappyAIComponent", "KoganeAIComponent", "KoganiAIComponent", "KomushAIComponent", "KumaChappyAIComponent", "KumaKochappyAIComponent", "KurageAIComponent", "KurioneAIComponent", "MarAIComponent", "MiniMochiAIComponent", "MitsuMochiAIComponent", "MiulinAIComponent", "MoveFloorAIComponent", "NamazuAIComponent", "NightKochappyAIComponent", "NiseBossAIComponent", "NiseZakoAIComponent", "NomiAIComponent", "NoraSpawnerAIComponent", "NpcAIComponent", "NumaSuitoriAIComponent", "ObjectAIComponent", "OjamaBlockAIComponent", "OnyonAIComponent", "OnyonCarryAIComponent", "OoKoganeAIComponent", "OoPanModokiAIComponent", "OtaBankCardAIComponent", "OtakaraAIComponent", "OtamaAIComponent", "PanModokiAIComponent", "PatrollerAIComponent", "PelplantAIComponent", "PieceAIComponent", "PieceStationAIComponent", "PodAIComponent", "PoisonMushAIComponent", "PortalBaseAIComponent", "PullNekkoAIComponent", "PushGimmickAIComponent", "QueenAIComponent", "RopeBranchAIComponent", "RopeFishingAIComponent", "RusherAIComponent", "SakadachiAIComponent", "SaraiAIComponent", "SenbeiBaseAIComponent", "ShakeObjectAIComponent", "ShakoAIComponent", "ShijimiAIComponent", "ShippoAIComponent", "SingleSwitchAIComponent", "SlopeBothAIComponent", "SnakeCrowAIComponent", "SpaceBusAIComponent", "SprinklerAIComponent", "StringAIComponent", "SuitoriAIComponent", "TamagoMushiAIComponent", "TamagumoNetAIComponent", "TankBaseAIComponent", "TateanaAIComponent", "TentenChappyAIComponent", "ThrowEaterAIComponent", "TobiKaburiAIComponent", "TobinkoAIComponent", "TobiuoAIComponent", "TrampolineAIComponent", "TriggerColdAIComponent", "TriggerDoorAIComponent", "TwinSwitchAIComponent", "UjinkoAAIComponent", "UjinkoBAIComponent", "ValveAIComponent", "VarGateAIComponent", "WarpCarryAIComponent", "WasurenagusaMiniAIComponent", "WaterBoxAIComponent", "WaterBoxNavAIComponent", "YamashinjuAIComponent", "ZiplineAIComponent"]},
+    {"slot": "ActorParameter.Static", "classes": ["BranchActor", "BuildBaseActor", "CakAmbientSoundActor", "CampBaseActor", "CirculatorActor", "ConveyorNavActor", "DEMOACTOR", "ExcavationActor", "FenceFallActor", "GActor", "GenericPoolActor", "GeyserActor", "HandleBoardActor", "HappyDoorActor", "HappyPointActorPullNekkoTutorial", "LookTriggerActor", "MoveFloorActor", "NPCPLACEACTOR", "NavMeshTriggerActor", "ObjectBaseActor", "OoAshibaKinokoActor", "PullNekkoActor", "RouteSplineActor", "StringActor", "VarGateBaseActor", "WATERBOX", "WarpCarryActor", "WaterBoxNavActor", "XBoxActor", "YBoxActor", "ZiplineActor"]},
+    {"slot": "AI.Static", "classes": ["ActorSpawnerComponent", "AirWallAIComponent", "AmeBozuAIComponent", "AmemboAIComponent", "AreaBaseCampComponent", "ArikuiAIComponent", "AwadakoAIComponent", "BabyAIComponent", "BabyCrowAIComponent", "BankAIComponent", "BigChappyAIComponent", "BigFrogAIComponent", "BigKingChappyAIComponent", "BigUjinkoAIComponent", "BikkuriGikuAIComponent", "BillyAIComponent", "BokeNamekoAIComponent", "BookendAIComponent", "BossInu2AIComponent", "BranchAIComponent", "BridgeFlexibleAIComponent", "BuildWallFlexibleAIComponent", "BurningAIComponent", "BurrowAIComponent", "ChappyAIComponent", "CharcoalAIComponent", "ChaserAIComponent", "CirculatorAIComponent", "ColdBoxAIComponent", "ConveyorAAIComponent", "ConveyorNavAIComponent", "CrackPotAIComponent", "CrushJellyAIComponent", "CushionAIComponent", "DamagumoCannonAIComponent", "DecoSpawnerAIComponent", "DemejakoAIComponent", "DemejakoBurrowAIComponent", "DiscoDamagumoAIComponent", "DodoroEggAIComponent", "DokuNamekoAIComponent", "DownFloorAIComponent", "DweevilBaseAIComponent", "EggAIComponent", "ElecMushiAIComponent", "ExcavationAIComponent", "FenceFallAIComponent", "FireChappyAIComponent", "FireFloorAIComponent", "FrogAIComponent", "FutakuchiAIComponent", "FutakuchiAdultAIComponent", "GasKoganeAIComponent", "GeyserAIComponent", "GroupDropManagerComponent", "HageDamagumoAIComponent", "HamboAIComponent", "HanachirashiAIComponent", "HandleBoardAIComponent", "HappyDoorAIComponent", "HariAIComponent", "HariuoAIComponent", "HibaBaseAIComponent", "HiddenBoxAIComponent", "HikariKinokoAIComponent", "IceChappyAIComponent", "IcicleAIComponent", "IwakkoAIComponent", "IwakkoCrystalAIComponent", "KaburiAIComponent", "KajiokoshiAIComponent", "KanitamaAIComponent", "KareHamboAIComponent", "KemekujiAIComponent", "KingChappyAIComponent", "KochappyAIComponent", "KoganeAIComponent", "KoganiAIComponent", "KomushAIComponent", "KumaChappyAIComponent", "KumaKochappyAIComponent", "KurageAIComponent", "KurioneAIComponent", "LookCameraAIComponent", "MarAIComponent", "MiniMochiAIComponent", "MitsuMochiAIComponent", "MiulinAIComponent", "MizunukiAIComponent", "MoveAssistAIComponent", "MoveFloorAIComponent", "NamazuAIComponent", "NightKochappyAIComponent", "NiseBossAIComponent", "NiseZakoAIComponent", "NomiAIComponent", "NoraSpawnerAIComponent", "NpcAIComponent", "NumaSuitoriAIComponent", "ObjectAIComponent", "OjamaBlockAIComponent", "OjamaBlockPhotoAIComponent", "OnyonAIComponent", "OnyonCarryAIComponent", "OoAshibaKinokoAIComponent", "OoKoganeAIComponent", "OoPanModokiAIComponent", "OtaBankCardAIComponent", "OtakaraAIComponent", "OtamaAIComponent", "PanModokiAIComponent", "PatrollerAIComponent", "PelplantAIComponent", "PieceAIComponent", "PieceStationAIComponent", "PodAIComponent", "PoisonMushAIComponent", "PortalBaseAIComponent", "PressFloorAIComponent", "PullNekkoAIComponent", "PushGimmickAIComponent", "QueenAIComponent", "RopeBranchAIComponent", "RopeFishingAIComponent", "RusherAIComponent", "SakadachiAIComponent", "SaraiAIComponent", "SenbeiBaseAIComponent", "ShakeObjectAIComponent", "ShakoAIComponent", "ShijimiAIComponent", "ShippoAIComponent", "SingleSwitchAIComponent", "SlopeBothAIComponent", "SnakeCrowAIComponent", "SpaceBusAIComponent", "SprinklerAIComponent", "StickyFloorAIComponent", "StringAIComponent", "SuitoriAIComponent", "TamagoMushiAIComponent", "TamagumoNetAIComponent", "TanebiStationAIComponent", "TankBaseAIComponent", "TateanaAIComponent", "TentenChappyAIComponent", "ThrowEaterAIComponent", "TobiKaburiAIComponent", "TobinkoAIComponent", "TobiuoAIComponent", "TrampolineAIComponent", "TriggerColdAIComponent", "TriggerDoorAIComponent", "TwinSwitchAIComponent", "UjinkoAAIComponent", "UjinkoBAIComponent", "ValveAIComponent", "VarGateAIComponent", "WarpCarryAIComponent", "WasurenagusaAIComponent", "WasurenagusaMiniAIComponent", "WaterBoxAIComponent", "WaterBoxNavAIComponent", "YamashinjuAIComponent", "YukimushiAIComponent", "ZiplineAIComponent"]},
+    {"slot": "AI.Dynamic", "classes": ["AirWallAIComponent", "AmeBozuAIComponent", "AmemboAIComponent", "AreaBaseCampComponent", "ArikuiAIComponent", "AwadakoAIComponent", "BabyAIComponent", "BabyCrowAIComponent", "BankAIComponent", "BigChappyAIComponent", "BigFrogAIComponent", "BigKingChappyAIComponent", "BigUjinkoAIComponent", "BikkuriGikuAIComponent", "BillyAIComponent", "BokeNamekoAIComponent", "BookendAIComponent", "BossInu2AIComponent", "BranchAIComponent", "BridgeFlexibleAIComponent", "BuildWallFlexibleAIComponent", "BurningAIComponent", "ChappyAIComponent", "CharcoalAIComponent", "ChaserAIComponent", "CirculatorAIComponent", "ColdBoxAIComponent", "ConveyorAAIComponent", "ConveyorNavAIComponent", "CrackPotAIComponent", "CrushJellyAIComponent", "CushionAIComponent", "DamagumoCannonAIComponent", "DecoSpawnerAIComponent", "DemejakoAIComponent", "DiscoDamagumoAIComponent", "DodoroEggAIComponent", "DokuNamekoAIComponent", "DownFloorAIComponent", "DweevilBaseAIComponent", "EggAIComponent", "ElecMushiAIComponent", "ExcavationAIComponent", "FenceFallAIComponent", "FireChappyAIComponent", "FireFloorAIComponent", "FrogAIComponent", "FutakuchiAIComponent", "FutakuchiAdultAIComponent", "GasKoganeAIComponent", "GeyserAIComponent", "GroupDropManagerComponent", "HageDamagumoAIComponent", "HamboAIComponent", "HanachirashiAIComponent", "HandleBoardAIComponent", "HappyDoorAIComponent", "HariAIComponent", "HariuoAIComponent", "HibaBaseAIComponent", "HiddenBoxAIComponent", "HikariKinokoAIComponent", "HoneyAIComponent", "IceChappyAIComponent", "IcicleAIComponent", "IwakkoAIComponent", "IwakkoCrystalAIComponent", "KaburiAIComponent", "KajiokoshiAIComponent", "KanitamaAIComponent", "KareHamboAIComponent", "KemekujiAIComponent", "KingChappyAIComponent", "KochappyAIComponent", "KoganeAIComponent", "KoganiAIComponent", "KomushAIComponent", "KumaChappyAIComponent", "KumaKochappyAIComponent", "KurageAIComponent", "KurioneAIComponent", "MarAIComponent", "MiniMochiAIComponent", "MitsuMochiAIComponent", "MiulinAIComponent", "MizunukiAIComponent", "MoveFloorAIComponent", "NamazuAIComponent", "NightKochappyAIComponent", "NiseBossAIComponent", "NiseZakoAIComponent", "NomiAIComponent", "NoraSpawnerAIComponent", "NpcAIComponent", "NumaSuitoriAIComponent", "ObjectAIComponent", "OjamaBlockAIComponent", "OnyonAIComponent", "OnyonCarryAIComponent", "OoAshibaKinokoAIComponent", "OoKoganeAIComponent", "OoPanModokiAIComponent", "OtaBankCardAIComponent", "OtakaraAIComponent", "OtamaAIComponent", "PanModokiAIComponent", "PatrollerAIComponent", "PelletAIComponent", "PelplantAIComponent", "PieceAIComponent", "PieceStationAIComponent", "PodAIComponent", "PoisonMushAIComponent", "PortalBaseAIComponent", "PressFloorAIComponent", "PullNekkoAIComponent", "PushGimmickAIComponent", "QueenAIComponent", "RopeBranchAIComponent", "RopeFishingAIComponent", "RusherAIComponent", "SakadachiAIComponent", "SaraiAIComponent", "SenbeiBaseAIComponent", "ShakeObjectAIComponent", "ShakoAIComponent", "ShijimiAIComponent", "ShippoAIComponent", "SingleSwitchAIComponent", "SlopeBothAIComponent", "SnakeCrowAIComponent", "SpaceBusAIComponent", "SprinklerAIComponent", "StickyFloorAIComponent", "StringAIComponent", "SuitoriAIComponent", "TamagoMushiAIComponent", "TamagumoNetAIComponent", "TanebiStationAIComponent", "TankBaseAIComponent", "TateanaAIComponent", "TentenChappyAIComponent", "ThrowEaterAIComponent", "TobiKaburiAIComponent", "TobinkoAIComponent", "TobiuoAIComponent", "TrampolineAIComponent", "TriggerColdAIComponent", "TriggerDoorAIComponent", "TwinSwitchAIComponent", "UjinkoAAIComponent", "UjinkoBAIComponent", "ValveAIComponent", "VarGateAIComponent", "WarpCarryAIComponent", "WasurenagusaAIComponent", "WasurenagusaMiniAIComponent", "WaterBoxAIComponent", "WaterBoxNavAIComponent", "YamashinjuAIComponent", "YukimushiAIComponent", "ZiplineAIComponent"]},
     {"slot": "Life.Dynamic", "classes": ["LifeComponent"]},
     {"slot": "Strategy.Static", "classes": ["CarrotCandyStrategyComponent", "CarrotDestroyStrategyComponent", "CarrotGenseiStrategyComponent", "CarrotOtakaraStrategyComponent", "CarrotSeijinStrategyComponent"]},
     {"slot": "CakEmitterConfig.Static", "classes": ["CakEmitterConfigComponent"]},
@@ -53,8 +53,10 @@
     {"slot": "NavMeshTrigger.Dynamic", "classes": ["NavMeshTriggerComponent"]},
     {"slot": "NarrowSpaceBoxTrigger.Static", "classes": ["NarrowSpaceTriggerComponent"]},
     {"slot": "HiddenBoxTrigger.Static", "classes": ["HiddenBoxTriggerComponent"]},
-    {"slot": "WaterTrigger.Static", "classes": ["WaterCarrotTriggerComponent"]},
-    {"slot": "SubAI.Static", "classes": ["ActorSpawnerComponent"]}
+    {"slot": "WaterTrigger.Static", "classes": ["SwampCarrotTriggerComponent", "WaterCarrotTriggerComponent"]},
+    {"slot": "SubAI.Static", "classes": ["ActorSpawnerComponent"]},
+    {"slot": "PopPlace.Static", "classes": ["PopPlaceComponent"]},
+    {"slot": "WarpTrigger.Static", "classes": ["WarpTriggerComponent"]}
   ],
   "types": [
     {"name": "VecRun", "kind": "repeat", "item": "vec"},
@@ -484,6 +486,53 @@
       "name": "SplineAreaInfoArray",
       "kind": "array",
       "item": "SplineAreaInfo"
+    },
+    {"name": "F32Array", "kind": "array", "item": "f32"},
+    {"name": "Vector2DArray", "kind": "array", "item": "Vector2D"},
+    {
+      "name": "PoolParameter",
+      "kind": "struct",
+      "members": [
+        {"name": "SpawnActor", "type": "name"},
+        {"name": "PoolType", "type": "u8"},
+        {"name": "PoolNum", "type": "i32"}
+      ]
+    },
+    {"name": "PoolParameterArray", "kind": "array", "item": "PoolParameter"},
+    {
+      "name": "DokuNamekoSpawnAreaInfo",
+      "kind": "struct",
+      "members": [
+        {"name": "Key", "type": "i32"},
+        {"name": "bCreateStart", "type": "bool"}
+      ]
+    },
+    {"name": "DokuNamekoSpawnAreaInfoArray", "kind": "array", "item": "DokuNamekoSpawnAreaInfo"},
+    {
+      "name": "PanModokiHideAreaInfo",
+      "kind": "struct",
+      "members": [
+        {"name": "Key", "type": "i32"},
+        {"name": "bExcavation", "type": "bool"},
+        {"name": "ExcavationMaterialParam.MI", "type": "name", "gate": ">0x202109309", "when": "bExcavation"},
+        {"name": "ExcavationMaterialParam.COL_MI", "type": "name", "gate": ">0x202109309", "when": "bExcavation"},
+        {"name": "ExcavationMaterialParam.EffectColor", "type": "LinearColor", "gate": ">0x202109309", "when": "bExcavation"},
+        {"name": "ExcavationMaterialParam.TerrainTagContainer", "type": "I32Array", "gate": ">0x202109309", "when": "bExcavation"}
+      ]
+    },
+    {"name": "PanModokiHideAreaInfoArray", "kind": "array", "item": "PanModokiHideAreaInfo"},
+    {"name": "BoolArray", "kind": "array", "item": "bool"},
+    {
+      "name": "FutakuchiAdultAttackBaseParameter",
+      "kind": "struct",
+      "members": [
+        {"name": "AttackLoopWaitSecMin", "type": "f32"},
+        {"name": "AttackLoopWaitSecMax", "type": "f32"},
+        {"name": "AttackSignSecMin", "type": "f32"},
+        {"name": "AttackSignSecMax", "type": "f32"},
+        {"name": "AttackInterval", "type": "f32"},
+        {"name": "AttackIntervalSuccess", "type": "f32"}
+      ]
     }
   ],
   "lists": [
@@ -901,9 +950,10 @@
       ]
     },
     {
+      "id": "WaterTriggerStatic",
       "row": "WaterTrigger",
       "half": "Static",
-      "id": "WaterTriggerStatic",
+      "chain": "owner",
       "owner": {"classes": ["WaterCarrotTriggerComponent"]},
       "fields": [
         {"name": "MaxIcePikmins", "type": "i32"},
@@ -933,6 +983,55 @@
       "owner": {"classes": ["ActorSpawnerComponent"]},
       "fields": [
         "@ActorSpawnStatic"
+      ]
+    },
+    {
+      "id": "PopPlaceStatic",
+      "row": "PopPlace",
+      "half": "Static",
+      "owner": {"classes": ["PopPlaceComponent"]},
+      "fields": [
+        {"name": "PopObjectType", "type": "u8"},
+        {"name": "GroupId", "type": "i32"},
+        {"name": "MaxObjectNumInRange", "type": "i32"},
+        {"name": "SearchRange", "type": "f32"},
+        {"name": "IsTerritorySetting", "type": "bool"},
+        {"name": "bNoSearchOuterTerritory", "type": "bool"},
+        {"name": "Territory", "type": "Cylinder"},
+        {"name": "FutakuchiAIParameter.RockMode", "type": "u8"},
+        {"name": "FutakuchiAIParameter.SearchTagName", "type": "name"},
+        {"name": "FutakuchiAIParameter.SplineSearchArea", "type": "Sphere"},
+        {"name": "FutakuchiAIParameter.SearchAreaAttack", "type": "CakeArea"},
+        {"name": "FutakuchiAIParameter.bFixCautionAreaCenter", "type": "bool"},
+        {"name": "FutakuchiAIParameter.bDissapearVisibleOff", "type": "bool", "gate": ">0x202206039"},
+        {"name": "SearchAreaCaution", "type": "Sphere"},
+        {"name": "IsDropSetting", "type": "bool"},
+        {"name": "DropParameter.DropItemParameter", "type": "DropItems", "drops": true},
+        {"name": "DropParameter.DropActorParameter", "type": "DropActor"},
+        {"name": "DropParameter.DebugUniqueIdList", "type": "U64Array", "derived": true},
+        {"name": "DropParameter.bEnableFreezeBothDrop", "type": "bool", "gate": ">0x202303179"},
+        {"name": "IsOtakaraSetting", "type": "bool"},
+        {"name": "OtakaraAIParameter.bUseArrowFace", "type": "bool"},
+        {"name": "OtakaraAIParameter.bChangeCrushImpactMoveDir", "type": "bool"},
+        {"name": "OtakaraAIParameter.bReceiveCrushImpactEventFromOtakara", "type": "bool"},
+        {"name": "OtakaraAIParameter.bSendCrushImpactEventToOtakara", "type": "bool"},
+        {"name": "OtakaraAIParameter.CrushImpactMoveRot", "type": "rot"},
+        {"name": "legacy_flag", "type": "bool", "gate": "<0x20220112b", "derived": true},
+        {"name": "OtakaraAIParameter.bUseCrushDDB", "type": "bool"},
+        {"name": "OtakaraAIParameter.CrushDDBPoint", "type": "vec", "when": "OtakaraAIParameter.bUseCrushDDB"},
+        {"name": "OtakaraAIParameter.DDBPikminHeightType", "type": "u8"},
+        {"name": "NecessaryCID", "type": "name"},
+        {"name": "NecessarySerachLocation", "type": "vec"}
+      ]
+    },
+    {
+      "id": "WarpTriggerStatic",
+      "row": "WarpTrigger",
+      "half": "Static",
+      "owner": {"classes": ["WarpTriggerComponent"]},
+      "fields": [
+        {"name": "WarpLocationList", "type": "VecArray"},
+        {"name": "LinkObjID", "type": "name"}
       ]
     }
   ],
@@ -1547,14 +1646,24 @@
       "class": "TriggerDoorAIComponent",
       "slot": "AI.Static",
       "base": "inherit",
-      "fields": [
-        {"name": "TriggerDoorAIParameter.SwitchID", "type": "name"},
-        {"name": "TriggerDoorAIParameter.CompleteUIType", "type": "i32", "gate": ">0x20230116a"},
-        {"name": "TriggerDoorAIParameter.OpenWaitTime", "type": "f32"},
-        {"name": "TriggerDoorAIParameter.bEnableAirWall", "type": "bool", "gate": ">0x202112239"},
-        {"name": "TriggerDoorAIParameter.bNoCollisionAirWall", "type": "bool", "gate": ">0x202301239"},
-        {"name": "SearchBox", "type": "BoxCollision", "derived": true, "fill": "relative_box", "fill_class": "BoxComponent", "fill_tag": "SearchBox"},
-        {"name": "TriggerDoorAIParameter.CIDList", "type": "NameArray"}
+      "variants": [
+        [
+          {"name": "TriggerDoorAIParameter.SwitchID", "type": "name"},
+          {"name": "TriggerDoorAIParameter.CompleteUIType", "type": "i32", "gate": ">0x20230116a"},
+          {"name": "TriggerDoorAIParameter.OpenWaitTime", "type": "f32"},
+          {"name": "TriggerDoorAIParameter.bEnableAirWall", "type": "bool", "gate": ">0x202112239"},
+          {"name": "TriggerDoorAIParameter.bNoCollisionAirWall", "type": "bool", "gate": ">0x202301239"},
+          {"name": "SearchBox", "type": "BoxCollision", "derived": true, "fill": "relative_box", "fill_class": "BoxComponent", "fill_tag": "SearchBox"},
+          {"name": "TriggerDoorAIParameter.CIDList", "type": "NameArray"}
+        ],
+        [
+          {"name": "TriggerDoorAIParameter.SwitchID", "type": "name"},
+          {"name": "TriggerDoorAIParameter.CompleteUIType", "type": "i32", "gate": ">0x20230116a"},
+          {"name": "TriggerDoorAIParameter.OpenWaitTime", "type": "f32"},
+          {"name": "TriggerDoorAIParameter.bEnableAirWall", "type": "bool", "gate": ">0x202112239"},
+          {"name": "TriggerDoorAIParameter.bNoCollisionAirWall", "type": "bool", "gate": ">0x202301239"},
+          {"name": "TriggerDoorAIParameter.CIDList", "type": "NameArray"}
+        ]
       ]
     },
     {
@@ -2078,9 +2187,11 @@
       "slot": "ActorParameter.Static",
       "base": "inherit",
       "fields": [
+        {"name": "DokuNamekoSplineComponent.SpawnAreaList", "type": "DokuNamekoSpawnAreaInfoArray", "derived": true, "fill": "component_property", "fill_class": "DokuNamekoSplineComponent", "when_class": "DokuNamekoSplineComponent"},
         {"name": "spline_points", "type": "SplinePoints", "derived": true, "fill": "spline_points", "fill_class": "SplineComponent"},
         {"name": "RouteSplineComponent.AreaList", "type": "SplineAreaInfoArray", "derived": true, "fill": "component_property", "fill_class": "RouteSplineComponent"},
         {"name": "RouteSplineComponent.JumpKeyList", "type": "I32Array", "derived": true, "fill": "component_property", "fill_class": "RouteSplineComponent"},
+        {"name": "PanModokiHideAreaComponent.HideAreaList", "type": "PanModokiHideAreaInfoArray", "derived": true, "from_actor": true, "when_class": "PanModokiHideAreaComponent"},
         {"name": "Actor.Tags", "type": "NameArray"}
       ]
     },
@@ -2224,6 +2335,662 @@
       "base": "inherit",
       "fields": [
         {"name": "RideAffordanceComponent.NeedWeight", "type": "i32"}
+      ]
+    },
+    {
+      "class": "SwampCarrotTriggerComponent",
+      "slot": "WaterTrigger.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "bDisableSink", "type": "bool", "gate": ">0x202212099"}
+      ]
+    },
+    {
+      "class": "BurningAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "BurningAIParameter.ColdBoxEventRadius", "type": "f32"},
+        {"name": "BurningAIParameter.SearchActorCID", "type": "name", "gate": ">0x20220729a"}
+      ]
+    },
+    {
+      "class": "StickyFloorAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "StickyFloorAIParameter.bAutoSpawnMush", "type": "bool"}
+      ]
+    },
+    {
+      "class": "StickyFloorAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "runtime_0x3c", "type": "u32", "derived": true, "runtime_default": "0xffffffff"},
+        {"name": "runtime_0x40", "type": "u32", "derived": true, "runtime_default": "0xffffffff"}
+      ]
+    },
+    {
+      "class": "WarpCarryAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "WarpCarryAIParameter.WarpCarryID", "type": "name"}
+      ]
+    },
+    {
+      "class": "IcicleAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "IcicleAIParameter.FallHeight", "type": "f32"},
+        {"name": "IcicleAIParameter.bFallSearchInTerritory", "type": "bool", "gate": ">0x20220816a"},
+        {"name": "IcicleAIParameter.bWaitStart", "type": "bool", "gate": ">0x202209019"}
+      ]
+    },
+    {
+      "class": "CirculatorAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "variants": [
+        [
+          {"name": "CirculatorAIParameter.SwitchID", "type": "name"},
+          {"name": "CirculatorAIParameter.bWindLong", "type": "bool"},
+          {"name": "NavLinkComponent.Links[0].Right", "type": "vec", "derived": true, "when_class": "NavLinkComponent", "fill": "nav_link_first_right", "fill_class": "NavLinkComponent"}
+        ],
+        [
+          {"name": "CirculatorAIParameter.SwitchID", "type": "name"},
+          {"name": "CirculatorAIParameter.bWindLong", "type": "bool"}
+        ]
+      ]
+    },
+    {
+      "class": "CirculatorAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "CirculatorAIParameter.bRotateDefault", "type": "bool"}
+      ]
+    },
+    {
+      "class": "ZiplineAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "ZiplineAIParameter.GoalOffset", "type": "vec"},
+        {"name": "ZiplineAIParameter.StartTargetSpeed", "type": "f32", "gate": ">0x20220124b"},
+        {"name": "ZiplineAIParameter.MaxMoveSpeed", "type": "f32", "gate": ">0x20220124b"},
+        {"name": "ZiplineAIParameter.MinMoveSpeed", "type": "f32", "gate": ">0x20220124b"},
+        {"name": "ZiplineAIParameter.Acceleration", "type": "f32", "gate": ">0x20220124b"},
+        {"name": "ZiplineAIParameter.Deceleration", "type": "f32", "gate": ">0x20220124b"},
+        {"name": "SplinePoints", "type": "SplinePoints", "derived": true, "fill": "spline_points", "fill_class": "SplineComponent"}
+      ]
+    },
+    {
+      "class": "DecoSpawnerAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "replace",
+      "fields": [
+        {"name": "runtime_0x748", "type": "u32", "derived": true},
+        {"name": "runtime_0x750", "type": "name", "derived": true}
+      ]
+    },
+    {
+      "class": "TanebiStationAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "variants": [
+        [
+          {"name": "runtime_0x28", "type": "u32", "derived": true, "runtime_default": "0xffffffff"},
+          {"name": "TanebiStationAIParameter.bInitOff", "type": "bool"},
+          {"name": "Trigger_Hot", "type": "BoxCollision", "derived": true, "fill": "box_relative", "fill_class": "BoxComponent", "fill_tag": "Trigger"}
+        ],
+        [
+          {"name": "runtime_0x28", "type": "u32", "derived": true, "runtime_default": "0xffffffff"},
+          {"name": "TanebiStationAIParameter.bInitOff", "type": "bool"}
+        ]
+      ]
+    },
+    {
+      "class": "WasurenagusaAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "WasurenagusaAIParameter.MaxBirthExtractNum", "type": "i32"},
+        {"name": "WasurenagusaAIParameter.WasurenagusaID", "type": "i32", "gate": ">0x202201269"},
+        {"name": "Arrow.WorldTransform", "type": "Transform", "gate": ">0x202204019", "derived": true, "when_class": "ArrowComponent", "fill": "world_transform", "fill_class": "ArrowComponent"}
+      ]
+    },
+    {
+      "class": "WasurenagusaAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "runtime_0x98", "type": "u32", "derived": true}
+      ]
+    },
+    {
+      "class": "BookendAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "BookendAIParameter.bFallen", "type": "bool", "gate": ">0x202209129"}
+      ]
+    },
+    {
+      "class": "CushionAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "CushionAIParameter.ShakeBoundExtent", "type": "vec"},
+        {"name": "CushionAIParameter.BoundOffset", "type": "vec"}
+      ]
+    },
+    {
+      "class": "OoAshibaKinokoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "OoAshibaKinokoAIParameter.GrowHeight", "type": "f32"},
+        {"name": "primitive_loc_0", "type": "vec", "derived": true, "fill": "oo_ashiba_kinoko_head_location", "fill_class": "PrimitiveComponent", "fill_tag": "NavBox"},
+        {"name": "primitive_loc_1", "type": "vec", "derived": true, "fill": "oo_ashiba_kinoko_head_location", "fill_class": "PrimitiveComponent", "fill_tag": "Col_AF_Head"},
+        {"name": "SM_Tsubo_Break.WorldTransform", "type": "Transform", "derived": true, "fill": "world_transform", "fill_class": "StaticMeshComponent", "fill_tag": "SMTsuboBreak"}
+      ]
+    },
+    {
+      "class": "OoAshibaKinokoAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "OoAshibaKinokoAIParameter.bGrown", "type": "bool"}
+      ]
+    },
+    {
+      "class": "MizunukiAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "MizunukiAIComponent.WaterBoxID", "type": "name"}
+      ]
+    },
+    {
+      "class": "MizunukiAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "runtime_0x9f4", "type": "bool", "derived": true}
+      ]
+    },
+    {
+      "class": "BankAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "BankAIParameter.SerialNum", "type": "u8", "gate": ">0x202110209"},
+        {"name": "BankAIParameter.DialCorrectNum", "type": "ByteArray", "gate": "<0x20211104a"}
+      ]
+    },
+    {
+      "class": "BankAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "BankAIParameter.DialNum", "type": "ByteArray"},
+        {"name": "BankAIParameter.bOpened", "type": "bool"},
+        {"name": "runtime_0x2d", "type": "u8", "gate": ">0x202302149", "derived": true}
+      ]
+    },
+    {
+      "class": "PressFloorAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "PressFloorParam.Height", "type": "f32"},
+        {"name": "PressFloorParam.MaxHeightSpeed", "type": "f32"},
+        {"name": "PressFloorParam.Radius", "type": "f32"},
+        {"name": "PressFloorParam.MaxRadiusSpeed", "type": "f32"},
+        {"name": "PressFloorParam.WaterBoxID", "type": "name"},
+        {"name": "PressFloorParam.CreateNavBoxRange", "type": "vec"},
+        {"name": "PressFloorParam.CreateNavBoxOffset", "type": "vec"}
+      ]
+    },
+    {
+      "class": "PressFloorAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "hmc_heights", "type": "F32Array", "gate": ">0x202207119", "derived": true, "from_actor": true},
+        {"name": "hmc_normals", "type": "VecArray", "gate": ">0x202207119", "derived": true, "from_actor": true},
+        {"name": "PlacedActor.HMC.Extent", "type": "vec", "gate": ">0x202207119"},
+        {"name": "PlacedActor.HMC.GridStep", "type": "IntPoint", "gate": ">0x202207119"},
+        {"name": "PlacedActor.HMC.GridNum", "type": "IntPoint", "gate": ">0x202207119"},
+        {"name": "PlacedActor.HMC.GridSize", "type": "Vector2D", "gate": ">0x202207119"},
+        {"name": "PlacedActor.HMC.GridStart", "type": "Vector2D", "gate": ">0x202207119"},
+        {"name": "runtime_0xa88", "type": "u64", "gate": ">0x202207229", "derived": true}
+      ]
+    },
+    {
+      "class": "PelletAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "replace",
+      "fields": [
+        {"name": "AIParameter.PelletColor", "type": "u8"}
+      ]
+    },
+    {
+      "class": "MoveAssistAIComponent",
+      "slot": "AI.Static",
+      "base": "replace",
+      "fields": [
+        {"name": "MoveAssistAIComponent.MoveAssistType", "type": "u8"},
+        {"name": "MoveAssistAIComponent.AssistAngle", "type": "f32"},
+        {"name": "MoveAssistAIComponent.StickOverrideTime", "type": "f32"},
+        {"name": "MoveAssistAIComponent.bAssistReverse", "type": "bool"},
+        {"name": "Arrow.RelativeRotation", "type": "rot", "derived": true, "when_class": "ArrowComponent", "fill": "relative_rotation", "fill_class": "ArrowComponent"}
+      ]
+    },
+    {
+      "class": "LookCameraAIComponent",
+      "slot": "AI.Static",
+      "base": "replace",
+      "fields": [
+        {"name": "LookCameraAIComponent.LookCameraTriggerType", "type": "u8"},
+        {"name": "Sphere.RelativeLocation", "type": "vec", "derived": true, "fill": "relative_location", "fill_class": "SphereComponent"}
+      ]
+    },
+    {
+      "class": "BurrowAIComponent",
+      "slot": "AI.Static",
+      "base": "replace",
+      "fields": [
+        {"name": "BurrowAIParameter.Tag", "type": "name"},
+        {"name": "BurrowAIParameter.bEnableSoftEdge", "type": "bool", "gate": ">0x202205179"}
+      ]
+    },
+    {
+      "class": "DemejakoBurrowAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "DemejakoBurrowParameter.AreaBound", "type": "Vector2DArray"}
+      ]
+    },
+    {
+      "class": "GenericPoolActor",
+      "slot": "ActorParameter.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "GenericPoolActor.PoolParams", "type": "PoolParameterArray"}
+      ]
+    },
+    {
+      "class": "HappyPointActorPullNekkoTutorial",
+      "slot": "ActorParameter.Static",
+      "base": "replace",
+      "fields": [
+        {"name": "HappyPointActor.HappyPointName", "type": "name"},
+        {"name": "legacy_flag", "type": "u8", "gate": "<0x20220906a", "derived": true}
+      ]
+    },
+    {
+      "class": "TobiuoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TobiuoAIParameter.JumpVel", "type": "f32", "gate": ">0x202206099"}
+      ]
+    },
+    {
+      "class": "KoganiAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "KoganiAIParameter.bEnableHidden", "type": "bool"}
+      ]
+    },
+    {
+      "class": "AmemboAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "AmemboAIParameter.BulletParam.Altitude", "type": "f32"},
+        {"name": "AmemboAIParameter.BulletParam.CustomGravityRate", "type": "f32"},
+        {"name": "AmemboAIParameter.SearchEnemyRadius", "type": "f32"},
+        {"name": "AmemboAIParameter.EscapeRadius", "type": "f32"},
+        {"name": "AmemboAIParameter.DrinkableRadius", "type": "f32"}
+      ]
+    },
+    {
+      "class": "IwakkoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "IwakkoAIParameter.bBareStart", "type": "bool"}
+      ]
+    },
+    {
+      "class": "IwakkoAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "bBare", "type": "bool", "gate": ">0x202211089", "derived": true}
+      ]
+    },
+    {
+      "class": "HariuoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "HariuoAIParameter.bDisableSwimMode", "type": "bool", "gate": ">0x202212229"}
+      ]
+    },
+    {
+      "class": "BikkuriGikuAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "BikkuriGikuAIParameter.MimicrySearchRange", "type": "f32"},
+        {"name": "BikkuriGikuAIParameter.MimicrySearchOffset", "type": "vec"},
+        {"name": "BikkuriGikuAIParameter.bFixedArtillery", "type": "bool", "gate": ">0x20220930b"}
+      ]
+    },
+    {
+      "class": "TamagumoNetAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TamagumoNetAIParameter.SearchNetStickActorRadius", "type": "f32"}
+      ]
+    },
+    {
+      "class": "DodoroEggAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "DodoroEggAIParameter.SplineRoutePathTag", "type": "name"},
+        {"name": "DodoroEggAIParameter.SpawnTimer", "type": "f32"},
+        {"name": "DodoroEggAIParameter.bUseParentDropInfo", "type": "bool"},
+        {"name": "DodoroEggAIParameter.bOnceDodoroAppearDemo", "type": "bool", "gate": ">0x202203109"},
+        {"name": "DodoroEggAIParameter.SpawnTimerAfterDemo", "type": "f32", "gate": ">0x202203109"},
+        {"name": "DodoroEggAIParameter.SubSplineRoutePathTag", "type": "name", "gate": ">0x202209229"},
+        {"name": "DodoroEggAIParameter.RefObstacleGenID", "type": "i32", "gate": ">0x202209229"}
+      ]
+    },
+    {
+      "class": "DodoroEggAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "DodoroEggAIParameter.bReqOnceDemo", "type": "bool", "gate": ">0x202203109"},
+        {"name": "DodoroEggAIParameter.SpawnTimerForSnapshot", "type": "f32", "gate": ">0x202206229"}
+      ]
+    },
+    {
+      "class": "SuitoriAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "SuitoriAIParameter.SuitoriType", "type": "u8"}
+      ]
+    },
+    {
+      "class": "SaraiAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TekiAIParameter.SearchAreaCaution.bSearchOuterTerritory", "type": "bool", "gate": ">0x20221121a"}
+      ]
+    },
+    {
+      "class": "FireChappyAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TekiAIParameter.SearchAreaRest", "type": "Sphere"}
+      ]
+    },
+    {
+      "class": "AmeBozuAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "AmeBozuAIParameter.bAppearSearch", "type": "bool"},
+        {"name": "AmeBozuAIParameter.SearchTagName", "type": "name"},
+        {"name": "AmeBozuAIParameter.HideTimeMin", "type": "f32"},
+        {"name": "AmeBozuAIParameter.HideTimeMax", "type": "f32"},
+        {"name": "AmeBozuAIParameter.bAppearFixedLocation", "type": "bool"},
+        {"name": "AmeBozuAIParameter.AppearSearchRadius", "type": "f32"},
+        {"name": "AmeBozuAIParameter.WalkType", "type": "u8"},
+        {"name": "AmeBozuAIParameter.CanAttackLevelFaceMessageName", "type": "name", "gate": ">0x202302109"}
+      ]
+    },
+    {
+      "class": "AmeBozuAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "state_flag_0", "type": "bool", "derived": true},
+        {"name": "state_flag_1", "type": "bool", "derived": true},
+        {"name": "state_timer", "type": "f32", "derived": true},
+        {"name": "state_life", "type": "f32", "derived": true, "runtime_default": "0x44e10000"}
+      ]
+    },
+    {
+      "class": "DamagumoBaseAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "DamagumoBaseAIParameter.SearchTagName", "type": "name"},
+        {"name": "DamagumoBaseAIParameter.bStraddle", "type": "bool"}
+      ]
+    },
+    {
+      "class": "DamagumoBaseAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "bAppear", "type": "bool", "gate": ">0x202207049"}
+      ]
+    },
+    {
+      "class": "HageDamagumoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TekiAIParameter.SearchAreaRest", "type": "Sphere"},
+        {"name": "HageDamagumoAIParameter.bSplineWalkStart", "type": "bool"},
+        {"name": "HageDamagumoAIParameter.bUseUniqueLife", "type": "bool"},
+        {"name": "HageDamagumoAIParameter.UniqueLife", "type": "f32"},
+        {"name": "HageDamagumoAIParameter.bAlreadyAppear", "type": "bool"},
+        {"name": "DamagumoBaseAIParameter.FightCameraParameter.CameraChangeDistanceXY", "type": "f32"}
+      ]
+    },
+    {
+      "class": "DamagumoCannonAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "DamagumoCannonAIParameter.bAlreadyAppear", "type": "bool", "gate": ">0x202206179"},
+        {"name": "TekiAIParameter.SearchAreaGoToHome", "type": "Sphere", "gate": ">0x202302249"},
+        {"name": "TekiAIParameter.SearchAreaCaution", "type": "Sphere", "gate": ">0x202302249"},
+        {"name": "TekiAIParameter.SearchAreaRest", "type": "Sphere", "gate": ">0x202302249"}
+      ]
+    },
+    {
+      "class": "ShakoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "ShakoAIParameter.BurrowSearchAreaLength", "type": "f32"},
+        {"name": "ShakoAIParameter.bBurrowKill", "type": "bool"},
+        {"name": "ShakoAIParameter.BurrowSearchTagName", "type": "name"},
+        {"name": "ShakoAIParameter.bEnableSoftEdge", "type": "bool", "gate": ">0x202205199"}
+      ]
+    },
+    {
+      "class": "BigChappyAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "BigChappyAIParameter.bHideEnter", "type": "bool"},
+        {"name": "BigChappyAIParameter.HideOffset", "type": "vec", "gate": ">0x20211018c"}
+      ]
+    },
+    {
+      "class": "BigChappyAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "bAppear", "type": "bool", "gate": ">0x20220705a"}
+      ]
+    },
+    {
+      "class": "FutakuchiAdultAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "variants": [
+        [
+          {"name": "FutakuchiAdultAIParameter.AttackArea", "type": "Sphere"},
+          {"name": "FutakuchiAdultAIParameter.bSplineType", "type": "bool"},
+          {"name": "FutakuchiAdultAIParameter.SplineParam.AttackParam", "type": "FutakuchiAdultAttackBaseParameter"},
+          {"name": "FutakuchiAdultAIParameter.SplineParam.SearchTagName", "type": "name"},
+          {"name": "FutakuchiAdultAIParameter.AttackParam", "type": "FutakuchiAdultAttackBaseParameter"},
+          {"name": "FutakuchiAdultAIParameter.bCreateIcicle", "type": "bool"},
+          {"name": "FutakuchiAdultAIParameter.EscapeSecMin", "type": "f32"},
+          {"name": "FutakuchiAdultAIParameter.EscapeSecMax", "type": "f32"},
+          {"name": "FutakuchiAdultAIParameter.VacuumHalfHeight", "type": "f32", "gate": ">0x202303159", "fill": "futakuchi_vacuum_half_height", "derived": true},
+          {"name": "TekiAIParameter.SearchAreaCaution", "type": "Sphere"},
+          {"name": "TekiAIParameter.AIWanderParameter.RatioWaitToWander", "type": "f32"}
+        ],
+        [
+          {"name": "FutakuchiAdultAIParameter.AttackArea", "type": "Sphere"},
+          {"name": "FutakuchiAdultAIParameter.bSplineType", "type": "bool"},
+          {"name": "FutakuchiAdultAIParameter.SplineParam.AttackParam", "type": "FutakuchiAdultAttackBaseParameter"},
+          {"name": "FutakuchiAdultAIParameter.SplineParam.SearchTagName", "type": "name"},
+          {"name": "FutakuchiAdultAIParameter.AttackParam", "type": "FutakuchiAdultAttackBaseParameter"},
+          {"name": "FutakuchiAdultAIParameter.bCreateIcicle", "type": "bool"},
+          {"name": "FutakuchiAdultAIParameter.EscapeSecMin", "type": "f32"},
+          {"name": "FutakuchiAdultAIParameter.EscapeSecMax", "type": "f32"},
+          {"name": "TekiAIParameter.SearchAreaCaution", "type": "Sphere"},
+          {"name": "TekiAIParameter.AIWanderParameter.RatioWaitToWander", "type": "f32"}
+        ]
+      ]
+    },
+    {
+      "class": "NumaSuitoriAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TekiAIParameter.SearchAreaRest", "type": "Sphere"},
+        {"name": "NumaSuitoriAIParameter.bFixLocation", "type": "bool"}
+      ]
+    },
+    {
+      "class": "BigKingChappyAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "BigKingChappyAIParameter.BigJumpParameter.bSinkFloor", "type": "bool"},
+        {"name": "BigKingChappyAIParameter.BigJumpParameter.bWithFallRock", "type": "bool", "gate": ">0x202204119"},
+        {"name": "BigKingChappyAIParameter.BigJumpParameter.FallRockParameter.bSinkFloor", "type": "bool"}
+      ]
+    },
+    {
+      "class": "DemejakoAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "DemejakoAIParameter.BurrowSearchAreaLength", "type": "f32"},
+        {"name": "DemejakoAIParameter.bBurrowKill", "type": "bool"},
+        {"name": "DemejakoAIParameter.BurrowSearchTagName", "type": "name"},
+        {"name": "DemejakoAIParameter.bEnableSoftEdge", "type": "bool", "gate": ">0x202205199"}
+      ]
+    },
+    {
+      "class": "PanModokiBaseAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "PanModokiBaseAIParameter.RouteTag", "type": "name"},
+        {"name": "PanModokiBaseAIParameter.HideAreaTag", "type": "name"}
+      ]
+    },
+    {
+      "class": "YamashinjuAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "YamashinjuAIParameter.DropPearlScale", "type": "f32"},
+        {"name": "YamashinjuAIParameter.SpawnPearlInfo", "type": "Spawn"},
+        {"name": "YamashinjuAIParameter.bNoTargetDownShell", "type": "bool", "gate": ">0x202301209"}
+      ]
+    },
+    {
+      "class": "HanachirashiAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "HanachirashiAIParameter.bWayCheckToTarget", "type": "bool", "gate": ">0x20210930a"},
+        {"name": "HanachirashiAIParameter.WayCheckStartHeightOffset", "type": "f32", "gate": ">0x202206289"}
+      ]
+    },
+    {
+      "class": "PatrollerAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "PatrollerAIParameter.SearchTagName", "type": "name"},
+        {"name": "PatrollerAIParameter.GiveupDistance", "type": "f32", "gate": ">0x202203049"}
+      ]
+    },
+    {
+      "class": "BossInu2AIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "state_flag_0", "type": "bool", "derived": true, "runtime_default": 1},
+        {"name": "state_flag_1", "type": "bool", "derived": true, "runtime_default": 1},
+        {"name": "state_flag_2", "type": "bool", "derived": true, "runtime_default": 1},
+        {"name": "state_flag_3", "type": "bool", "derived": true, "runtime_default": 1},
+        {"name": "phase", "type": "u8", "derived": true, "runtime_default": 1},
+        {"name": "prev_phase", "type": "u8", "gate": ">0x202301259", "derived": true, "runtime_default": 1}
+      ]
+    },
+    {
+      "class": "ChaserAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "state_flag", "type": "bool", "derived": true},
+        {"name": "legacy_day", "type": "i32", "gate": "<0x20220901b", "derived": true},
+        {"name": "state_day", "type": "i32", "derived": true},
+        {"name": "state_life", "type": "f32", "derived": true, "runtime_default": "0x45dac000"},
+        {"name": "state_day_2", "type": "i32", "gate": ">0x20220901a", "derived": true}
+      ]
+    },
+    {
+      "class": "DokuNamekoAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "spawn_flags", "type": "BoolArray", "derived": true}
+      ]
+    },
+    {
+      "class": "YukimushiAIComponent",
+      "slot": "AI.Static",
+      "base": "inherit",
+      "fields": [
+        {"name": "TekiAIParameter.SearchAreaGoToHome", "type": "Sphere"}
+      ]
+    },
+    {
+      "class": "YukimushiAIComponent",
+      "slot": "AI.Dynamic",
+      "base": "inherit",
+      "fields": [
+        {"name": "bSnow", "type": "bool", "gate": ">0x20220712a", "derived": true}
       ]
     }
   ]

@@ -1972,13 +1972,12 @@ static void ShapeFillers()
             CHECK(Encode(Slot::AIStatic, Trampoline, Back, RowVersion, Again, Error) && Again == Bytes);
         }
     }
-    // Nothing else holds these blobs back: each is written for a new placement. (Door and Route are held back here
-    // until switch-variant TriggerDoor and spline/hide-area RouteSpline layouts land.)
+    // Nothing else holds these blobs back: each is written for a new placement.
     CHECK(Writable(Slot::AIStatic, Floor, Floor.ComponentChain));
     CHECK(Writable(Slot::AIStatic, Push, Push.ComponentChain));
-    CHECK(!Writable(Slot::AIStatic, Door, Door.ComponentChain));
+    CHECK(Writable(Slot::AIStatic, Door, Door.ComponentChain));
     CHECK(Writable(Slot::AIDynamic, Crab, Crab.ComponentChain));
-    CHECK(!Writable(Slot::ActorStatic, Route, Route.ActorChain));
+    CHECK(Writable(Slot::ActorStatic, Route, Route.ActorChain));
     CHECK(Writable(Slot::ActorStatic, Pit, Pit.ActorChain));
     CHECK(Writable(Slot::PortalTriggerStatic, Placed, {"PortalTriggerComponent", "CarrotTriggerComponent"}));
     CHECK(Writable(Slot::NarrowSpaceBoxTriggerStatic, Placed, {"NarrowSpaceTriggerComponent", "CarrotTriggerComponent"}));
@@ -1995,6 +1994,216 @@ static void ShapeFillers()
     CHECK(!FieldOf(Slot::NarrowSpaceBoxTriggerStatic, Placed, "SplineComponent.SplinePoints", Got, 1));
 }
 
+static void FullCoverageLayouts()
+{
+    std::vector<std::uint8_t> Bytes, Again;
+    std::string Error;
+    Blob B, Back;
+    auto RoundTrip = [&](Slot S, const Context& C, std::uint64_t V, int Variant = 0)
+    {
+        CHECK(Fresh(S, C, V, B, Variant));
+        CHECK(Encode(S, C, B, V, Bytes, Error));
+        CHECK(Decode(S, C, Bytes, V, Back, Error) && Back.Exact());
+        CHECK(Encode(S, C, Back, V, Again, Error) && Again == Bytes);
+        Blob Back2;
+        CHECK(Decode(S, C, Again, V, Back2, Error) && Back2.Exact() && Lines(Back2) == Lines(Back));
+    };
+
+    // New component-filled gimmicks: Circulator, Wasurenagusa, MoveAssist, OoAshibaKinoko are all Writable.
+    {
+        Context Circ;
+        Circ.ComponentChain = {"CirculatorAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        Circ.ComponentClasses = {"NavLinkComponent"};
+        CHECK(Writable(Slot::AIStatic, Circ, Circ.ComponentChain));
+        CHECK(Writable(Slot::AIDynamic, Circ, Circ.ComponentChain));
+        Field F;
+        CHECK(FieldOf(Slot::AIStatic, Circ, "NavLinkComponent.Links[0].Right", F, 0) &&
+            F.Fill == "nav_link_first_right" && F.FillClass == "NavLinkComponent");
+        CHECK(!FieldOf(Slot::AIStatic, Circ, "NavLinkComponent.Links[0].Right", F, 1));
+        RoundTrip(Slot::AIStatic, Circ, RowVersion);
+        RoundTrip(Slot::AIDynamic, Circ, RowVersion);
+    }
+    // Verified runtime defaults for newly added AI.Dynamic derived fields (1.1.1 NSO + 1.1.1/2.0.0 shipped rows).
+    {
+        Field F;
+        Context Sticky;
+        Sticky.ComponentChain = {"StickyFloorAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        CHECK(FieldOf(Slot::AIDynamic, Sticky, "runtime_0x3c", F) && F.RuntimeDefault == UINT64_C(0xffffffff));
+        CHECK(FieldOf(Slot::AIDynamic, Sticky, "runtime_0x40", F) && F.RuntimeDefault == UINT64_C(0xffffffff));
+
+        Context Tanebi;
+        Tanebi.ComponentChain = {"TanebiStationAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        CHECK(FieldOf(Slot::AIDynamic, Tanebi, "runtime_0x28", F, 0) && F.RuntimeDefault == UINT64_C(0xffffffff));
+        CHECK(FieldOf(Slot::AIDynamic, Tanebi, "runtime_0x28", F, 1) && F.RuntimeDefault == UINT64_C(0xffffffff));
+        CHECK(FieldOf(Slot::AIDynamic, Tanebi, "Trigger_Hot", F, 0) && F.FillClass == "BoxComponent" &&
+            F.FillTag == "Trigger" && F.FillName.empty());
+
+        Context Ame;
+        Ame.ComponentChain = {"AmeBozuAIComponent", "TekiAIComponent", "CarrotAIComponent"};
+        CHECK(FieldOf(Slot::AIDynamic, Ame, "state_life", F) && F.RuntimeDefault == UINT64_C(0x44e10000));
+
+        Context Chaser;
+        Chaser.ComponentChain = {"ChaserAIComponent", "TekiAIComponent", "CarrotAIComponent"};
+        CHECK(FieldOf(Slot::AIDynamic, Chaser, "state_life", F) && F.RuntimeDefault == UINT64_C(0x45dac000));
+
+        Context Inu;
+        Inu.ComponentChain = {"BossInu2AIComponent", "TekiAIComponent", "CarrotAIComponent"};
+        for (const char* Name : {"state_flag_0", "state_flag_1", "state_flag_2", "state_flag_3", "phase", "prev_phase"})
+            CHECK(FieldOf(Slot::AIDynamic, Inu, Name, F) && F.RuntimeDefault == 1);
+    }
+    {
+        Context Was;
+        Was.ComponentChain = {"WasurenagusaAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        Was.ComponentClasses = {"ArrowComponent"};
+        CHECK(Writable(Slot::AIStatic, Was, Was.ComponentChain));
+        CHECK(Writable(Slot::AIDynamic, Was, Was.ComponentChain));
+        Field F;
+        CHECK(FieldOf(Slot::AIStatic, Was, "Arrow.WorldTransform", F) && F.Fill == "world_transform" &&
+            F.FillClass == "ArrowComponent");
+        RoundTrip(Slot::AIStatic, Was, RowVersion);
+        RoundTrip(Slot::AIDynamic, Was, RowVersion);
+    }
+    {
+        Context Assist;
+        Assist.ComponentChain = {"MoveAssistAIComponent", "CarrotAIComponent"};
+        Assist.ComponentClasses = {"ArrowComponent"};
+        CHECK(Writable(Slot::AIStatic, Assist, Assist.ComponentChain));
+        Field F;
+        CHECK(FieldOf(Slot::AIStatic, Assist, "Arrow.RelativeRotation", F) && F.Fill == "relative_rotation" &&
+            F.FillClass == "ArrowComponent");
+        RoundTrip(Slot::AIStatic, Assist, RowVersion);
+    }
+    {
+        Context Kinoko;
+        Kinoko.ComponentChain = {"OoAshibaKinokoAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        CHECK(Writable(Slot::AIStatic, Kinoko, Kinoko.ComponentChain));
+        CHECK(Writable(Slot::AIDynamic, Kinoko, Kinoko.ComponentChain));
+        Field P0, P1, Break;
+        CHECK(FieldOf(Slot::AIStatic, Kinoko, "primitive_loc_0", P0) && P0.Fill == "oo_ashiba_kinoko_head_location" &&
+            P0.FillTag == "NavBox");
+        CHECK(FieldOf(Slot::AIStatic, Kinoko, "primitive_loc_1", P1) && P1.Fill == "oo_ashiba_kinoko_head_location" &&
+            P1.FillTag == "Col_AF_Head");
+        CHECK(FieldOf(Slot::AIStatic, Kinoko, "SM_Tsubo_Break.WorldTransform", Break) &&
+            Break.Fill == "world_transform" && Break.FillTag == "SMTsuboBreak");
+        RoundTrip(Slot::AIStatic, Kinoko, RowVersion);
+        RoundTrip(Slot::AIDynamic, Kinoko, RowVersion);
+    }
+    // PressFloor: AI.Static is Writable; AI.Dynamic carries baked HMC heights/normals (FromActor -> refused for new).
+    {
+        Context Press;
+        Press.ComponentChain = {"PressFloorAIComponent", "ObjectAIComponent", "CarrotAIComponent"};
+        CHECK(Writable(Slot::AIStatic, Press, Press.ComponentChain));
+        CHECK(!Writable(Slot::AIDynamic, Press, Press.ComponentChain));
+        RoundTrip(Slot::AIStatic, Press, RowVersion);
+        RoundTrip(Slot::AIDynamic, Press, RowVersion);
+    }
+    // GenericPoolActor, DokuNamekoSplineComponent, PanModokiHideAreaComponent, PopPlace.Static.
+    {
+        Context Pool;
+        Pool.ActorChain = {"GenericPoolActor", "GActor"};
+        CHECK(Writable(Slot::ActorStatic, Pool, Pool.ActorChain));
+        CHECK(Fresh(Slot::ActorStatic, Pool, RowVersion, B));
+        const Type* Arr = FieldType(Slot::ActorStatic, Pool, "GenericPoolActor.PoolParams");
+        CHECK(Arr && Arr->Item);
+        if (Arr && Arr->Item)
+        {
+            Value Item = EmptyOf(*Arr->Item, RowVersion);
+            *Item.Find("SpawnActor") = NameFromUtf8("/Game/Test/GBubble.GBubble_C");
+            Item.Find("PoolType")->Bits = 29;
+            Item.Find("PoolNum")->Bits = 12;
+            Path(B, "GenericPoolActor.PoolParams")->Items.push_back(Item);
+        }
+        CHECK(Encode(Slot::ActorStatic, Pool, B, RowVersion, Bytes, Error));
+        CHECK(Decode(Slot::ActorStatic, Pool, Bytes, RowVersion, Back, Error) && Back.Exact() && Lines(Back) == Lines(B));
+    }
+    {
+        Context DokuSpline;
+        DokuSpline.ActorChain = {"RouteSplineActor", "GActor"};
+        DokuSpline.ComponentClasses = {"DokuNamekoSplineComponent", "RouteSplineComponent", "SplineComponent"};
+        CHECK(Writable(Slot::ActorStatic, DokuSpline, DokuSpline.ActorChain));
+        RoundTrip(Slot::ActorStatic, DokuSpline, RowVersion);
+
+        Context PanHide;
+        PanHide.ActorChain = {"RouteSplineActor", "GActor"};
+        PanHide.ComponentClasses = {"PanModokiHideAreaComponent", "RouteSplineComponent", "SplineComponent"};
+        CHECK(!Writable(Slot::ActorStatic, PanHide, PanHide.ActorChain));
+        CHECK(Fresh(Slot::ActorStatic, PanHide, RowVersion, B));
+        const Type* HArr = FieldType(Slot::ActorStatic, PanHide, "PanModokiHideAreaComponent.HideAreaList");
+        CHECK(HArr && HArr->Item);
+        if (HArr && HArr->Item)
+        {
+            Value Item = EmptyOf(*HArr->Item, RowVersion);
+            Item.Find("Key")->Bits = 1;
+            Item.Find("bExcavation")->Bits = 1;
+            *Item.Find("ExcavationMaterialParam.MI") = NameFromUtf8("/Game/Soil.Soil");
+            *Item.Find("ExcavationMaterialParam.COL_MI") = NameFromUtf8("/Game/Col.Col");
+            Value Tag;
+            Tag.Is = Kind::I32;
+            Tag.Bits = 0x80400002u;
+            Item.Find("ExcavationMaterialParam.TerrainTagContainer")->Items.push_back(Tag);
+            Path(B, "PanModokiHideAreaComponent.HideAreaList")->Items.push_back(Item);
+        }
+        CHECK(Encode(Slot::ActorStatic, PanHide, B, RowVersion, Bytes, Error));
+        CHECK(Decode(Slot::ActorStatic, PanHide, Bytes, RowVersion, Back, Error) && Back.Exact() && Lines(Back) == Lines(B));
+    }
+    {
+        Context Pop;
+        Pop.OwnerChains[Slot::PopPlaceStatic] = {"PopPlaceComponent", "CarrotActorComponent"};
+        CHECK(Writable(Slot::PopPlaceStatic, Pop, Pop.OwnerChains[Slot::PopPlaceStatic]));
+        for (const std::uint64_t V : {UINT64_C(0x202303179), UINT64_C(0x20230317a), RowVersion})
+        {
+            CHECK(Fresh(Slot::PopPlaceStatic, Pop, V, B));
+            CHECK(bool(Path(B, "DropParameter.bEnableFreezeBothDrop")) == (V > UINT64_C(0x202303179)));
+            Path(B, "OtakaraAIParameter.bUseCrushDDB")->Bits = 1;
+            Path(B, "OtakaraAIParameter.CrushDDBPoint")->Words[2] = Value::FloatBits(42.f);
+            CHECK(Encode(Slot::PopPlaceStatic, Pop, B, V, Bytes, Error));
+            CHECK(Decode(Slot::PopPlaceStatic, Pop, Bytes, V, Back, Error) && Back.Exact() && Lines(Back) == Lines(B));
+        }
+    }
+    // FutakuchiAdultAIComponent: Variant 0 carries VacuumHalfHeight (FutakuchiAdult), Variant 1 omits it (Yuki).
+    {
+        Context Futa;
+        Futa.ComponentChain = {"FutakuchiAdultAIComponent", "TekiAIComponent", "CarrotAIComponent"};
+        CHECK(Writable(Slot::AIStatic, Futa, Futa.ComponentChain));
+        Field Vac;
+        CHECK(FieldOf(Slot::AIStatic, Futa, "FutakuchiAdultAIParameter.VacuumHalfHeight", Vac, 0) &&
+            Vac.Fill == "futakuchi_vacuum_half_height");
+        CHECK(!FieldOf(Slot::AIStatic, Futa, "FutakuchiAdultAIParameter.VacuumHalfHeight", Vac, 1));
+        RoundTrip(Slot::AIStatic, Futa, RowVersion, 0);
+        RoundTrip(Slot::AIStatic, Futa, RowVersion, 1);
+    }
+    // Representative Batch 3 enemy/boss chains & dynamic states.
+    const std::vector<std::pair<Slot, std::vector<std::string>>> Enemies = {
+        {Slot::AIStatic, {"HageDamagumoAIComponent", "DamagumoBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"DamagumoCannonAIComponent", "DamagumoBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"DiscoDamagumoAIComponent", "DamagumoBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"AmeBozuAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"AmeBozuAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"DodoroEggAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"DodoroEggAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"BigChappyAIComponent", "ChappyBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"BigChappyAIComponent", "ChappyBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"BigKingChappyAIComponent", "KingChappyBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"PanModokiAIComponent", "PanModokiBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"YamashinjuAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"YukimushiAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"YukimushiAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"BossInu2AIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"ChaserAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIDynamic, {"DokuNamekoAIComponent", "BokeNamekoAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"SaraiAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"FireChappyAIComponent", "AttributeChappyAIComponent", "ChappyBaseAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+        {Slot::AIStatic, {"NumaSuitoriAIComponent", "TekiAIComponent", "CarrotAIComponent"}},
+    };
+    for (const auto& Entry : Enemies)
+    {
+        Context C;
+        C.ComponentChain = Entry.second;
+        CHECK(Writable(Entry.first, C, C.ComponentChain));
+        RoundTrip(Entry.first, C, RowVersion);
+    }
+}
+
 int main(int Count, char** Args)
 {
     if (Count == 4 && std::string(Args[1]) == "--layouts")
@@ -2007,6 +2216,7 @@ int main(int Count, char** Args)
     SpawnersAndTriggers();
     ShapeFillers();
     ComponentsOfTheActor();
+    FullCoverageLayouts();
     if (Failures)
     {
         std::cout << Failures << " failures\n";

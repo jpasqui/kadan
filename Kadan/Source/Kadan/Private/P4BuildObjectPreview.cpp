@@ -4,14 +4,21 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4MapKitCore/build_wall.h"
 #include "P4MapKitCore/geyser_link.h"
+#include "P4MapKitCore/placeable_preview.h"
 #include "AI/Navigation/NavLinkDefinition.h"
 #include "AI/NavigationSystemBase.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SplineComponent.h"
+#include "Components/SplineMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Curves/CurveFloat.h"
 #include "Curves/CurveVector.h"
 #include "Editor.h"
 #include "EditorUndoClient.h"
+#include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
@@ -27,6 +34,7 @@ namespace
 {
 namespace B = P4MapKit::BuildWall;
 namespace G = P4MapKit::Geyser;
+namespace PP = P4MapKit::PlaceablePreview;
 
 // What the map holds of a component of the wall the preview moves or stretches.
 struct FOwn
@@ -42,6 +50,8 @@ struct FBuildPreview
     TMap<FName, FOwn> Own;
     // By child actor component name: the first link of a wall's or a geyser's link proxy as the map has it.
     TMap<FName, FNavigationLink> OwnLinks;
+    // By NavLinkComponent name: the first link of a bridge's NavLinkForAdjust before bEnableAdjustNavLinkPos adjusts it.
+    TMap<FName, FNavigationLink> OwnNavLinks;
     TArray<TWeakObjectPtr<UStaticMeshComponent>> Pieces;
     TMap<TWeakObjectPtr<USceneComponent>, bool> Visibility;
     TWeakObjectPtr<UStaticMeshComponent> ReplacedMeshComponent;
@@ -76,24 +86,40 @@ private:
 };
 TUniquePtr<FBuildPreviewUndo> Undo;
 
-bool DerivesNative(const UClass* Class, const TCHAR* Name)
+bool DerivesNative(const UClass* Class, FName Name)
 {
     for (; Class; Class = Class->GetSuperClass())
-        if (Class->HasAnyClassFlags(CLASS_Native) && Class->GetName() == Name)
+        if (Class->HasAnyClassFlags(CLASS_Native) && Class->GetFName() == Name)
             return true;
     return false;
+}
+
+bool DerivesNative(const UClass* Class, const TCHAR* Name)
+{
+    return DerivesNative(Class, FName(Name));
+}
+
+TMap<TWeakObjectPtr<const UClass>, bool>& PreviewClassCache()
+{
+    static TMap<TWeakObjectPtr<const UClass>, bool> Held;
+    return Held;
 }
 
 UActorComponent* BuildAI(const AActor* Actor)
 {
     if (!Actor)
         return nullptr;
+    static const FName Names[] = {
+        FName(TEXT("BuildWallFlexibleAIComponent")),
+        FName(TEXT("BridgeFlexibleAIComponent")),
+        FName(TEXT("ValveAIComponent")),
+        FName(TEXT("PieceStationAIComponent")),
+    };
     for (UActorComponent* Component : Actor->GetComponents())
-        if (Component && (DerivesNative(Component->GetClass(), TEXT("BuildWallFlexibleAIComponent")) ||
-            DerivesNative(Component->GetClass(), TEXT("BridgeFlexibleAIComponent")) ||
-            DerivesNative(Component->GetClass(), TEXT("ValveAIComponent")) ||
-            DerivesNative(Component->GetClass(), TEXT("PieceStationAIComponent"))))
-            return Component;
+        if (Component)
+            for (const FName& Name : Names)
+                if (DerivesNative(Component->GetClass(), Name))
+                    return Component;
     return nullptr;
 }
 
@@ -102,16 +128,58 @@ UActorComponent* GeyserAI(const AActor* Actor)
 {
     if (!Actor)
         return nullptr;
+    static const FName GeyserName(TEXT("GeyserAIComponent"));
     for (UActorComponent* Component : Actor->GetComponents())
-        if (Component && DerivesNative(Component->GetClass(), TEXT("GeyserAIComponent")))
+        if (Component && DerivesNative(Component->GetClass(), GeyserName))
             return Component;
     return nullptr;
 }
 
 UActorComponent* PreviewAI(const AActor* Actor)
 {
-    UActorComponent* AI = BuildAI(Actor);
-    return AI ? AI : GeyserAI(Actor);
+    if (UActorComponent* AI = BuildAI(Actor))
+        return AI;
+    if (UActorComponent* AI = GeyserAI(Actor))
+        return AI;
+    if (!Actor)
+        return nullptr;
+    static const FName ExtraAIs[] = {
+        FName(TEXT("SlopeBothAIComponent")),
+        FName(TEXT("BranchAIComponent")),
+        FName(TEXT("CirculatorAIComponent")),
+        FName(TEXT("FenceFallAIComponent")),
+        FName(TEXT("HandleBoardAIComponent")),
+        FName(TEXT("PullNekkoAIComponent")),
+        FName(TEXT("WaterBoxNavAIComponent")),
+        FName(TEXT("ConveyorNavAIComponent")),
+        FName(TEXT("MoveFloorAIComponent")),
+        FName(TEXT("StringAIComponent")),
+        FName(TEXT("OoAshibaKinokoAIComponent")),
+    };
+    for (UActorComponent* Component : Actor->GetComponents())
+        if (Component)
+            for (const FName& Name : ExtraAIs)
+                if (DerivesNative(Component->GetClass(), Name))
+                    return Component;
+    return nullptr;
+}
+
+bool HasPreview(const AActor* Actor)
+{
+    if (!Actor)
+        return false;
+    const UClass* Class = Actor->GetClass();
+    if (const bool* Cached = PreviewClassCache().Find(Class))
+        return *Cached;
+    static const FName XBoxName(TEXT("XBoxActor"));
+    static const FName YBoxName(TEXT("YBoxActor"));
+    static const FName ZiplineName(TEXT("ZiplineActor"));
+    const bool bMatches = PreviewAI(Actor) != nullptr || DerivesNative(Class, XBoxName) ||
+        DerivesNative(Class, YBoxName) || DerivesNative(Class, ZiplineName);
+    // Only cache negative answers when the actor is fully initialized (has components or derives a native actor).
+    if (bMatches || Actor->GetComponents().Num() > 0)
+        PreviewClassCache().Add(Class, bMatches);
+    return bMatches;
 }
 
 int32 Int(const UObject* Object, const TCHAR* Name, int32 Default = 0)
@@ -124,6 +192,55 @@ float Float(const UObject* Object, const TCHAR* Name)
 {
     const FFloatProperty* Property = FindFProperty<FFloatProperty>(Object->GetClass(), Name);
     return Property ? Property->GetPropertyValue_InContainer(Object) : 0.f;
+}
+
+bool Bool(const UObject* Object, const TCHAR* Name)
+{
+    const FBoolProperty* Property = FindFProperty<FBoolProperty>(Object->GetClass(), Name);
+    return Property && Property->GetPropertyValue_InContainer(Object);
+}
+
+FVector Vec(const UObject* Object, const TCHAR* Name)
+{
+    const FStructProperty* Property = FindFProperty<FStructProperty>(Object->GetClass(), Name);
+    if (!Property || Property->Struct != TBaseStructure<FVector>::Get())
+        return FVector::ZeroVector;
+    return *Property->ContainerPtrToValuePtr<FVector>(Object);
+}
+
+const void* StructField(const UObject* Object, const TCHAR* Name, const UScriptStruct*& OutStruct)
+{
+    OutStruct = nullptr;
+    const FStructProperty* Property = Object ? FindFProperty<FStructProperty>(Object->GetClass(), Name) : nullptr;
+    if (!Property || !Property->Struct)
+        return nullptr;
+    OutStruct = Property->Struct;
+    return Property->ContainerPtrToValuePtr<void>(Object);
+}
+
+float StructFloat(const UScriptStruct* Struct, const void* Data, const TCHAR* Name)
+{
+    const FFloatProperty* Property = Struct && Data ? FindFProperty<FFloatProperty>(Struct, Name) : nullptr;
+    return Property ? Property->GetPropertyValue_InContainer(Data) : 0.f;
+}
+
+bool StructBool(const UScriptStruct* Struct, const void* Data, const TCHAR* Name)
+{
+    const FBoolProperty* Property = Struct && Data ? FindFProperty<FBoolProperty>(Struct, Name) : nullptr;
+    return Property && Property->GetPropertyValue_InContainer(Data);
+}
+
+FVector StructVec(const UScriptStruct* Struct, const void* Data, const TCHAR* Name)
+{
+    const FStructProperty* Property = Struct && Data ? FindFProperty<FStructProperty>(Struct, Name) : nullptr;
+    if (!Property || Property->Struct != TBaseStructure<FVector>::Get())
+        return FVector::ZeroVector;
+    return *Property->ContainerPtrToValuePtr<FVector>(Data);
+}
+
+PP::Vec3 ToVec3(const FVector& V)
+{
+    return {V.X, V.Y, V.Z};
 }
 
 bool Tagged(const UActorComponent* Component, const TCHAR* Tag)
@@ -198,6 +315,46 @@ void LinkChanged(AActor* Proxy)
     FNavigationSystem::UpdateActorData(*Proxy);
 }
 
+bool ApplyProxyLink(UChildActorComponent* Child, FBuildPreview& State, const PP::ProxyLinkSpec& Spec)
+{
+    AActor* Proxy = nullptr;
+    FNavigationLink* Found = ProxyLink(Child, Proxy);
+    if (!Found)
+        return false;
+    if (!State.OwnLinks.Contains(Child->GetFName()))
+        State.OwnLinks.Add(Child->GetFName(), *Found);
+    const FVector From(Spec.Left.X, Spec.Left.Y, Spec.Left.Z);
+    const FVector To(Spec.Right.X, Spec.Right.Y, Spec.Right.Z);
+    const ENavLinkDirection::Type Dir = static_cast<ENavLinkDirection::Type>(Spec.Dir);
+    const FString AreaPath = (PP::NavAreaIsEngine(Spec.Area) ? FString(TEXT("/Script/NavigationSystem."))
+                                                             : FString(TEXT(P4_GAME_SCRIPT_PACKAGE "."))) +
+        UTF8_TO_TCHAR(PP::NavAreaClassName(Spec.Area));
+    UClass* Area = FindObject<UClass>(nullptr, *AreaPath);
+    FNavigationLink& Link = *Found;
+    const bool bSame = Link.Left.Equals(From, 0.001f) && Link.Right.Equals(To, 0.001f) && Link.Direction == Dir &&
+        Link.bUseSnapHeight == Spec.UseSnapHeight && (!Area || Link.GetAreaClass() == Area);
+    if (bSame)
+        return true;
+    Link.Left = From;
+    Link.Right = To;
+    Link.Direction = Dir;
+    Link.bUseSnapHeight = Spec.UseSnapHeight;
+    if (Area && Area->IsChildOf(UNavArea::StaticClass()))
+        Link.SetAreaClass(Area);
+    LinkChanged(Proxy);
+    return true;
+}
+
+bool SetAllProxyLinks(AActor* Actor, FBuildPreview& State, const PP::ProxyLinkSpec& Spec)
+{
+    bool bAny = false;
+    TInlineComponentArray<UChildActorComponent*> Children(Actor);
+    for (UChildActorComponent* Child : Children)
+        if (ApplyProxyLink(Child, State, Spec))
+            bAny = true;
+    return bAny;
+}
+
 // The map's own values again, and no pieces of the preview's.
 void Restore(AActor* Wall, FBuildPreview& State)
 {
@@ -214,6 +371,20 @@ void Restore(AActor* Wall, FBuildPreview& State)
                 continue;
             *Link = *Own;
             LinkChanged(Proxy);
+        }
+    }
+    if (State.OwnNavLinks.Num())
+    {
+        TInlineComponentArray<UNavLinkComponent*> NavLinks(Wall);
+        for (UNavLinkComponent* NavLink : NavLinks)
+        {
+            const FNavigationLink* Own = NavLink && NavLink->Links.Num() >= 1
+                ? State.OwnNavLinks.Find(NavLink->GetFName())
+                : nullptr;
+            if (!Own)
+                continue;
+            NavLink->Links[0] = *Own;
+            Moved(NavLink);
         }
     }
     TInlineComponentArray<USceneComponent*> Parts(Wall);
@@ -394,6 +565,40 @@ bool ShowBridge(AActor* Bridge, UActorComponent* AI, FBuildPreview& State)
     Parent->SetRelativeRotation(FRotator(0.f, 0.f, -Tilt));
     Moved(Parent);
     MoveBridgeEnd(Bridge, State, Parts, Count);
+    // BridgeFlexibleAIComponent::UpdateNavLink (1.1.1, 0x01804920): when bEnableAdjustNavLinkPos is set, updates
+    // NavLinkForAdjust->Links[0].Right to NavBoxTo's relative location + (0, 120, 0), then copies Links[0] to each
+    // child CarrotNavLinkProxy.
+    if (UNavLinkComponent* NavLink = Bridge->FindComponentByClass<UNavLinkComponent>())
+        if (NavLink->Links.Num() >= 1)
+        {
+            FVector NavBoxLoc = FVector::ZeroVector;
+            bool bHasNavBox = false;
+            for (USceneComponent* Part : Parts)
+                if (auto* Box = Cast<UBoxComponent>(Part))
+                    if (Tagged(Box, TEXT("NavBoxTo")))
+                    {
+                        NavBoxLoc = Box->GetRelativeLocation();
+                        bHasNavBox = true;
+                        break;
+                    }
+            const bool bAdjust = Bool(AI, TEXT("bEnableAdjustNavLinkPos")) && bHasNavBox;
+            const FNavigationLink* OwnLink = State.OwnNavLinks.Find(NavLink->GetFName());
+            const FNavigationLink BaseLink = OwnLink ? *OwnLink : NavLink->Links[0];
+            const PP::ProxyLinkSpec Spec = PP::BridgeFlexibleLink(
+                ToVec3(BaseLink.Left), ToVec3(BaseLink.Right), bAdjust, ToVec3(NavBoxLoc));
+            if (bAdjust)
+            {
+                if (!OwnLink)
+                    State.OwnNavLinks.Add(NavLink->GetFName(), BaseLink);
+                const FVector AdjustedRight(Spec.Right.X, Spec.Right.Y, Spec.Right.Z);
+                if (!NavLink->Links[0].Right.Equals(AdjustedRight, 0.001f))
+                {
+                    NavLink->Links[0].Right = AdjustedRight;
+                    Moved(NavLink);
+                }
+            }
+            SetAllProxyLinks(Bridge, State, Spec);
+        }
     return true;
 }
 
@@ -614,27 +819,330 @@ void ShowWall(AActor* Wall, UActorComponent* AI, FBuildPreview& State)
     PlaceClimbLinks(Wall, AI, Need, State);
 }
 
+bool ShowSlopeBoth(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    return SetAllProxyLinks(Actor, State, PP::SlopeBothLink(ToVec3(Vec(AI, TEXT("NavLinkOffset")))));
+}
+
+bool ShowBranch(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    const UScriptStruct* Struct = nullptr;
+    const void* Param = StructField(AI, TEXT("BranchAIParameter"), Struct);
+    if (!Param)
+        return false;
+    return SetAllProxyLinks(Actor, State, PP::BranchLink(ToVec3(StructVec(Struct, Param, TEXT("NavLinkRightOffset")))));
+}
+
+bool ShowCirculator(AActor* Actor, FBuildPreview& State)
+{
+    const UNavLinkComponent* NavLink = Actor->FindComponentByClass<UNavLinkComponent>();
+    const bool bHasLink = NavLink && NavLink->Links.Num() >= 1;
+    return SetAllProxyLinks(
+        Actor, State, PP::CirculatorLink(bHasLink, bHasLink ? ToVec3(NavLink->Links[0].Right) : PP::Vec3{}));
+}
+
+bool ShowFenceFall(AActor* Actor, FBuildPreview& State)
+{
+    const UNavLinkComponent* NavLink = Actor->FindComponentByClass<UNavLinkComponent>();
+    if (!NavLink || NavLink->Links.Num() < 1)
+        return false;
+    const FNavigationLink& Src = NavLink->Links[0];
+    return SetAllProxyLinks(Actor, State,
+        PP::FenceFallLink(ToVec3(Src.Left), ToVec3(Src.Right),
+            static_cast<PP::Direction>(uint8(Src.Direction.GetValue())), Src.bUseSnapHeight));
+}
+
+bool ShowCopiedOffLink(AActor* Actor, FBuildPreview& State)
+{
+    const UNavLinkComponent* NavLink = Actor->FindComponentByClass<UNavLinkComponent>();
+    if (!NavLink || NavLink->Links.Num() < 1)
+        return false;
+    const FNavigationLink& Src = NavLink->Links[0];
+    return SetAllProxyLinks(Actor, State, PP::CopiedOffLink(ToVec3(Src.Left), ToVec3(Src.Right)));
+}
+
+bool ShowWaterBoxNav(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    return SetAllProxyLinks(
+        Actor, State, PP::WaterBoxNavLink(ToVec3(Vec(AI, TEXT("RightOffset"))), Bool(AI, TEXT("bUseHappyOnly"))));
+}
+
+bool ShowConveyorNav(AActor* Actor, FBuildPreview& State)
+{
+    const UNavLinkComponent* LinkA = nullptr;
+    const UNavLinkComponent* LinkB = nullptr;
+    TInlineComponentArray<UNavLinkComponent*> NavLinks(Actor);
+    for (const UNavLinkComponent* NavLink : NavLinks)
+    {
+        if (Tagged(NavLink, TEXT("NavLinkA")))
+            LinkA = NavLink;
+        else if (Tagged(NavLink, TEXT("NavLinkB")))
+            LinkB = NavLink;
+    }
+    bool bAny = false;
+    TInlineComponentArray<UChildActorComponent*> Children(Actor);
+    for (UChildActorComponent* Child : Children)
+    {
+        const UNavLinkComponent* Src = Tagged(Child, TEXT("NavLinkProxyA"))
+            ? LinkA
+            : (Tagged(Child, TEXT("NavLinkProxyB")) ? LinkB : nullptr);
+        const bool bHasLink = Src && Src->Links.Num() >= 1;
+        const PP::Vec3 Left = bHasLink ? ToVec3(Src->Links[0].Left) : PP::Vec3{};
+        const PP::Vec3 Right = bHasLink ? ToVec3(Src->Links[0].Right) : PP::Vec3{};
+        if (ApplyProxyLink(Child, State, PP::ConveyorNavLink(bHasLink, Left, Right)))
+            bAny = true;
+    }
+    return bAny;
+}
+
+bool ShowMoveFloor(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    const UScriptStruct* Struct = nullptr;
+    const void* Param = StructField(AI, TEXT("MoveFloorAIParameter"), Struct);
+    if (!Param || StructBool(Struct, Param, TEXT("bCanMove")))
+        return false;
+    const UNavLinkComponent* NavLink = Actor->FindComponentByClass<UNavLinkComponent>();
+    const bool bHasLink = NavLink && NavLink->Links.Num() >= 1;
+    const PP::Vec3 SrcLeft = bHasLink ? ToVec3(NavLink->Links[0].Left) : PP::Vec3{};
+    const PP::Vec3 SrcRight = bHasLink ? ToVec3(NavLink->Links[0].Right) : PP::Vec3{};
+    bool bAny = false;
+    TInlineComponentArray<UChildActorComponent*> Children(Actor);
+    for (UChildActorComponent* Child : Children)
+    {
+        AActor* Proxy = nullptr;
+        const FNavigationLink* Current = ProxyLink(Child, Proxy);
+        if (!Current)
+            continue;
+        const FNavigationLink* Own = State.OwnLinks.Find(Child->GetFName());
+        const FNavigationLink& Base = Own ? *Own : *Current;
+        if (ApplyProxyLink(Child, State,
+                PP::MoveFloorLink(bHasLink, SrcLeft, SrcRight, ToVec3(Base.Left), ToVec3(Base.Right))))
+            bAny = true;
+    }
+    return bAny;
+}
+
+bool ShowString(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    const UScriptStruct* Struct = nullptr;
+    const void* Param = StructField(AI, TEXT("StringAIParameter"), Struct);
+    if (!Param)
+        return false;
+    const float FallHeight = StructFloat(Struct, Param, TEXT("FallHeight"));
+    bool bAny = false;
+    TInlineComponentArray<UBoxComponent*> Boxes(Actor);
+    for (UBoxComponent* Box : Boxes)
+    {
+        if (!Tagged(Box, TEXT("NavBoxTo")))
+            continue;
+        Keep(State, Box);
+        const PP::Vec3 At = PP::StringNavBoxLocation(ToVec3(State.Own[Box->GetFName()].Location), FallHeight);
+        const FVector Target(At.X, At.Y, At.Z);
+        if (!Box->GetRelativeLocation().Equals(Target, 0.001f))
+            Box->SetRelativeLocation(Target);
+        Moved(Box);
+        bAny = true;
+        break;
+    }
+    if (SetAllProxyLinks(Actor, State, PP::StringLink(FallHeight)))
+        bAny = true;
+    return bAny;
+}
+
+bool ShowOoAshibaKinoko(AActor* Actor, UActorComponent* AI, FBuildPreview& State)
+{
+    const UScriptStruct* Struct = nullptr;
+    const void* Param = StructField(AI, TEXT("OoAshibaKinokoAIParameter"), Struct);
+    if (!Param)
+        return false;
+    const PP::Vec3 At = PP::OoAshibaKinokoHeadLocation(
+        StructFloat(Struct, Param, TEXT("GrowHeight")), StructFloat(Struct, Param, TEXT("CollisionOffset")));
+    const FVector Target(At.X, At.Y, At.Z);
+    bool bAny = false;
+    TInlineComponentArray<UPrimitiveComponent*> Primitives(Actor);
+    for (UPrimitiveComponent* Part : Primitives)
+    {
+        if (!Part || Cast<UCapsuleComponent>(Part) || OwnPiece(State, Part))
+            continue;
+        if (!Tagged(Part, TEXT("Col_AF_Head")) && !Tagged(Part, TEXT("NavBox")))
+            continue;
+        Keep(State, Part);
+        if (!Part->GetRelativeLocation().Equals(Target, 0.001f))
+            Part->SetRelativeLocation(Target);
+        Moved(Part);
+        bAny = true;
+    }
+    return bAny;
+}
+
+bool ShowXBox(AActor* Actor, FBuildPreview& State)
+{
+    const USplineComponent* Spline = Actor->FindComponentByClass<USplineComponent>();
+    if (!Spline)
+        return false;
+    const FVector WorldPos = Spline->GetLocationAtSplineInputKey(1.f, ESplineCoordinateSpace::World);
+    TInlineComponentArray<UStaticMeshComponent*> Meshes(Actor);
+    for (UStaticMeshComponent* Mesh : Meshes)
+    {
+        if (!Mesh || OwnPiece(State, Mesh) || !Tagged(Mesh, TEXT("NavCollision")))
+            continue;
+        Keep(State, Mesh);
+        if (!Mesh->GetComponentLocation().Equals(WorldPos, 0.001f))
+            Mesh->SetWorldLocation(WorldPos);
+        Moved(Mesh);
+        return true;
+    }
+    return false;
+}
+
+const USplineMeshComponent* FindZiplineTemplate(AActor* Actor, FBuildPreview& State)
+{
+    const USplineMeshComponent* Found = nullptr;
+    TInlineComponentArray<USplineMeshComponent*> Existing(Actor);
+    for (USplineMeshComponent* Part : Existing)
+    {
+        if (!Part || OwnPiece(State, Part))
+            continue;
+        if (!Found && Part->GetStaticMesh())
+            Found = Part;
+        SetPreviewVisibility(State, Part, false);
+    }
+    if (Found)
+        return Found;
+    for (const UClass* Class = Actor->GetClass(); Class; Class = Class->GetSuperClass())
+    {
+        const auto* Blueprint = Cast<UBlueprintGeneratedClass>(Class);
+        if (!Blueprint)
+            continue;
+        for (const UActorComponent* Template : Blueprint->ComponentTemplates)
+            if (const auto* SplineMesh = Cast<USplineMeshComponent>(Template))
+                if (SplineMesh->GetStaticMesh())
+                    return SplineMesh;
+    }
+    return nullptr;
+}
+
+USplineMeshComponent* AddSplinePiece(AActor* Actor, const USplineMeshComponent* Template, USceneComponent* Parent,
+    const FVector& StartPos, const FVector& StartTan, const FVector& EndPos, const FVector& EndTan)
+{
+    USplineMeshComponent* Piece = NewObject<USplineMeshComponent>(Actor, Template->GetClass(),
+        MakeUniqueObjectName(Actor, Template->GetClass(), TEXT("KadanZiplinePiece")),
+        RF_Transient | RF_TextExportTransient | RF_DuplicateTransient | RF_NonPIEDuplicateTransient);
+    Piece->OverrideMaterials = Template->OverrideMaterials;
+    Piece->bReceivesDecals = Template->bReceivesDecals;
+    Piece->CastShadow = Template->CastShadow;
+    Piece->ForwardAxis = Template->ForwardAxis;
+    Piece->SplineUpDir = Template->SplineUpDir;
+    Piece->bSmoothInterpRollScale = Template->bSmoothInterpRollScale;
+    Piece->SetStartScale(Template->GetStartScale(), false);
+    Piece->SetEndScale(Template->GetEndScale(), false);
+    Piece->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+    Piece->CreationMethod = EComponentCreationMethod::UserConstructionScript;
+    Piece->bIsEditorOnly = true;
+    Piece->ComponentTags.Reset();
+    Piece->SetMobility(EComponentMobility::Movable);
+    Piece->SetCanEverAffectNavigation(false);
+    Piece->SetStaticMesh(Template->GetStaticMesh());
+    Piece->SetupAttachment(Parent);
+    Piece->SetRelativeTransform(FTransform::Identity);
+    Piece->SetStartAndEnd(StartPos, StartTan, EndPos, EndTan, false);
+    Piece->SetVisibility(true);
+    Piece->RegisterComponent();
+    Piece->UpdateMesh();
+    return Piece;
+}
+
+bool ShowZipline(AActor* Actor, FBuildPreview& State)
+{
+    const USplineComponent* Spline = Actor->FindComponentByClass<USplineComponent>();
+    if (!Spline)
+        return false;
+    const int32 PointCount = Spline->GetNumberOfSplinePoints();
+    const float RelZ = Spline->GetRelativeLocation().Z;
+    bool bAny = false;
+    if (PointCount >= 2)
+        if (const USplineMeshComponent* Template = FindZiplineTemplate(Actor, State))
+            if (USceneComponent* Root = Actor->GetRootComponent())
+                for (int32 Index = 0; Index + 1 < PointCount; ++Index)
+                {
+                    FVector StartPos, StartTan, EndPos, EndTan;
+                    Spline->GetLocationAndTangentAtSplinePoint(
+                        Index, StartPos, StartTan, ESplineCoordinateSpace::Local);
+                    Spline->GetLocationAndTangentAtSplinePoint(
+                        Index + 1, EndPos, EndTan, ESplineCoordinateSpace::Local);
+                    const PP::Vec3 S = PP::ZiplineSegmentPoint(ToVec3(StartPos), RelZ);
+                    const PP::Vec3 E = PP::ZiplineSegmentPoint(ToVec3(EndPos), RelZ);
+                    State.Pieces.Add(AddSplinePiece(
+                        Actor, Template, Root, FVector(S.X, S.Y, S.Z), StartTan, FVector(E.X, E.Y, E.Z), EndTan));
+                    bAny = true;
+                }
+    if (PointCount >= 1)
+    {
+        const FVector LastLocal =
+            Spline->GetLocationAtSplineInputKey(float(PointCount - 1), ESplineCoordinateSpace::Local);
+        if (SetAllProxyLinks(Actor, State, PP::ZiplineLink(ToVec3(LastLocal), RelZ)))
+            bAny = true;
+    }
+    return bAny;
+}
+
 bool Show(AActor* Actor, FBuildPreview& State)
 {
-    UActorComponent* AI = PreviewAI(Actor);
-    if (!AI)
+    if (!HasPreview(Actor))
     {
         Restore(Actor, State);
         return false;
     }
     DropPieces(State);
-    const UClass* Class = AI->GetClass();
-    bool bShown = true;
-    if (DerivesNative(Class, TEXT("BridgeFlexibleAIComponent")))
-        bShown = ShowBridge(Actor, AI, State);
-    else if (DerivesNative(Class, TEXT("ValveAIComponent")))
-        bShown = ShowValve(Actor, State);
-    else if (DerivesNative(Class, TEXT("PieceStationAIComponent")))
-        bShown = ShowPieceStation(Actor, AI, State);
-    else if (DerivesNative(Class, TEXT("GeyserAIComponent")))
-        bShown = ShowGeyser(Actor, State);
+    bool bShown = false;
+    if (UActorComponent* AI = PreviewAI(Actor))
+    {
+        const UClass* Class = AI->GetClass();
+        if (DerivesNative(Class, TEXT("BridgeFlexibleAIComponent")))
+            bShown = ShowBridge(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("ValveAIComponent")))
+            bShown = ShowValve(Actor, State);
+        else if (DerivesNative(Class, TEXT("PieceStationAIComponent")))
+            bShown = ShowPieceStation(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("GeyserAIComponent")))
+            bShown = ShowGeyser(Actor, State);
+        else if (DerivesNative(Class, TEXT("BuildWallFlexibleAIComponent")))
+        {
+            ShowWall(Actor, AI, State);
+            bShown = true;
+        }
+        else if (DerivesNative(Class, TEXT("SlopeBothAIComponent")))
+            bShown = ShowSlopeBoth(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("BranchAIComponent")))
+            bShown = ShowBranch(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("CirculatorAIComponent")))
+            bShown = ShowCirculator(Actor, State);
+        else if (DerivesNative(Class, TEXT("FenceFallAIComponent")))
+            bShown = ShowFenceFall(Actor, State);
+        else if (DerivesNative(Class, TEXT("HandleBoardAIComponent")) ||
+            DerivesNative(Class, TEXT("PullNekkoAIComponent")))
+            bShown = ShowCopiedOffLink(Actor, State);
+        else if (DerivesNative(Class, TEXT("WaterBoxNavAIComponent")))
+            bShown = ShowWaterBoxNav(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("ConveyorNavAIComponent")))
+            bShown = ShowConveyorNav(Actor, State);
+        else if (DerivesNative(Class, TEXT("MoveFloorAIComponent")))
+            bShown = ShowMoveFloor(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("StringAIComponent")))
+            bShown = ShowString(Actor, AI, State);
+        else if (DerivesNative(Class, TEXT("OoAshibaKinokoAIComponent")))
+            bShown = ShowOoAshibaKinoko(Actor, AI, State);
+    }
     else
-        ShowWall(Actor, AI, State);
+    {
+        const UClass* ActorClass = Actor->GetClass();
+        if (DerivesNative(ActorClass, TEXT("XBoxActor")))
+            bShown = ShowXBox(Actor, State);
+        else if (DerivesNative(ActorClass, TEXT("YBoxActor")))
+            bShown = ShowCopiedOffLink(Actor, State);
+        else if (DerivesNative(ActorClass, TEXT("ZiplineActor")))
+            bShown = ShowZipline(Actor, State);
+    }
     if (!bShown)
         Restore(Actor, State);
     State.bShown = bShown;
@@ -647,7 +1155,7 @@ AActor* BuildObjectOf(UObject* Object)
     if (!Actor)
         if (UActorComponent* Component = Cast<UActorComponent>(Object))
             Actor = Component->GetOwner();
-    return PreviewAI(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
+    return HasPreview(Actor) && !Actor->IsTemplate() ? Actor : nullptr;
 }
 
 void TakeOut(UObject* Object)
@@ -683,7 +1191,7 @@ bool P4IsPreviewBuildObject(const AActor* Actor)
 
 bool P4ApplyBuildObjectPreview(AActor* Wall)
 {
-    if (!IsValid(Wall) || !PreviewAI(Wall) || P4NativePreviewsSuspended() || Wall->IsTemplate())
+    if (!IsValid(Wall) || !HasPreview(Wall) || P4NativePreviewsSuspended() || Wall->IsTemplate())
         return false;
     UWorld* World = Wall->GetWorld();
     if (!World || World->WorldType != EWorldType::Editor)
@@ -713,7 +1221,7 @@ int32 P4ApplyBuildObjectPreviews(UWorld* World)
     for (ULevel* Level : World->GetLevels())
         if (Level)
             for (AActor* Actor : Level->Actors)
-                Shown += PreviewAI(Actor) && P4ApplyBuildObjectPreview(Actor);
+                Shown += HasPreview(Actor) && P4ApplyBuildObjectPreview(Actor);
     return Shown;
 }
 
@@ -746,6 +1254,9 @@ void P4StartBuildObjectPreviews()
                     It.RemoveCurrent();
                 else if (!It.Value().ReplacedMeshComponent.IsValid())
                     It.Value().AuthoredMesh.Reset();
+            for (auto It = PreviewClassCache().CreateIterator(); It; ++It)
+                if (!It.Key().IsValid())
+                    It.RemoveCurrent();
         });
     if (!GEditor)
         return;
@@ -788,4 +1299,5 @@ void P4StopBuildObjectPreviews()
     MovedHandle.Reset();
     AddedHandle.Reset();
     BuildPreviews().Reset();
+    PreviewClassCache().Reset();
 }
