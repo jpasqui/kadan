@@ -70,11 +70,23 @@ int main() {
         CHECK(R.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player"}));
         const Actor* Story = Find(R, Rule("BP_CarrotGameRuleStory"));
         CHECK(Story && Story->Properties[0].second == "(bDisableTimer=True,CaveThemeType=Soil)");
-        CHECK(Find(R, kEnv)->Properties.size() == 1 &&
-              Find(R, kEnv)->Properties[0].second.find("EP_Cave_Soil_Bright") != std::string::npos);
+        CHECK(Find(R, kEnv)->Properties.size() == 2 &&
+              Find(R, kEnv)->Properties[0].second.find("EP_Cave_Soil_Bright") != std::string::npos &&
+              Find(R, kEnv)->Properties[1].first == "SkyLight.Cubemap" &&
+              Find(R, kEnv)->Properties[1].second.find("TC_stg_Common_Panorama02_Small_HDR") != std::string::npos);
         CHECK(Count(R, kCaptain) == 1 && Count(R, kShip) == 1 && Count(R, kShipCamp) == 1 && Count(R, kNavBounds) == 1);
         CHECK(Count(R, kHole) == (K == Kind::CaveFloor) && Count(R, kExit) == (K == Kind::CaveLastFloor));
         CHECK(R.WorldSettings.empty() && R.FloorSize > 0);
+    }
+    // Outdoor areas, challenges and battles save SkyLight.SourceType = SLS_CapturedScene so the game's
+    // arrival sky-light cache fills instead of capturing an empty cubemap.
+    for (Kind K : {Kind::Area, Kind::NightArea, Kind::Challenge, Kind::HubBattle, Kind::TitleBattle}) {
+        const Recipe R = RecipeFor(K);
+        const Actor* EnvActor = Find(R, kEnv);
+        CHECK(EnvActor != nullptr);
+        CHECK(std::find(EnvActor->Properties.begin(), EnvActor->Properties.end(),
+                  std::pair<std::string, std::string>{"SkyLight.SourceType", "SLS_CapturedScene"}) !=
+              EnvActor->Properties.end());
     }
     CHECK(Find(RecipeFor(Kind::CaveFloor), kHole)->Properties[0] ==
           (std::pair<std::string, std::string>{"PortalTrigger.PortalType", "DownPortal"}));
@@ -89,6 +101,7 @@ int main() {
     CHECK(Assets(Night) == Assets(Area));
     CHECK(Assets(RecipeFor(Kind::CaveFloor)) == (std::vector<std::string>{
               Env + "Cave/Cave_Soil/EP_Cave_Soil_Bright.EP_Cave_Soil_Bright",
+              "/Game/Carrot4/Terrain/Cave/Type/Common/HDRI/Textures/TC_stg_Common_Panorama02_Small_HDR.TC_stg_Common_Panorama02_Small_HDR",
               "/Game/Carrot4/MasterMaterial/Unique/Black/M_Black_Master.M_Black_Master"}));
     CHECK(Assets(Challenge).size() == 2 && Assets(Challenge)[0] == Env + "Cave/Cave_Blocks/Base/EP_Cave_Blocks_Bright.EP_Cave_Blocks_Bright");
     CHECK(Assets(Battle).size() == 2 && Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright");

@@ -6,6 +6,8 @@ class UMaterial;
 class FProperty;
 class UObject;
 class USceneComponent;
+class USkyLightComponent;
+class UTextureCube;
 // What the game's native classes do when they are constructed, which their editor stand-ins (declarations only)
 // cannot: Kadan's record of those steps (DefaultKadan.ini, [NativeConstruction], read from the game's code), applied
 // to a map's actors on transient instances, which a save leaves out as the game's own editor leaves its instances out.
@@ -82,4 +84,30 @@ public:
 
 private:
     TArray<TPair<TWeakObjectPtr<USceneComponent>, uint8>> Roots;
+};
+
+// Reads EnvParamSceneDay.EnvParamLighting.{SkyLightSourceType, SkyLightCubemap} from an environment controller.
+KADAN_API bool P4EnvSceneSkyLightDefaults(AActor* Controller, uint8& OutSourceType, UTextureCube*& OutCubemap);
+
+// While one is alive, each BP_EnvController in the world's persistent level whose SkyLight was left at the
+// Blueprint default (SLS_SpecifiedCubemap with no cubemap) gets the SkyLight source (or cubemap) its
+// EnvParamSceneDay specifies, for a cook of the level. The game builds its arrival sky-light cache before
+// ApplyLevelEnvironment reads EnvParamSceneDay, so an unset sky light produces empty snapshots and black shadows.
+// Each sky light has its own value again afterwards, with no edit or dirty flag.
+class KADAN_API FP4CookEnvSkyLightSource
+{
+public:
+    explicit FP4CookEnvSkyLightSource(UWorld* World);
+    ~FP4CookEnvSkyLightSource();
+    FP4CookEnvSkyLightSource(const FP4CookEnvSkyLightSource&) = delete;
+    FP4CookEnvSkyLightSource& operator=(const FP4CookEnvSkyLightSource&) = delete;
+
+private:
+    struct FSavedSkyLight
+    {
+        TWeakObjectPtr<USkyLightComponent> Light;
+        uint8 SourceType = 0;
+        TWeakObjectPtr<UTextureCube> Cubemap;
+    };
+    TArray<FSavedSkyLight> Lights;
 };

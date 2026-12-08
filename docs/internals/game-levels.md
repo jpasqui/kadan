@@ -186,8 +186,8 @@ the glow source from its name and number.
 - `GPodCampSimple`'s ground is at its origin, so the base stands on the starter floor at 0 with the
   captain 10 cm above it. Stock base heights only suit stock floors and leave the base floating
   here.
-- Area001's controller also sets sun angle offsets (altitude -7, azimuth 29). Kadan's recipe doesn't
-  copy them, so a new area's sun stands at a different angle.
+- Area001's controller also sets sun angle offsets (altitude -7, azimuth 29). The built-in default
+  recipe leaves them at 0; basing a level on a stock map copies its offsets and sky settings.
 - **Lightmass.** A stock map's World Settings hold none of its Lightmass settings. Its day
   environment's `EnvParamWorldSettings` section does, and the sections read all turn on ambient
   occlusion and its material mask. Stock lightmaps have the mask, and the terrain master materials
@@ -206,3 +206,13 @@ the glow source from its name and number.
 - **The game can't load Kadan's storage classes.** In the editor, the sun and post-process
   components are `P4Recovered…` classes. Both the game map cook and `CookObject` must change them to
   the engine's classes, or those components are empty in the game.
+- **Unset `SkyLight.SourceType` turns shadows black once control starts.** `BP_EnvController`'s
+  default `SkyLight.SourceType` is `SLS_SpecifiedCubemap` with no cubemap. On arrival (seen on
+  1.1.1 and 2.0.0 in Eden, and read in 1.1.1 `mod_EnvController_ApplyLevelEnvironment` /
+  `FUN_01f663a0`), the game builds its nine sky-light cache snapshots before applying
+  `EnvParamSceneDay`, so a level that doesn't save `SLS_CapturedScene` captures nine empty snapshots
+  and loses sky fill light when the clock starts. Every stock area (`Area001_P`–`Area500_P`),
+  `Cave003_F00_P`, `DDB_AI001_P` and `DDB_AI002_P` save `SkyLight.SourceType = SLS_CapturedScene`;
+  soil/brick caves (`Cave033_F00_P`, `Cave029_F00_P`, 1.1.1 files) keep `SLS_SpecifiedCubemap` and
+  save `SkyLight.Cubemap`. New level saves the matching setting, and export's
+  `FP4CookEnvSkyLightSource` supplies it from `EnvParamSceneDay` when a level left the default.
