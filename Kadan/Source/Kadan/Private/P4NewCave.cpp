@@ -135,7 +135,6 @@ bool P4PlanNewCave(const UP4NewCave* Form, const FP4ModDescriptor& Mod, FP4NewCa
     Plan.Shown = P4AreaPikminMask(Form->PikminShown);
     Plan.Found = P4AreaPikminMask(Form->PikminFound);
     Plan.bDark = Form->bDark;
-    Plan.Entrance = Form->Entrance.ToSoftObjectPath();
     Plan.Entry = Wide(Cave::Entry(In, N));
     for (int32 Index = 0; Index < int32(N.Floors.size()); ++Index)
     {
@@ -336,6 +335,18 @@ bool FP4PointPortals::Point(AActor* Actor, FName To)
     Before.Add({Trigger, Field, *Value});
     *Value = To;
     return true;
+}
+
+bool FP4PointPortals::PointIfUnset(AActor* Actor, FName To)
+{
+    UActorComponent* Trigger = P4PortalTrigger(Actor);
+    FNameProperty* Field = Trigger ? FindFProperty<FNameProperty>(Trigger->GetClass(), TEXT("ToLevelName")) : nullptr;
+    if (!Field)
+        return false;
+    const FName Current = *Field->ContainerPtrToValuePtr<FName>(Trigger);
+    if (!Current.IsNone())
+        return true;
+    return Point(Actor, To);
 }
 
 FP4PointPortals::~FP4PointPortals()

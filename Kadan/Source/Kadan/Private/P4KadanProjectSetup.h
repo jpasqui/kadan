@@ -5,6 +5,7 @@ struct FP4KadanProjectSetupResult
 {
     bool Ok = false;
     bool RestartRequired = false;
+    bool EnabledDeclarations = false;
     int32 Channels = 0;
     int32 Profiles = 0;
     FString Message;

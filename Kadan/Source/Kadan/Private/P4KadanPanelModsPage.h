@@ -46,7 +46,8 @@ class FKadanModsPage
 
   private:
     SKadanPanel &Host;
-    FString SuggestedEdenOutput;
+    TArray<FP4KadanEmulatorOutput> SuggestedOutputs;
+    TSet<FString> GeneratedExportPackages;
     FString ExportSummary, ExportDetails, ExportIssueNext;
     // Why the last export stopped, shown in a window once the progress window has closed. Empty when it did not.
     FString ExportStoppedReport;
@@ -92,6 +93,8 @@ class FKadanModsPage
     TSharedRef<SWidget> RootList();
 
     TSharedRef<SWidget> ExportTarget();
+
+    FString ExportFolderDisplayLabel() const;
 
     void ChooseExportFolder();
 

@@ -10,6 +10,7 @@
 #include "P4OriginalComponentReferences.h"
 #include "P4CollisionHelperDisplay.h"
 #include "Engine/World.h"
+#include "NavigationSystem.h"
 #include "P4AuthoringRows.h"
 #include "ActorFactories/ActorFactoryBlueprint.h"
 #include "ActorFactories/ActorFactoryClass.h"
@@ -42,6 +43,7 @@
 #include "P4GameOptionsDetails.h"
 #include "P4CollisionDetails.h"
 #include "P4EnvControllerDetails.h"
+#include "P4NewCaveDetails.h"
 #include "P4WorldSettingsDetails.h"
 #include "P4GameplayVisualizers.h"
 #include "P4BuildObjectPreview.h"
@@ -145,6 +147,7 @@ void FKadanModule::StartupModule()
     P4RegisterGameOptionsDetails();
     P4RegisterCollisionDetails();
     P4RegisterEnvControllerDetails();
+    P4RegisterNewCaveDetails();
     P4RegisterWorldSettingsDetails();
 #if P4_KADAN_TEST_SEAMS
     P4RegisterKadanTestSeams();
@@ -263,6 +266,19 @@ void FKadanModule::AfterEngineInit()
                     P4HideOriginalCollisionHelpers(World);
                     P4RestoreOriginalActorAttachments(World);
                     P4ApplyOriginalLandscapeColorPreviews(World);
+                    // Stock game maps ship with the game's own navigation unless exported with rebuilt nav;
+                    // prevent UE's automatic background nav rebuild from immediately dirtying freshly opened maps
+                    // or re-dirtying them right after Ctrl+S.
+                    if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+                    {
+                        NavSys->CancelBuild();
+                        NavSys->AddNavigationBuildLock(ENavigationBuildLock::Custom);
+                    }
+                    // Clear open-time dirty marks caused by UE spawning editor-only nav actors or dropping
+                    // unshipped dev sublevels during load.
+                    for (ULevel* Level : World->GetLevels())
+                        if (Level && Level->GetOutermost())
+                            Level->GetOutermost()->SetDirtyFlag(false);
                 }
                 P4ApplyNativeConstructionPreviews(World);
                 Refresh();
@@ -409,6 +425,7 @@ void FKadanModule::ShutdownModule()
     P4UnregisterGameOptionsDetails();
     P4UnregisterCollisionDetails();
     P4UnregisterEnvControllerDetails();
+    P4UnregisterNewCaveDetails();
     P4UnregisterWorldSettingsDetails();
     P4StopEditorExposure();
     P4StopOriginalComponentReferences();

@@ -14,11 +14,11 @@ FKadanModsPage::FKadanModsPage(SKadanPanel& InHost) : Host(InHost)
 void FKadanModsPage::Prepare()
 {
     ExportReceipt->ProjectDirectory = FPaths::ProjectDir();
-    SuggestedEdenOutput = P4KadanFindEdenOutput(FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")));
-    // With Eden installed, its mod folder is where a mod goes until the creator chooses another.
-    if (Host.ExportFolder.IsEmpty() && !SuggestedEdenOutput.IsEmpty())
+    SuggestedOutputs = P4KadanFindEmulatorOutputs(FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")));
+    // When an emulator's Pikmin 4 mod folder is detected, default to it until the creator chooses another.
+    if (Host.ExportFolder.IsEmpty() && SuggestedOutputs.Num())
     {
-        Host.ExportFolder = SuggestedEdenOutput;
+        Host.ExportFolder = SuggestedOutputs[0].Directory;
         Host.WriteSettings();
     }
 }
@@ -79,7 +79,7 @@ TSharedRef<SWidget> FKadanModsPage::Build()
             SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 8)[RootList()] +
             SVerticalBox::Slot().AutoHeight()[SNew(SHorizontalBox) +
                 SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Host.Heading(TEXT("Package contents"))] +
-                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock)
+                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 0, 0)[SNew(STextBlock)
                         .Tag(TEXT("KadanExportReview"))
                         .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
                         .Text_Lambda([this]() { return Label(ShippingSummary()); })]] +
@@ -273,6 +273,16 @@ TSharedRef<SWidget> FKadanModsPage::RootList()
                 })];
 }
 
+FString FKadanModsPage::ExportFolderDisplayLabel() const
+{
+    if (Host.ExportFolder.IsEmpty())
+        return TEXT("Choose a folder");
+    for (const FP4KadanEmulatorOutput& Output : SuggestedOutputs)
+        if (Host.ExportFolder == Output.Directory)
+            return Output.Name + TEXT("'s mod folder");
+    return Host.ExportFolder;
+}
+
 TSharedRef<SWidget> FKadanModsPage::ExportTarget()
 {
     return SNew(SHorizontalBox) +
@@ -280,26 +290,23 @@ TSharedRef<SWidget> FKadanModsPage::ExportTarget()
         SHorizontalBox::Slot().FillWidth(1)[SNew(SComboButton)
                 .Tag(TEXT("KadanExportTarget"))
                 .ToolTipText_Lambda([this]() { return Label(Host.ExportFolder); })
-                .ButtonContent()[SNew(STextBlock).Text_Lambda(
-                    [this]()
-                    {
-                        return Label(Host.ExportFolder.IsEmpty()       ? TEXT("Choose a folder")
-                                : Host.ExportFolder == SuggestedEdenOutput ? TEXT("Eden's mod folder")
-                                                                           : Host.ExportFolder);
-                    })]
+                .ButtonContent()[SNew(STextBlock).Text_Lambda([this]() { return Label(ExportFolderDisplayLabel()); })]
                 .OnGetMenuContent_Lambda(
                     [this]()
                     {
                         FMenuBuilder Menu(true, nullptr);
-                        if (!SuggestedEdenOutput.IsEmpty())
-                            Menu.AddMenuEntry(Label(TEXT("Eden's mod folder")), Label(SuggestedEdenOutput), FSlateIcon(),
+                        for (const FP4KadanEmulatorOutput& Output : SuggestedOutputs)
+                        {
+                            const FString Directory = Output.Directory;
+                            Menu.AddMenuEntry(Label(Output.Name + TEXT("'s mod folder")), Label(Directory), FSlateIcon(),
                                 FUIAction(FExecuteAction::CreateLambda(
-                                    [this]()
+                                    [this, Directory]()
                                     {
-                                        Host.ExportFolder = SuggestedEdenOutput;
+                                        Host.ExportFolder = Directory;
                                         FieldChanged(Host.ExportFolder);
                                         Host.WriteSettings();
                                     })));
+                        }
                         Menu.AddMenuEntry(Label(TEXT("Choose a folder…")), FText(), FSlateIcon(),
                             FUIAction(FExecuteAction::CreateLambda([this]() { ChooseExportFolder(); })));
                         return Menu.MakeWidget();
@@ -330,16 +337,23 @@ FString FKadanModsPage::ShippingSummary() const
         return FString();
     if (!HasReview || !ReviewCurrent)
         return TEXT("Checking…");
-    // The rows the list shows: what ships and what can't, and what the game already has.
-    int32 Ships = 0, Game = 0, Fix = 0;
+    // The rows the list shows: what ships (creator/edited vs auto-generated), what can't, and what stays base game.
+    int32 Ships = 0, Generated = 0, Game = 0, Fix = 0;
     for (const auto& Row : ShippingRows)
         if (Row->Disposition == EP4ExportDisposition::CreatorPackage || Row->Disposition == EP4ExportDisposition::GameEdit)
-            ++Ships;
+        {
+            if (GeneratedExportPackages.Contains(Row->Package))
+                ++Generated;
+            else
+                ++Ships;
+        }
         else if (Row->Disposition == EP4ExportDisposition::UnchangedGame)
             ++Game;
         else
             ++Fix;
-    FString Line = FString::Printf(TEXT("%d included, %d base game"), Ships, Game);
+    FString Line = Generated
+        ? FString::Printf(TEXT("%d included (+%d generated), %d base game"), Ships, Generated, Game)
+        : FString::Printf(TEXT("%d included, %d base game"), Ships, Game);
     if (Fix)
         Line += FString::Printf(TEXT(", %d to fix"), Fix);
     else if (CreatorReview.Blockers.Num() || CreatorReview.NeedsTsuchi.Num())
@@ -352,12 +366,20 @@ TSharedRef<ITableRow> FKadanModsPage::ShippingRow(TSharedPtr<FP4ExportSelectionR
     const bool Ships = Row->Disposition == EP4ExportDisposition::CreatorPackage || Row->Disposition == EP4ExportDisposition::GameEdit;
     const FString Name = FPackageName::GetShortName(Row->Package);
     if (Ships)
+    {
+        const bool IsGenerated = GeneratedExportPackages.Contains(Row->Package);
+        const TCHAR* Tag = IsGenerated                                    ? TEXT("Generated")
+            : Row->Disposition == EP4ExportDisposition::GameEdit          ? TEXT("Modified")
+                                                                          : TEXT("Added");
         return SNew(STableRow<TSharedPtr<FP4ExportSelectionRow>>, Owner)
             .ToolTipText(Label(Row->Package + TEXT("\n") + Row->Reason))[SNew(SHorizontalBox) +
-                SHorizontalBox::Slot().FillWidth(1).Padding(4, 3)[SNew(STextBlock).Text(Label(Name))] +
+                SHorizontalBox::Slot().FillWidth(1).Padding(4, 3)[SNew(STextBlock)
+                        .ColorAndOpacity(IsGenerated ? FLinearColor(0.75f, 0.75f, 0.75f) : FLinearColor::White)
+                        .Text(Label(Name))] +
                 SHorizontalBox::Slot().AutoWidth().Padding(8, 3)[SNew(STextBlock)
-                        .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
-                        .Text(Label(Row->Disposition == EP4ExportDisposition::GameEdit ? TEXT("Modified") : TEXT("Added")))]];
+                        .ColorAndOpacity(IsGenerated ? FLinearColor(0.48f, 0.62f, 0.78f) : FLinearColor(0.6f, 0.6f, 0.6f))
+                        .Text(Label(Tag))]];
+    }
     const auto Issue = P4KadanExportIssue(*Row);
     const FString Map = KnownPersistentMap(*Row);
     const FString Root = Issue.SelectingRoot;

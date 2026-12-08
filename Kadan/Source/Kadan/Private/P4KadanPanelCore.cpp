@@ -64,7 +64,8 @@ TSharedRef<SWidget> SKadanPanel::NoticeArea()
     return SNew(SBorder)
         .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
         .Padding(FMargin(8, 5))
-        .Visibility_Lambda([this]() { return ShownMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+        .Visibility_Lambda(
+            [this]() { return !ShownError() || ShownMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
         .BorderBackgroundColor_Lambda(
             [this]() { return ShownError() ? FLinearColor(0.35f, 0.10f, 0.10f) : FLinearColor(0.10f, 0.20f, 0.28f); })
             [SNew(SHorizontalBox) +

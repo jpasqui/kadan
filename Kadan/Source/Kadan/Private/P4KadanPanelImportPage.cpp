@@ -190,13 +190,13 @@ TSharedRef<SWidget> FKadanImportPage::ProjectSetupStrip()
                              TEXT("Choose the game folder first."))]] +
              SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                  [SNew(SBox).Visibility_Lambda([this]() { return RestartRequired ? EVisibility::Visible : EVisibility::Collapsed; })
-                         [Host.Action(TEXT("Restart editor"), []() { FUnrealEdMisc::Get().RestartEditor(true); }, true)]]];
+                         [Host.Action(TEXT("Restart editor"), []() { FUnrealEdMisc::Get().RestartEditor(false); }, true)]]];
 }
 
 TSharedRef<SWidget> FKadanImportPage::FilterRow()
 {
     return SNew(SHorizontalBox) +
-        SHorizontalBox::Slot().FillWidth(1)[SNew(SEditableTextBox)
+        SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[SNew(SEditableTextBox)
                 .Style(FEditorStyle::Get(), "SpecialEditableTextBox")
                 .Tag(TEXT("KadanSearch"))
                 .Text_Lambda([this]() { return Label(Search); })
@@ -206,7 +206,21 @@ TSharedRef<SWidget> FKadanImportPage::FilterRow()
                     {
                         Search = Text.ToString();
                         Filter();
-                    })];
+                    })] +
+        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[SNew(SCheckBox)
+                .Tag(TEXT("KadanImportedOnly"))
+                .ToolTipText(Label(TEXT("Show only game assets already imported into this project.")))
+                .IsChecked_Lambda([this]() { return OnlyImported ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                .OnCheckStateChanged_Lambda(
+                    [this](ECheckBoxState State)
+                    {
+                        OnlyImported = State == ECheckBoxState::Checked;
+                        Filter();
+                    })[SNew(STextBlock).Text(Label(TEXT("Imported only")))]] +
+        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Host.Action(
+            TEXT("Select imported"), [this]() { SelectAllImported(); }, false,
+            [this]() { return Assets.Num() > 0; },
+            TEXT("Select all game assets already imported into this project so you can reimport them."))];
 }
 
 TSharedRef<SWidget> FKadanImportPage::SourceBrowser()
@@ -324,7 +338,7 @@ TSharedRef<SWidget> FKadanImportPage::ImportActions()
                         if (!SelectedPackages.Num())
                             return FText::GetEmpty();
                         if (ImportSummary.IsEmpty())
-                            return Label(FString::Printf(TEXT("%d selected, checking dependencies..."), SelectedPackages.Num()));
+                            return Label(FString::Printf(TEXT("%d selected"), SelectedPackages.Num()));
                         return Label(ImportSummary);
                     })] +
         SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SButton)
@@ -422,11 +436,15 @@ void FKadanImportPage::RebuildFolders()
 void FKadanImportPage::Filter()
 {
     Visible.Empty();
+    if (OnlyImported)
+        PrimeInProjectCache();
     FString Folder = PackageFolder.TrimStartAndEnd();
     while (Folder.EndsWith(TEXT("/")))
         Folder.LeftChopInline(1, false);
     for (const auto& Asset : Assets)
     {
+        if (OnlyImported && !InProject(Asset->Package))
+            continue;
         if (!P4KadanSearchMatches(Asset->Package, Search))
             continue;
         if (!Folder.IsEmpty() && Asset->Package != Folder && !Asset->Package.StartsWith(Folder + TEXT("/")))

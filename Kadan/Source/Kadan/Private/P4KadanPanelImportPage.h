@@ -41,8 +41,8 @@ class FKadanImportPage
     bool ProjectReady = false, RestartRequired = false;
     FString ProjectSetupReason;
     FString Search, PackageFolder, ImportSummary, ImportDetails;
-    bool ReviewWanted = false;
-    double SelectionChangedAt = 0;
+    bool OnlyImported = false;
+    bool InProjectScanned = false;
     // The project's disk was almost full when the selection was last counted, and when that was looked at.
     bool ProjectDiskFull = false;
     double DiskCheckedAt = 0;
@@ -62,10 +62,16 @@ class FKadanImportPage
 
     void ChooseTool(bool IsRepak);
 
+    void PrimeInProjectCache();
+
     bool InProject(const FString &Package);
 
     // Whether any selected package is already in the project, which makes Import a reimport.
     bool ReimportSelected();
+
+    void UpdateSelectionSummary();
+
+    void SelectAllImported();
 
     void InvalidateImportReview();
 

@@ -262,6 +262,7 @@ private:
     double LastForcedRelease = -1e9;
     double LastMemoryStall = -1e9;
     TSet<FObjectKey> PackagesBeforeRun;
+    TSet<FObjectKey> DirtyBeforeRun;
     double RunStarted = 0.0;
     double LastCheckpoint = -1e9;
     // Packages a map import leaves the game's (sound, interface, effects, fonts, media, tables), with the

@@ -11,6 +11,7 @@
 #include "P4BuildObjectPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4NativeConstructionPreview.h"
+#include "P4KadanReadOnly.h"
 #include "P4MapKitCore/new_area.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LevelStreaming.h"
@@ -25,7 +26,9 @@ using namespace P4Export;
 
 bool P4ExportMod(const FP4ExportModRequest& Request, FP4ExportModResult& Out, FString& Error)
 {
-    // The export reads the map as it is, without what the editor previews of the game's native classes.
+    // The export reads the map as it is, without what the editor previews of the game's native classes,
+    // and without internal cook/preview bookkeeping falsely marking game Blueprints as edited.
+    P4Kadan::FSuppressBlueprintEditTracking SuppressBpEdits;
     FP4SuspendNativePreviews Previews;
     FP4ExportRun Run(Request, Out, Error);
     return Run.Execute();
@@ -251,17 +254,8 @@ bool FP4ExportRun::ReadCaves(const TArray<const UP4NewCave*>& Caves)
             DestinationWorlds.Add(Floor.World);
             DestinationLevels.Append(Floor.Sublevels);
         }
-        // The entrance names the first floor and each hole the next, by the floor's key, for the rest of the run: so the
-        // placement lists of the area and the floors, built next, and the cooked levels name them.
-        AActor* Entrance = Cast<AActor>(Plan.Entrance.TryLoad());
-        if (Plan.Entrance.IsNull())
-            Result.Told.Add(FString::Printf(
-                TEXT("The cave %s has no entrance chosen. Set an entrance's PortalTrigger To Level Name to %s."), *Plan.Id,
-                *Plan.Floors[0].Key));
-        else if (!Entrance || !Portals.Point(Entrance, FName(*Plan.Floors[0].Key)))
-            return Fail(FString::Printf(
-                TEXT("The entrance of the cave %s is no actor with a PortalTrigger. Choose a GMadoriRuins you placed, and save its level."),
-                *Plan.Id));
+        // Point each floor's unset GDownPortal holes at the next floor for the rest of the export run,
+        // preserving any custom ToLevelName authored by the creator.
         for (int32 Index = 0; Index < Plan.Floors.Num(); ++Index)
         {
             const FP4NewCaveFloor& Floor = Plan.Floors[Index];
@@ -278,7 +272,7 @@ bool FP4ExportRun::ReadCaves(const TArray<const UP4NewCave*>& Caves)
                         {
                             ++Holes;
                             if (!Last)
-                                Portals.Point(Actor, FName(*Plan.Floors[Index + 1].Key));
+                                Portals.PointIfUnset(Actor, FName(*Plan.Floors[Index + 1].Key));
                         }
             }
             if (!Last && !Holes)

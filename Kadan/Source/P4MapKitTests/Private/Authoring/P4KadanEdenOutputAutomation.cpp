@@ -44,6 +44,21 @@ bool FKadanEdenOutput::RunTest(const FString&)
             FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
     TestEqual(TEXT("An unresolved relative path falls back to the existing standard profile"),
         P4KadanFindEdenOutput(Root), Default);
+    const FString LichiiDir = Root / TEXT("lichii/load/0100B7C00933A000");
+    const FString RyujinxDir = Root / TEXT("Ryujinx/mods/contents/0100B7C00933A000");
+    TestTrue(TEXT("Lichii fixture created"), IFileManager::Get().MakeDirectory(*LichiiDir, true));
+    TestTrue(TEXT("Ryujinx fixture created"), IFileManager::Get().MakeDirectory(*RyujinxDir, true));
+    const TArray<FP4KadanEmulatorOutput> Emulators = P4KadanFindEmulatorOutputs(Root);
+    TestEqual(TEXT("Detects Lichii, Eden, and Ryujinx"), Emulators.Num(), 3);
+    if (Emulators.Num() == 3)
+    {
+        TestEqual(TEXT("First detected emulator is Lichii"), Emulators[0].Name, FString(TEXT("Lichii")));
+        TestEqual(TEXT("Lichii path matches"), Emulators[0].Directory, LichiiDir);
+        TestEqual(TEXT("Second detected emulator is Eden"), Emulators[1].Name, FString(TEXT("Eden")));
+        TestEqual(TEXT("Eden path matches"), Emulators[1].Directory, Default);
+        TestEqual(TEXT("Third detected emulator is Ryujinx"), Emulators[2].Name, FString(TEXT("Ryujinx")));
+        TestEqual(TEXT("Ryujinx path matches"), Emulators[2].Directory, RyujinxDir);
+    }
     return !HasAnyErrors();
 }
 #endif

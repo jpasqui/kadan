@@ -43,10 +43,8 @@ struct KADAN_API FP4AreaNight
     int32 MaxPoints = 250;
 };
 
-// A creator's new area for the story. The creator builds a level for each free area the map is built for (5, 7,
-// 8, 9), places its ground, first base and objects, and fills in this form. Export makes each build's scene and
-// placement counts and declares the area under "new_maps" in mod.json. This asset itself is never cooked.
-UCLASS(BlueprintType, meta = (DisplayName = "New area"))
+UCLASS(BlueprintType, meta = (DisplayName = "New area",
+    ToolTip = "Settings for a custom story area (name, radar, modes, and Night Expeditions)."))
 class KADAN_API UP4NewArea : public UDataAsset
 {
     GENERATED_BODY()

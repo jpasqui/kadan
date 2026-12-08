@@ -56,6 +56,9 @@ public:
     ~FP4PointPortals();
     // False when the actor has no PortalTrigger.
     bool Point(AActor* Actor, FName To);
+    // Points the actor only when its PortalTrigger ToLevelName is currently empty (NAME_None),
+    // preserving custom destinations authored by the creator (e.g. branching holes).
+    bool PointIfUnset(AActor* Actor, FName To);
 
 private:
     struct FBefore

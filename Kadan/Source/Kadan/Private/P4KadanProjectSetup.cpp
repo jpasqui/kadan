@@ -414,8 +414,9 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
     {
         Result.Ok = EnableDeclarations(Result.Message);
         Result.RestartRequired = Result.Ok;
+        Result.EnabledDeclarations = Result.Ok;
         if (Result.Ok)
-            Result.Message = TEXT("Turned on the P4Stubs plugin. Restart Unreal Editor, then Kadan finishes the setup.");
+            Result.Message = TEXT("Enabled Kadan's Pikmin 4 game types for this project. Restart Unreal Editor to continue setup.");
         return Result;
     }
     if (!DeclarationsReady(Result.Message))
@@ -474,17 +475,18 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
         // The setup replaces whole sections of the creator's file (the collision profiles among them), so the file as
         // it was before Kadan first changed it is kept beside it, byte for byte. A later setup keeps that first copy.
         const FString Backup = Config + TEXT(".before-kadan");
+        const FString DisplayBackup = FPaths::ConvertRelativePathToFull(Backup);
         const bool BackUp = StillSame && IFileManager::Get().FileExists(*Config) &&
             !IFileManager::Get().FileExists(*Backup);
         if (BackUp && IFileManager::Get().Copy(*Backup, *Config, false) != COPY_OK)
         {
             IFileManager::Get().Delete(*Temporary);
-            Result.Message = TEXT("Kadan could not keep a copy of the project configuration, ") + Backup +
-                TEXT(", so it left the configuration as it is.");
+            Result.Message = TEXT("Kadan could not back up the project configuration to ") + DisplayBackup +
+                TEXT(", so it left the configuration unchanged.");
             return Result;
         }
         if (BackUp)
-            Kept = TEXT(" Your earlier engine configuration is kept as ") + Backup + TEXT(".");
+            Kept = TEXT("\n\nA backup of your previous engine config was saved to:\n") + DisplayBackup;
         if (!StillSame || !IFileManager::Get().Move(*Config, *Temporary, true, false))
         {
             IFileManager::Get().Delete(*Temporary);
@@ -497,8 +499,8 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
     Result.Ok = true;
     Result.RestartRequired = ChangedThisSession || !P4KadanProjectReady(Why);
     Result.Message = (Result.RestartRequired
-        ? TEXT("Project setup is saved. Restart Unreal Editor before importing game content.")
-        : TEXT("This project already uses the game collision channels and world settings.")) + Kept;
+        ? TEXT("Updated your project's engine settings for Pikmin 4.")
+        : TEXT("This project is already set up for Pikmin 4.")) + Kept;
     return Result;
 }
 

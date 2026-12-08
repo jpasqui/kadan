@@ -3,6 +3,7 @@
 #include "P4KadanImportInternal.h"
 #include "P4Common.h"
 #include "P4ExportContainer.h"
+#include "P4GameNames.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 
 using namespace P4KadanImport;
@@ -186,6 +187,20 @@ void FP4KadanImportRun::Checkpoint(bool Force)
 FP4KadanImportResult FP4KadanImportRun::Finish()
 {
     ReleaseSavedLevels();
+    // Importing animations and skeletal meshes can trigger Unreal's skeleton bone/smart-name merge and spuriously
+    // mark already-saved game packages (like USkeletons) dirty in memory. Clear dirty flags added during this run
+    // on untouched game packages that exist on disk so opening a map does not prompt to save them.
+    for (TObjectIterator<UPackage> It; It; ++It)
+    {
+        UPackage* Package = *It;
+        if (!Package || !Package->IsDirty() || DirtyBeforeRun.Contains(FObjectKey(Package)) ||
+            Package == GetTransientPackage())
+            continue;
+        const FString Name = Package->GetName();
+        if ((Out.Imported.Contains(Name) || Name.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"), ESearchCase::IgnoreCase)) &&
+            FPackageName::DoesPackageExist(Name))
+            Package->SetDirtyFlag(false);
+    }
     // A package the plan did not find that the import then read from the game's containers and
     // imported is not missing: its warning is taken back.
     for (const auto& Pair : MissingWarnings)

@@ -104,6 +104,8 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
             }
             else
             {
+                if (Progress)
+                    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Updating materials for viewport...")));
                 FMaterialUpdateContext UpdateContext;
                 for (const TWeakObjectPtr<UMaterialInterface>& Weak : DeferredMaterials)
                 {
@@ -138,7 +140,11 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     if (ReportWriteFailed)
         return Finish();
     for (TObjectIterator<UPackage> It; It; ++It)
+    {
         PackagesBeforeRun.Add(FObjectKey(*It));
+        if (It->IsDirty())
+            DirtyBeforeRun.Add(FObjectKey(*It));
+    }
     SetUpMaterialRecovery();
     if (!CheckRequestedSources())
         return Finish();
@@ -151,9 +157,13 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     KeepNamedReady = true;
     CountProgress();
     ImportAssets();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Scanning imported assets...")));
     ScanSeededAssets();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Importing remaining dependencies...")));
     ImportRemainingDeclaredDependencies();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Checking imported levels...")));
     ReimportLevelsChangedWhenOpened();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Verifying imported classes...")));
     ProveStrictClassDefaults();
     if (FP4MaterialRecovery* Recovery = ActiveMaterialRecovery())
     {
@@ -161,6 +171,7 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
         if (!Preview.IsEmpty())
             Warnings.AddUnique(Preview);
     }
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Finalizing import...")));
     return Finish();
 }
 
@@ -259,7 +270,7 @@ bool FP4KadanImportRun::CheckRequestedSources()
 
 void FP4KadanImportRun::StartProgress()
 {
-    Progress = MakeUnique<FScopedSlowTask>(1.f, FText::FromString(TEXT("Reading and converting the game's files")));
+    Progress = MakeUnique<FScopedSlowTask>(100.f, FText::FromString(TEXT("Preparing game files...")));
     if (!IsRunningCommandlet())
         Progress->MakeDialog(true);
 }
@@ -282,15 +293,21 @@ bool FP4KadanImportRun::ReadGameFiles()
         Cancelled |= Progress->ShouldCancel();
         return Cancelled;
     };
-    return BringInSelected() && !Stopped() && BringInKeptDependencies() && !Stopped() &&
-        DiscoverTableClassDeclarations() && !Stopped();
+    Progress->EnterProgressFrame(10.f, FText::FromString(TEXT("Reading selected game files...")));
+    if (!BringInSelected() || Stopped())
+        return false;
+    Progress->EnterProgressFrame(10.f, FText::FromString(TEXT("Reading required dependencies...")));
+    if (!BringInKeptDependencies() || Stopped())
+        return false;
+    Progress->EnterProgressFrame(5.f, FText::FromString(TEXT("Inspecting data tables...")));
+    return DiscoverTableClassDeclarations() && !Stopped();
 }
 
-// From here each package of the import is one step of the progress window.
+// From here each package of the import is one step of the progress window, plus a fixed tail for post-import steps.
 void FP4KadanImportRun::CountProgress()
 {
-    Progress->TotalAmountOfWork = FMath::Max(1, AssetsToImport.Num());
-    Progress->DefaultMessage = FText::FromString(TEXT("Importing selected game content"));
+    Progress->TotalAmountOfWork = Progress->CompletedWork + float(FMath::Max(1, AssetsToImport.Num())) + 7.f;
+    Progress->DefaultMessage = FText::FromString(TEXT("Importing game content"));
     MaterialShouldCancel = [this]()
     {
         return MaterialCancelPoll.ShouldCancel(
@@ -300,19 +317,42 @@ void FP4KadanImportRun::CountProgress()
 
 void FP4KadanImportRun::ImportAssets()
 {
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Preparing material families...")));
     PrestageMaterialFamilies(AssetsToImport);
+    int32 BlueprintBatchWeight = 0;
     for (const auto& Asset : AssetsToImport)
+        if (BlueprintKind(Asset->Kind) && !DeclarationDeferred.Contains(FName(*Asset->Package)) &&
+            !(Resume && ExistingOrFromLibrary(Asset->Package)))
+            ++BlueprintBatchWeight;
+    const int32 TotalAssets = AssetsToImport.Num();
+    for (int32 Index = 0; Index < TotalAssets; ++Index)
     {
-        Progress->EnterProgressFrame(1.f, FText::FromString(Asset->Package));
+        const auto& Asset = AssetsToImport[Index];
+        if (BlueprintKind(Asset->Kind) && BlueprintsRun)
+            continue;
         if (Progress->ShouldCancel())
         {
             Cancelled = true;
             break;
         }
-        if (BlueprintKind(Asset->Kind) && BlueprintsRun)
-            continue;
         if (DeclarationDeferred.Contains(FName(*Asset->Package)))
+        {
+            Progress->EnterProgressFrame(1.f);
             continue;
+        }
+        const bool WillRunBlueprintBatch =
+            BlueprintKind(Asset->Kind) && !(Resume && ExistingOrFromLibrary(Asset->Package));
+        if (WillRunBlueprintBatch)
+        {
+            const float Weight = float(FMath::Max(1, BlueprintBatchWeight));
+            Progress->EnterProgressFrame(Weight, FText::FromString(TEXT("Importing Blueprints...")));
+        }
+        else
+        {
+            const FString ShortName = FPackageName::GetShortName(Asset->Package);
+            Progress->EnterProgressFrame(1.f,
+                FText::FromString(FString::Printf(TEXT("Importing %s (%d / %d)"), *ShortName, Index + 1, TotalAssets)));
+        }
         ReleaseFinishedAssets();
         WaitForMemory();
         // Saved assets stay in the project, so the next run picks up from here once there is room.

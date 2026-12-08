@@ -374,6 +374,7 @@ struct FExportNavigationSystem
     TStrongObjectPtr<UNavigationSystemConfig> Config;
     TSet<ANavigationData*> PriorActors;
     TMap<TWeakObjectPtr<UPackage>, bool> Dirty;
+    bool RestoredBuildLock = false;
     bool Ready(UWorld* InWorld, const std::vector<Nav::StockActor>& Stock, FString& Error, bool Snapshot)
     {
         World = InWorld;
@@ -392,7 +393,15 @@ struct FExportNavigationSystem
             if (Level)
                 Dirty.FindOrAdd(Level->GetOutermost()) = Level->GetOutermost()->IsDirty();
         if (Existing)
+        {
+            if (Existing->IsNavigationBuildingLocked(ENavigationBuildLock::Custom))
+            {
+                Existing->RemoveNavigationBuildLock(
+                    ENavigationBuildLock::Custom, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
+                RestoredBuildLock = true;
+            }
             return true;
+        }
         Config.Reset(NewObject<UNavigationSystemConfig>(GetTransientPackage(), NAME_None, RF_Transient));
         Config->NavigationSystemClass = FSoftClassPath(GameClass);
         FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode, Config.Get(), true);
@@ -428,6 +437,8 @@ struct FExportNavigationSystem
             for (ANavigationData* Actor : Spawned)
                 World->DestroyActor(Actor);
         }
+        if (Existing && RestoredBuildLock)
+            Existing->AddNavigationBuildLock(ENavigationBuildLock::Custom);
         for (const auto& Pair : Dirty)
             if (Pair.Key.IsValid())
                 Pair.Key->SetDirtyFlag(Pair.Value);

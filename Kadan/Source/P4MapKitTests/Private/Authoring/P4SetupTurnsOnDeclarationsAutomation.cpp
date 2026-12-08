@@ -26,7 +26,8 @@ bool FP4SetupTurnsOnDeclarationsTest::RunTest(const FString&)
     const FP4KadanProjectSetupResult Result = P4KadanSetupProject(FString(), FString());
     TestTrue(TEXT("Setup succeeds: ") + Result.Message, Result.Ok);
     TestTrue(TEXT("Setup asks for a restart"), Result.RestartRequired && P4KadanProjectRestartRequired());
-    TestTrue(TEXT("Setup says it turned P4Stubs on"), Result.Message.Contains(TEXT("Turned on the P4Stubs plugin")));
+    TestTrue(TEXT("Setup says it enabled declarations"),
+        Result.EnabledDeclarations && Result.Message.Contains(TEXT("Enabled Kadan's Pikmin 4 game types")));
     FString Project;
     TestTrue(TEXT("The project file reads"), FFileHelper::LoadFileToString(Project, *FPaths::GetProjectFilePath()));
     const int32 At = Project.Find(TEXT("\"P4Stubs\""));

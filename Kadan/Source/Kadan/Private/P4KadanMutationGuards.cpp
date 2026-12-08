@@ -19,6 +19,8 @@
 #include "Distributions/DistributionFloat.h"
 #include "Distributions/DistributionVector.h"
 #include "Engine/Blueprint.h"
+#include "Editor.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "HAL/PlatformFilemanager.h"
@@ -41,6 +43,7 @@ namespace P4Kadan
 namespace
 {
 bool Installed = false;
+int32 BlueprintEditSuppressDepth = 0;
 #if P4_KADAN_TEST_SEAMS
 FP4KadanCopyTestSeams CopyTestSeams;
 FString CopyCompletionFailurePackage;
@@ -583,14 +586,27 @@ bool RegeneratingBlueprintOnLoad(UObject* Object)
 
 void RecordEdit(UObject* Object)
 {
-    if (Capturing || !Installed || !IsInGameThread() || !Object || P4ImportPublication::IsImporting())
+    if (Capturing || !Installed || BlueprintEditSuppressDepth > 0 || !IsInGameThread() || !Object ||
+        P4ImportPublication::IsImporting())
         return;
     const auto& Context = FUObjectThreadContext::Get();
     if (GIsEditorLoadingPackage || Context.IsRoutingPostLoad || Context.IsInConstructor || IsGarbageCollecting() ||
         Object->HasAnyFlags(RF_NeedLoad | RF_NeedPostLoad | RF_NeedPostLoadSubobjects | RF_NeedInitialization))
         return;
+    UPackage* Package = Object->GetOutermost();
+    if (!Package || P4ImportPublication::IsSaving(Package))
+        return;
+    // Only record an automatic Blueprint edit when that Blueprint is actually open in an asset editor;
+    // incidental Modify() calls from placing another actor (e.g. GGeyser touching BP_NavLinkProxyForObjTest)
+    // or editor/preview bookkeeping (e.g. BP_EnvController) must never mark an unedited game Blueprint as edited.
+    UBlueprint* Blueprint = FindObject<UBlueprint>(Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
+    if (!Blueprint || !GEditor)
+        return;
+    UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+    if (!Editors || !Editors->FindEditorForAsset(Blueprint, false))
+        return;
     TGuardValue<bool> CaptureGuard(Capturing, true);
-    if (!P4ImportPublication::IsSaving(Object->GetOutermost()) && !RegeneratingBlueprintOnLoad(Object))
+    if (!RegeneratingBlueprintOnLoad(Object))
         P4RecordGameBlueprintEdit(Object);
 }
 
@@ -601,6 +617,18 @@ bool Tick(float)
     return true;
 }
 } //namespace
+
+FSuppressBlueprintEditTracking::FSuppressBlueprintEditTracking()
+{
+    if (IsInGameThread())
+        ++BlueprintEditSuppressDepth;
+}
+
+FSuppressBlueprintEditTracking::~FSuppressBlueprintEditTracking()
+{
+    if (IsInGameThread() && BlueprintEditSuppressDepth > 0)
+        --BlueprintEditSuppressDepth;
+}
 
 void Tell(const FString& Message)
 {

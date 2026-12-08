@@ -141,15 +141,20 @@ FString FKadanModsPage::KnownPersistentMap(const FP4ExportSelectionRow& Row)
 
 void FKadanModsPage::FilterShipping()
 {
-    // What needs fixing first, then what ships. What the game already has is only counted.
+    // What needs fixing first, then creator/modified packages, then auto-generated export outputs.
+    // What the game already has is only counted.
     FilteredShippingRows.Empty();
-    for (int32 Pass = 0; Pass < 2; ++Pass)
+    for (int32 Pass = 0; Pass < 3; ++Pass)
         for (const auto& Row : ShippingRows)
         {
             const bool Ships = Row->Disposition == EP4ExportDisposition::CreatorPackage ||
                 Row->Disposition == EP4ExportDisposition::GameEdit;
             const bool UsesGame = Row->Disposition == EP4ExportDisposition::UnchangedGame;
-            if (!UsesGame && (Pass == 0) != Ships)
+            if (UsesGame)
+                continue;
+            const bool IsGenerated = Ships && GeneratedExportPackages.Contains(Row->Package);
+            const int32 Bucket = !Ships ? 0 : (IsGenerated ? 2 : 1);
+            if (Bucket == Pass)
                 FilteredShippingRows.Add(Row);
         }
     if (ShippingList)
@@ -325,6 +330,7 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
     IdentityIssue = false;
     MapIssue = false;
     ShippingRows.Empty();
+    GeneratedExportPackages.Empty();
     HasReview = true;
     ReviewCurrent = true;
     FilterShipping();
@@ -453,7 +459,8 @@ void FKadanModsPage::ExportMod()
         ExportReceipt->Published(*ActiveMod, Result);
         LastExportDirectory = Result.Directory;
         LastExportLine = FString::Printf(TEXT("Exported %s to %s"), *FDateTime::Now().ToString(TEXT("%H:%M")),
-            Host.ExportFolder == SuggestedEdenOutput ? TEXT("Eden's mod folder") : *Host.ExportFolder);
+            *ExportFolderDisplayLabel());
+        GeneratedExportPackages.Empty();
         int32 Generated = 0;
         for (const FString& Package : Result.Packages)
         {
@@ -466,13 +473,12 @@ void FKadanModsPage::ExportMod()
                                                                         : EP4ExportDisposition::CreatorPackage;
             Row->Reason = Result.RebuiltLighting.Contains(Package)
                 ? TEXT("The map's newly rebuilt lighting is included at the game's lighting path.")
-                : TEXT("This package was generated for your added actors or placement lists and is "
-                       "included in the mod.");
+                : TEXT("Auto-generated during export for your cave, area, Dandori stage, or placement lists.");
+            GeneratedExportPackages.Add(Package);
             ShippingRows.Add(Row);
             ++Generated;
         }
-        ExportSummary = FString::Printf(TEXT("%d included, %d base game, %d to fix"),
-            CreatorReview.Ships + Generated, CreatorReview.UsesGame, CreatorReview.Blockers.Num());
+        ExportSummary = ShippingSummary();
         FilterShipping();
     }
     Host.NoticeError = !Finished || !Result.Published;

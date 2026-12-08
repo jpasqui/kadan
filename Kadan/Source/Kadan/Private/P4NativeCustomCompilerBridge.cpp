@@ -34,9 +34,7 @@ std::string Utf8(const FString& Text)
 }
 bool AllowedCreatorMaterialPath(const FString& Package)
 {
-    if (!P4IsModContentPath(FString(), Package))
-        return false;
-    return !Package.StartsWith(TEXT("/Game/Carrot4/"), ESearchCase::IgnoreCase);
+    return P4IsModContentPath(FString(), Package);
 }
 FString Wide(const std::string& Text)
 {
@@ -251,7 +249,7 @@ std::string CreatorOriginIssue(UMaterial* Material)
         Original.State == EP4OriginalState::UnsupportedRecord)
         return "A game material or its copied graph cannot be compiled as a material made from scratch.";
     if (!AllowedCreatorMaterialPath(Material->GetOutermost()->GetName()))
-        return "Save this material under Content (outside /Game/Carrot4 and /Game/KadanPreview).";
+        return "Save this material under Content (outside /Game/KadanPreview).";
     return std::string();
 }
 } //namespace

@@ -14,15 +14,41 @@ void FKadanImportPage::RefreshProjectSetup()
 void FKadanImportPage::InvalidateImportReview()
 {
     ImportPlan = FP4KadanImportPlan();
-    ImportSummary.Empty();
-    // The page counts what the selection needs by itself once the boxes stop changing (Tick).
-    ReviewWanted = SelectedPackages.Num() > 0;
-    SelectionChangedAt = FPlatformTime::Seconds();
+    UpdateSelectionSummary();
+}
+
+void FKadanImportPage::UpdateSelectionSummary()
+{
+    if (!SelectedPackages.Num())
+    {
+        ImportSummary.Empty();
+        return;
+    }
+    const FString ProjectDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+    const FString DiskFull = P4DiskFullMessage(ProjectDir);
+    ProjectDiskFull = !DiskFull.IsEmpty();
+    DiskCheckedAt = FPlatformTime::Seconds();
+    if (ProjectDiskFull)
+    {
+        ImportSummary = FString::Printf(TEXT("%d selected (disk almost full)"), SelectedPackages.Num());
+        Host.Message = DiskFull;
+        Host.NoticeError = true;
+        return;
+    }
+    int32 Already = 0;
+    for (const FString& Package : SelectedPackages)
+        if (InProject(Package))
+            ++Already;
+    uint64 Total = 0, Free = 0;
+    const bool Disk = FPlatformMisc::GetDiskTotalAndFreeSpace(ProjectDir, Total, Free);
+    const FString AlreadyText = Already ? FString::Printf(TEXT(" (%d already imported)"), Already) : FString();
+    const FString FreeText = Disk ? TEXT(" — ") + Size(int64(Free)) + TEXT(" free") : FString();
+    ImportSummary = FString::Printf(TEXT("%d selected%s%s"), SelectedPackages.Num(), *AlreadyText, *FreeText);
 }
 
 void FKadanImportPage::Tick()
 {
-    // Once space is freed, the selection is counted again and Import comes back on.
+    // Once space is freed, Import comes back on.
     if (ProjectDiskFull && FPlatformTime::Seconds() - DiskCheckedAt > 5.0)
     {
         DiskCheckedAt = FPlatformTime::Seconds();
@@ -31,19 +57,34 @@ void FKadanImportPage::Tick()
             ProjectDiskFull = false;
             Host.Message.Empty();
             Host.NoticeError = false;
-            InvalidateImportReview();
+            UpdateSelectionSummary();
         }
     }
-    if (!ReviewWanted || FPlatformTime::Seconds() - SelectionChangedAt < 0.8 || !SelectedPackages.Num())
+}
+
+void FKadanImportPage::PrimeInProjectCache()
+{
+    if (InProjectScanned)
         return;
-    ReviewWanted = false;
-    ReviewImport(!ReimportSelected(), true);
+    InProjectScanned = true;
+    const FString ContentDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
+    TArray<FString> Files;
+    IFileManager::Get().FindFilesRecursive(Files, *ContentDir, TEXT("*.uasset"), true, false, false);
+    IFileManager::Get().FindFilesRecursive(Files, *ContentDir, TEXT("*.umap"), true, false, false);
+    for (const FString& File : Files)
+    {
+        FString Package;
+        if (FPackageName::TryConvertFilenameToLongPackageName(File, Package))
+            InProjectCache.Add(Package, true);
+    }
 }
 
 bool FKadanImportPage::InProject(const FString& Package)
 {
     if (const bool* Known = InProjectCache.Find(Package))
         return *Known;
+    if (InProjectScanned)
+        return false;
     const bool There = FPackageName::DoesPackageExist(Package);
     InProjectCache.Add(Package, There);
     return There;
@@ -55,6 +96,17 @@ bool FKadanImportPage::ReimportSelected()
         if (InProject(Package))
             return true;
     return false;
+}
+
+void FKadanImportPage::SelectAllImported()
+{
+    PrimeInProjectCache();
+    for (const auto& Asset : Assets)
+        if (InProject(Asset->Package))
+            SelectedPackages.Add(Asset->Package);
+    InvalidateImportReview();
+    if (SourceList)
+        SourceList->RequestListRefresh();
 }
 
 void FKadanImportPage::PrepareGameFolder()
@@ -101,15 +153,15 @@ void FKadanImportPage::SetUpProject(bool Automatic)
     // The settings take effect in a new editor session. Unreal asks to save open work before it restarts.
     if (!Result.Ok || !RestartRequired)
         return;
-    const FText Title = FText::FromString(TEXT("Kadan setup"));
-    if (Automatic &&
-        FMessageDialog::Open(EAppMsgType::YesNo,
-            FText::FromString(TEXT("Kadan set this project up for the game: ") + Result.Message +
-                TEXT("\n\nRestart Unreal Editor now? Unreal asks you to save your work first. The first start after "
-                     "setup may take a while: Unreal compiles thousands of shaders for the game's renderer.")),
-            &Title) != EAppReturnType::Yes)
+    const FText Title = FText::FromString(TEXT("Kadan Setup"));
+    const FString Prompt = Result.EnabledDeclarations
+        ? Result.Message + TEXT("\n\nRestart Unreal Editor now?")
+        : Result.Message +
+            TEXT("\n\nRestart Unreal Editor now? The first launch after setup may take a few minutes while Unreal "
+                 "compiles shaders.");
+    if (Automatic && FMessageDialog::Open(EAppMsgType::YesNo, FText::FromString(Prompt), &Title) != EAppReturnType::Yes)
         return;
-    FUnrealEdMisc::Get().RestartEditor(true);
+    FUnrealEdMisc::Get().RestartEditor(false);
 }
 
 void FKadanImportPage::QueueGameFolder()
@@ -206,6 +258,7 @@ bool FKadanImportPage::ReadSource()
         }
     }
     InProjectCache.Empty();
+    InProjectScanned = false;
     RebuildFolders();
     Filter();
     const bool Cancelled = !Complete &&
@@ -326,10 +379,9 @@ bool FKadanImportPage::ReviewImport(bool KeepExisting, bool Quiet)
     const FString Later = ImportPlan.NotYetRead
         ? FString::Printf(TEXT(", +%d discovered on import"), ImportPlan.NotYetRead)
         : FString();
-    ImportSummary = FString::Printf(TEXT("%d selected (+%d dependencies%s, %d already imported), %s to read%s"),
+    ImportSummary = FString::Printf(TEXT("%d selected (+%d dependencies%s, %d already imported)%s"),
         ImportPlan.Roots, ImportPlan.Dependencies, *Later, ImportPlan.AlreadyPresent,
-        *Size(KeepExisting ? ImportPlan.RemainingSourceBytes : ImportPlan.SourceBytes),
-        Disk ? *(TEXT(" (") + Size(int64(Free)) + TEXT(" free)")) : TEXT(""));
+        Disk ? *(TEXT(" — ") + Size(int64(Free)) + TEXT(" free")) : TEXT(""));
     for (const FString& Problem : ImportPlan.Problems)
         UE_LOG(LogTemp, Warning, TEXT("Kadan import review: %s"), *Problem);
     for (const FString& Warning : ImportPlan.Warnings)
@@ -434,9 +486,19 @@ void FKadanImportPage::ShowImportResult(const FP4KadanImportResult& Result)
     for (const auto& Note : ImportNotes)
         UE_LOG(LogTemp, Display, TEXT("Kadan import: %s"), **Note);
     InProjectCache.Empty();
+    InProjectScanned = false;
+    UpdateSelectionSummary();
     if (SourceList)
         SourceList->RequestListRefresh();
     if (ImportNotes.Num() && ImportDetails.IsEmpty())
         ImportDetails = FString::Printf(TEXT("%d import notes are in the Output Log."), ImportNotes.Num());
+    if (!FApp::IsUnattended() && !IsRunningCommandlet() && !Result.Cancelled)
+    {
+        const FText Title = FText::FromString(Result.Ok ? TEXT("Import Complete") : TEXT("Import Finished with Issues"));
+        FString Body = Host.Message;
+        if (ImportNotes.Num())
+            Body += TEXT("\n\nSee the Output Log for full details.");
+        FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Body), &Title);
+    }
 }
 } // namespace P4KadanEditorPrivate
