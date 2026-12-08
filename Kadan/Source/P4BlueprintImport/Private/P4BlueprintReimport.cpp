@@ -1,5 +1,6 @@
 #include "P4BlueprintReimport.h"
 #include "P4BlueprintImport.h"
+#include "P4BlueprintResetScope.h"
 #include "P4BlueprintAnimOwnership.h"
 #include "P4OriginalImportSave.h"
 #include "P4BlueprintWidgetMembers.h"
@@ -63,6 +64,7 @@ struct FImportRun : FGCObject
 };
 TUniquePtr<FImportRun> ImportRun;
 TSet<TWeakObjectPtr<UObject>> FreshStandIns;
+TSet<FString> FullResetBlueprints;
 
 FString AssetPath(const TSharedPtr<FJsonObject>& Plan)
 {
@@ -217,11 +219,16 @@ bool P4Reimport::ReuseBlueprint(UBlueprint* Blueprint, UClass* Parent, FString& 
         if (!P4AnimOwnership::Reset(Blueprint, Entry->Plan, Why)) return false;
         Entry->bAnimationPrepared = true;
     }
-    // Only source-named members are rebuilt. The Blueprint, generated-class scaffolding and
-    // creator additions stay in place; ordinary compilation owns class/CDO reinstancing.
+    // Only source-named members are rebuilt on normal reimports so creator additions stay in
+    // place. On an explicit "Reset to game" (FP4BlueprintFullResetScope), wipe creator additions
+    // as well so the Blueprint returns to the pure stock game state while keeping GeneratedClass alive.
+    const bool FullReset = FP4BlueprintFullResetScope::IsActiveFor(Blueprint->GetOutermost()->GetName());
     auto Previous = PreviousSource(Blueprint);
     TArray<FString> Variables = Names(Entry->Source, TEXT("variables"));
     for (const FString& Name : Names(Previous, TEXT("variables"))) Variables.AddUnique(Name);
+    if (FullReset)
+        for (const FBPVariableDescription& Var : Blueprint->NewVariables)
+            Variables.AddUnique(Var.VarName.ToString());
     for (const FString& Name : Variables)
     {
         // An event dispatcher is its variable and the graph that holds its signature, as the editor's
@@ -235,10 +242,21 @@ bool P4Reimport::ReuseBlueprint(UBlueprint* Blueprint, UClass* Parent, FString& 
     }
     if (Blueprint->SimpleConstructionScript)
     {
-        const auto Components = Names(Entry->Source, TEXT("components"));
-        for (const FString& Name : Names(Previous, TEXT("components"))) if (!Components.Contains(Name))
-            if (USCS_Node* Node = Blueprint->SimpleConstructionScript->FindSCSNode(FName(*Name)))
-                Blueprint->SimpleConstructionScript->RemoveNodeAndPromoteChildren(Node);
+        if (FullReset)
+        {
+            const TArray<USCS_Node*> AllNodes = Blueprint->SimpleConstructionScript->GetAllNodes();
+            for (int32 Idx = AllNodes.Num() - 1; Idx >= 0; --Idx)
+                if (USCS_Node* Node = AllNodes[Idx])
+                    if (Node != Blueprint->SimpleConstructionScript->GetDefaultSceneRootNode())
+                        Blueprint->SimpleConstructionScript->RemoveNodeAndPromoteChildren(Node);
+        }
+        else
+        {
+            const auto Components = Names(Entry->Source, TEXT("components"));
+            for (const FString& Name : Names(Previous, TEXT("components"))) if (!Components.Contains(Name))
+                if (USCS_Node* Node = Blueprint->SimpleConstructionScript->FindSCSNode(FName(*Name)))
+                    Blueprint->SimpleConstructionScript->RemoveNodeAndPromoteChildren(Node);
+        }
     }
     TArray<FString> GraphNames = Names(Entry->Source, TEXT("graphs"));
     for (const FString& Name : Names(Previous, TEXT("graphs"))) GraphNames.AddUnique(Name);
@@ -246,7 +264,23 @@ bool P4Reimport::ReuseBlueprint(UBlueprint* Blueprint, UClass* Parent, FString& 
     Blueprint->GetAllGraphs(Graphs);
     for (UEdGraph* Graph : Graphs)
     {
-        if (!Graph || !GraphNames.Contains(Graph->GetName())) continue;
+        if (!Graph) continue;
+        if (FullReset)
+        {
+            if (!Blueprint->UbergraphPages.Contains(Graph) &&
+                Graph != FBlueprintEditorUtils::FindUserConstructionScript(Blueprint))
+            {
+                FBlueprintEditorUtils::RemoveGraph(Blueprint, Graph);
+            }
+            else
+            {
+                for (UEdGraphNode* Node : TArray<UEdGraphNode*>(Graph->Nodes))
+                    if (Node && !Node->IsA<UK2Node_FunctionEntry>() && !Node->IsA<UK2Node_FunctionResult>())
+                        Graph->RemoveNode(Node);
+            }
+            continue;
+        }
+        if (!GraphNames.Contains(Graph->GetName())) continue;
         bool CreatorNodes = false;
         for (UEdGraphNode* Node : Graph->Nodes)
             if (Node && FString(Node->GetOutermost()->GetMetaData()->GetValue(Node, TEXT("P4BlueprintSourceNode"))) != TEXT("1"))
@@ -270,13 +304,48 @@ void P4Reimport::ResetReimportSourceDefaults(UBlueprint* Blueprint)
     if (!Entry || Entry->Asset != Blueprint || !ImportRun->Reused.Contains(Blueprint) ||
         !Blueprint->GeneratedClass || !Blueprint->ParentClass) return;
     UClass* Parent = Blueprint->ParentClass;
+    const bool FullReset = FP4BlueprintFullResetScope::IsActiveFor(Blueprint->GetOutermost()->GetName());
     const auto Previous = PreviousSource(Blueprint);
     // Declaration is too early: selected parents have not received source Values.
-    // Reset only source-named fields here; preserve saved non-source annotations.
-    TArray<FString> Properties = Names(Previous, TEXT("values"));
-    for (const FString& Name : Names(Entry->Source, TEXT("values"))) Properties.AddUnique(Name);
+    // On normal reimports, reset only source-named fields; on full reset, reset every
+    // inherited non-transient property back to the parent class default first.
     UObject* Defaults = Blueprint->GeneratedClass->GetDefaultObject();
     UObject* ParentDefaults = Parent->GetDefaultObject();
+    if (FullReset)
+    {
+        for (TFieldIterator<FProperty> It(Parent); It; ++It)
+        {
+            FProperty* ParentField = *It;
+            if (!ParentField ||
+                ParentField->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_NonPIEDuplicateTransient |
+                    CPF_InstancedReference | CPF_ContainsInstancedReference | CPF_Deprecated | CPF_EditorOnly))
+                continue;
+            if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(ParentField))
+            {
+                bool PointsInsideCDO = false;
+                for (int32 Elem = 0; Elem < ObjProp->ArrayDim; ++Elem)
+                {
+                    UObject* ParentObj = ObjProp->GetObjectPropertyValue(
+                        ObjProp->ContainerPtrToValuePtr<void>(ParentDefaults, Elem));
+                    UObject* CurObj = ObjProp->GetObjectPropertyValue(
+                        ObjProp->ContainerPtrToValuePtr<void>(Defaults, Elem));
+                    if ((ParentObj && ParentObj->IsIn(ParentDefaults)) || (CurObj && CurObj->IsIn(Defaults)))
+                    {
+                        PointsInsideCDO = true;
+                        break;
+                    }
+                }
+                if (PointsInsideCDO)
+                    continue;
+            }
+            FProperty* Field = FindFProperty<FProperty>(Blueprint->GeneratedClass, ParentField->GetFName());
+            if (Field && Field->SameType(ParentField))
+                Field->CopyCompleteValue(Field->ContainerPtrToValuePtr<void>(Defaults),
+                    ParentField->ContainerPtrToValuePtr<void>(ParentDefaults));
+        }
+    }
+    TArray<FString> Properties = Names(Previous, TEXT("values"));
+    for (const FString& Name : Names(Entry->Source, TEXT("values"))) Properties.AddUnique(Name);
     for (const FString& Name : Properties)
     {
         FProperty* Field = FindFProperty<FProperty>(Blueprint->GeneratedClass, FName(*Name));
@@ -285,6 +354,26 @@ void P4Reimport::ResetReimportSourceDefaults(UBlueprint* Blueprint)
         if (ParentField && Field->SameType(ParentField)) Field->CopyCompleteValue(Field->ContainerPtrToValuePtr<void>(Defaults), ParentField->ContainerPtrToValuePtr<void>(ParentDefaults));
         else Field->ClearValue(Field->ContainerPtrToValuePtr<void>(Defaults));
     }
+}
+
+FP4BlueprintFullResetScope::FP4BlueprintFullResetScope(const FString& InPackage) : Package(InPackage)
+{
+    if (IsInGameThread() && !Package.IsEmpty() && !FullResetBlueprints.Contains(Package))
+    {
+        FullResetBlueprints.Add(Package);
+        Added = true;
+    }
+}
+
+FP4BlueprintFullResetScope::~FP4BlueprintFullResetScope()
+{
+    if (Added && IsInGameThread())
+        FullResetBlueprints.Remove(Package);
+}
+
+bool FP4BlueprintFullResetScope::IsActiveFor(const FString& InPackage)
+{
+    return IsInGameThread() && FullResetBlueprints.Contains(InPackage);
 }
 bool P4Reimport::ReuseSequence(ULevelSequence* Sequence, FString& Why)
 {

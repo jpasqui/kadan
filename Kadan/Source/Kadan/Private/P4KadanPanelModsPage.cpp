@@ -383,6 +383,8 @@ TSharedRef<ITableRow> FKadanModsPage::ShippingRow(TSharedPtr<FP4ExportSelectionR
     const auto Issue = P4KadanExportIssue(*Row);
     const FString Map = KnownPersistentMap(*Row);
     const FString Root = Issue.SelectingRoot;
+    const bool CanReset = Inventory.IsValid() && Inventory.Contains(FName(*Row->Package)) &&
+        Row->AssetClass != TEXT("World");
     return SNew(STableRow<TSharedPtr<FP4ExportSelectionRow>>, Owner)
         .ToolTipText(Label(Row->Package + TEXT("\n") + Issue.Detail))[SNew(SBorder)
             .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
@@ -393,6 +395,11 @@ TSharedRef<ITableRow> FKadanModsPage::ShippingRow(TSharedPtr<FP4ExportSelectionR
                         .Text(Label(Name + TEXT(": ") + (Row->Reason.IsEmpty() ? Issue.Cause : Row->Reason)))] +
                 SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)[SNew(SWrapBox).UseAllottedWidth(true) +
                     SWrapBox::Slot().Padding(0, 0, 6, 0)[Host.Action(TEXT("Locate"), [this, Row]() { LocatePackage(Row->Package); })] +
+                    SWrapBox::Slot().Padding(0, 0, 6, 0)[SNew(SBox)
+                            .Visibility(CanReset ? EVisibility::Visible : EVisibility::Collapsed)[Host.Action(
+                                TEXT("Reset to game"), [this, Package = Row->Package]() { ResetPackageToGame(Package); },
+                                false, {},
+                                TEXT("Reimport this asset fresh from your Pikmin 4 game files, discarding local edits."))]] +
                     SWrapBox::Slot().Padding(0, 0, 6, 0)[SNew(SBox)
                             .Visibility(Map.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible)[Host.Action(TEXT("Open map"),
                                 [Map]()

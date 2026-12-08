@@ -596,14 +596,15 @@ void RecordEdit(UObject* Object)
     UPackage* Package = Object->GetOutermost();
     if (!Package || P4ImportPublication::IsSaving(Package))
         return;
-    // Only record an automatic Blueprint edit when that Blueprint is actually open in an asset editor;
-    // incidental Modify() calls from placing another actor (e.g. GGeyser touching BP_NavLinkProxyForObjTest)
-    // or editor/preview bookkeeping (e.g. BP_EnvController) must never mark an unedited game Blueprint as edited.
+    // Record a Blueprint edit when its asset editor is open, or during an active editor transaction
+    // (e.g. Apply Instance Changes to Blueprint). Ignore background/incidental Modify() calls while
+    // compiling or outside any editor/transaction, and rely on FSuppressBlueprintEditTracking for Kadan's own calls.
     UBlueprint* Blueprint = FindObject<UBlueprint>(Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
-    if (!Blueprint || !GEditor)
+    if (!Blueprint || Blueprint->bBeingCompiled || !GEditor)
         return;
     UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-    if (!Editors || !Editors->FindEditorForAsset(Blueprint, false))
+    const bool OpenInEditor = Editors && Editors->FindEditorForAsset(Blueprint, false) != nullptr;
+    if (!OpenInEditor && !GUndo)
         return;
     TGuardValue<bool> CaptureGuard(Capturing, true);
     if (!RegeneratingBlueprintOnLoad(Object))

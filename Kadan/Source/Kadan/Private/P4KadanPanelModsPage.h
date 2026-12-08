@@ -107,6 +107,8 @@ class FKadanModsPage
 
     void LocatePackage(const FString &Package);
 
+    void ResetPackageToGame(const FString &Package);
+
     FString KnownPersistentMap(const FP4ExportSelectionRow &Row);
 
     TSharedRef<ITableRow> ShippingRow(TSharedPtr<FP4ExportSelectionRow> Row, const TSharedRef<STableViewBase> &Owner);

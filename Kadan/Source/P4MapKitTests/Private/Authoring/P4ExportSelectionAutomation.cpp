@@ -2,18 +2,27 @@
 #include "P4ExportDriverTestShared.h"
 #include "P4ExportSelection.h"
 #include "P4ExportContainer.h"
+#include "P4KadanSourceCatalog.h"
+#include "P4LevelContent.h"
 #include "P4LevelExport.h"
 #include "P4MaterialGraph.h"
 #include "P4OriginalRecord.h"
 #include "P4PlacementExport.h"
+#include "P4RecoveredParticleSystem.h"
 #include "P4GameNames.h"
 #include "AssetRegistryModule.h"
 #include "Components/StaticMeshComponent.h"
+#include "Editor.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "NavMesh/RecastNavMesh.h"
+#include "Particles/ParticleLODLevel.h"
+#include "Particles/ParticleModuleRequired.h"
+#include "Particles/ParticleSpriteEmitter.h"
+#include "Particles/Spawn/ParticleModuleSpawn.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/MetaData.h"
 #include "UObject/UnrealType.h"
 #include "HAL/FileManager.h"
@@ -504,6 +513,251 @@ bool FP4DirtyUnchangedRecoveredGameMasterTest::RunTest(const FString&)
     TestEqual(TEXT("Edited recovered master is refused"), ActuallyEdited.Refused.Num(), 1);
     TestTrue(TEXT("Edited recovered master resolves to NeedsReplacementProof"),
         EditedRow && EditedRow->Disposition == EP4ExportDisposition::NeedsReplacementProof);
+
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4DirtyUnchangedParticleAndCascadeOpenTest,
+    "P4MapKit.Export.DirtyUnchangedParticleAndCascadeOpen",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4DirtyUnchangedParticleAndCascadeOpenTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    FP4ExportModRequest Req;
+    FP4ModNames Names;
+    if (!P4ExportDriverTest::Request(*this, TEXT("selection.dirty.particle"), TEXT("Selection Dirty Particle"), Req, Names))
+        return false;
+    FP4ExportGameInventory Inventory;
+    FString Error;
+    if (!TestTrue(TEXT("Read game inventory: ") + Error,
+            P4ReadExportGameInventory(Req.Tools, Req.GamePaksDirectory, Req.WorkDirectory, Inventory, Error)))
+        return false;
+
+    const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FString ParticlePkgName = TEXT("/Game/Carrot4/__KadanTestDirtyParticle_") + Id;
+    UPackage* ParticlePkg = CreatePackage(*ParticlePkgName);
+    UParticleSystem* System = P4NewRecoveredParticleSystem(ParticlePkg, TEXT("PS_TestCascade"), RF_Public | RF_Standalone);
+    if (!TestNotNull(TEXT("Recovered particle system created"), System))
+        return false;
+    auto* Emitter = NewObject<UParticleSpriteEmitter>(System, TEXT("ParticleSpriteEmitter_0"));
+    auto* Lod = NewObject<UParticleLODLevel>(Emitter, TEXT("ParticleLODLevel_0"));
+    auto* Required = NewObject<UParticleModuleRequired>(System, TEXT("ParticleModuleRequired_0"));
+    auto* Spawn = NewObject<UParticleModuleSpawn>(System, TEXT("ParticleModuleSpawn_0"));
+    Lod->Level = 0;
+    Lod->bEnabled = true;
+    Lod->RequiredModule = Required;
+    Lod->SpawnModule = Spawn;
+    Required->RandomImageTime = 1.0f;
+    Emitter->LODLevels.Add(Lod);
+    System->Emitters.Add(Emitter);
+    System->LODDistances.Add(0.0f);
+    System->UpdateAllModuleLists();
+    System->SetupLODValidity();
+    System->BuildEmitters();
+    System->SetupSoloing();
+    FAssetRegistryModule::AssetCreated(System);
+    ON_SCOPE_EXIT
+    {
+        if (GEditor)
+            if (UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+                Editors->CloseAllEditorsForAsset(System);
+        FAssetRegistryModule::AssetDeleted(System);
+        System->ClearFlags(RF_Public | RF_Standalone);
+        System->Rename(nullptr, GetTransientPackage(),
+            REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
+        System->MarkPendingKill();
+    };
+
+    FP4OriginalRecord Record;
+    Record.Version = 2;
+    Record.Package = ParticlePkgName;
+    Record.Class = P4RecoveredParticleSystemClass()->GetPathName();
+    Record.Kind = TEXT("object");
+    Record.SourceDigest = TEXT("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    Record.SourceDigestKind = TEXT("header-body-sha256-v1");
+    Record.ComparisonSchema = TEXT("object-lines-v1");
+    Record.Fidelity = TEXT("complete");
+    Record.ReferenceOnly = false;
+    Record.ReadOnly = false;
+    TArray<FString> BeforeCascadeLines;
+    Record.ComparisonDigest = P4OriginalObjectAssetStateAndLines(System, BeforeCascadeLines);
+    if (!TestTrue(TEXT("Computed particle comparison digest"), !Record.ComparisonDigest.IsEmpty()) ||
+        !TestTrue(TEXT("Marked original particle record: ") + Error, P4MarkOriginalAsset(System, Record, Error)))
+        return false;
+
+    const TArray<FP4ExportRoot> Roots = {{EP4ExportRootKind::Package, ParticlePkgName}};
+    const auto FindRow = [&](const FP4ExportSelectionPreview& Preview) -> const FP4ExportSelectionRow*
+    {
+        return Preview.Rows.FindByPredicate(
+            [&](const FP4ExportSelectionRow& Row) { return Row.Package == ParticlePkgName; });
+    };
+
+    // 1. Spurious dirty flag on an unchanged held particle system must NOT refuse export.
+    ParticlePkg->SetDirtyFlag(true);
+    FP4ExportSelectionPreview DirtyUnchanged;
+    TestTrue(TEXT("Preview with dirty unchanged particle: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, DirtyUnchanged, Error));
+    const FP4ExportSelectionRow* DirtyRow = FindRow(DirtyUnchanged);
+    TestEqual(TEXT("No refusals for dirty unchanged particle"), DirtyUnchanged.Refused.Num(), 0);
+    TestTrue(TEXT("Dirty unchanged particle resolves to UnchangedGame"),
+        DirtyRow && DirtyRow->Disposition == EP4ExportDisposition::UnchangedGame);
+    ParticlePkg->SetDirtyFlag(false);
+
+    // 2. Opening the particle system in Cascade creates UInterpCurveEdSetup and sets CurveEdSetup
+    //    without any user edits; comparison must remain Equal and export must not refuse.
+    if (TestNotNull(TEXT("GEditor available for Cascade open"), GEditor))
+    {
+        UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+        if (TestNotNull(TEXT("AssetEditorSubsystem available"), Editors))
+        {
+            TestTrue(TEXT("Cascade opens particle system"), Editors->OpenEditorForAsset(System));
+            TestNotNull(TEXT("Cascade created CurveEdSetup subobject on open"), System->CurveEdSetup);
+            Editors->CloseAllEditorsForAsset(System);
+        }
+    }
+    const FP4OriginalDiagnostic AfterCascadeDiag = P4DiagnoseOriginalAsset(System);
+    if (AfterCascadeDiag.Comparison != EP4OriginalComparison::Equal)
+    {
+        TArray<FString> AfterCascadeLines;
+        P4OriginalObjectAssetStateAndLines(System, AfterCascadeLines);
+        for (const FString& Line : BeforeCascadeLines)
+            if (!AfterCascadeLines.Contains(Line))
+                AddError(TEXT("Cascade removed line: ") + Line);
+        for (const FString& Line : AfterCascadeLines)
+            if (!BeforeCascadeLines.Contains(Line))
+                AddError(TEXT("Cascade added line: ") + Line);
+    }
+    TestTrue(TEXT("Particle stays Equal after Cascade open/close"),
+        AfterCascadeDiag.Comparison == EP4OriginalComparison::Equal);
+    FP4ExportSelectionPreview AfterCascade;
+    TestTrue(TEXT("Preview after Cascade open/close: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, AfterCascade, Error));
+    const FP4ExportSelectionRow* CascadeRow = FindRow(AfterCascade);
+    TestEqual(TEXT("No refusals after Cascade open/close"), AfterCascade.Refused.Num(), 0);
+    TestTrue(TEXT("Particle resolves to UnchangedGame after Cascade open/close"),
+        CascadeRow && CascadeRow->Disposition == EP4ExportDisposition::UnchangedGame);
+
+    // 3. Real edit to particle parameters MUST still compare Different and refuse export.
+    Required->EmitterDuration += 1.0f;
+    ParticlePkg->SetDirtyFlag(false);
+    const FP4OriginalDiagnostic EditedDiag = P4DiagnoseOriginalAsset(System);
+    TestTrue(TEXT("Edited particle compares Different"),
+        EditedDiag.Comparison == EP4OriginalComparison::Different);
+    FP4ExportSelectionPreview Edited;
+    TestTrue(TEXT("Preview with edited particle: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, Edited, Error));
+    const FP4ExportSelectionRow* EditedRow = FindRow(Edited);
+    TestEqual(TEXT("Edited particle is refused"), Edited.Refused.Num(), 1);
+    TestTrue(TEXT("Edited particle resolves to NeedsReplacementProof"),
+        EditedRow && EditedRow->Disposition == EP4ExportDisposition::NeedsReplacementProof);
+
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ResetGameAssetTest, "P4MapKit.Export.ResetGameAsset",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ResetGameAssetTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    FP4ExportModRequest Req;
+    FP4ModNames Names;
+    if (!P4ExportDriverTest::Request(*this, TEXT("selection.reset.game"), TEXT("Selection Reset Game"), Req, Names))
+        return false;
+    FP4ExportGameInventory Inventory;
+    FString Error;
+    if (!TestTrue(TEXT("Read game inventory: ") + Error,
+            P4ReadExportGameInventory(Req.Tools, Req.GamePaksDirectory, Req.WorkDirectory, Inventory, Error)))
+        return false;
+
+    FP4KadanImportSettings Settings;
+    Settings.GamePaks = Req.GamePaksDirectory;
+    Settings.Retoc = Req.Tools.Retoc;
+    Settings.Repak = Req.Tools.Repak;
+    Settings.GameFolder = P4KadanCatalogGameFolder();
+    Settings.AllowGameBackedLevels = true;
+
+    // 1. Mod packages are refused cleanly.
+    FString ModError;
+    TestFalse(TEXT("Mod package cannot be reset to game"),
+        P4KadanResetGameAsset(Settings, Names.PackageRoot / TEXT("M_NotAGameAsset"), ModError));
+    TestTrue(TEXT("Refusal explains why mod package cannot reset"), !ModError.IsEmpty());
+
+    // 2. Import a real stock Pikmin 4 particle system, edit + dirty it, verify export refuses,
+    //    then reset it in-place with P4KadanResetGameAsset and verify it returns to stock Equal.
+    const FString TargetPkg = TEXT("/Game/Carrot4/Effects/Player/Npc/PS_eft_Npc_LeafLight00");
+    if (!TestTrue(TEXT("Initial import/reset of LeafLight00 succeeds: ") + Error,
+            P4KadanResetGameAsset(Settings, TargetPkg, Error)))
+        return false;
+
+    const FString TargetObjPath = TargetPkg + TEXT(".PS_eft_Npc_LeafLight00");
+    UParticleSystem* System = LoadObject<UParticleSystem>(nullptr, *TargetObjPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    if (!TestNotNull(TEXT("LeafLight00 loaded after import"), System))
+        return false;
+    UParticleModuleRequired* Required = (System->Emitters.Num() && System->Emitters[0] &&
+                                            System->Emitters[0]->LODLevels.Num() && System->Emitters[0]->LODLevels[0])
+        ? System->Emitters[0]->LODLevels[0]->RequiredModule
+        : nullptr;
+    if (!TestNotNull(TEXT("LeafLight00 has RequiredModule"), Required))
+        return false;
+    const float OriginalDuration = Required->EmitterDuration;
+
+    // Mutate and dirty the particle system so export refuses it.
+    Required->EmitterDuration = OriginalDuration + 5.0f;
+    System->GetOutermost()->SetDirtyFlag(true);
+    TestTrue(TEXT("Edited LeafLight00 compares Different"),
+        P4DiagnoseOriginalAsset(System).Comparison == EP4OriginalComparison::Different);
+
+    const TArray<FP4ExportRoot> Roots = {{EP4ExportRootKind::Package, TargetPkg}};
+    FP4ExportSelectionPreview BeforeReset;
+    TestTrue(TEXT("Preview edited LeafLight00: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, BeforeReset, Error));
+    TestEqual(TEXT("Edited LeafLight00 is refused before reset"), BeforeReset.Refused.Num(), 1);
+
+    // Reset to stock game asset in-place.
+    if (!TestTrue(TEXT("P4KadanResetGameAsset resets edited LeafLight00: ") + Error,
+            P4KadanResetGameAsset(Settings, TargetPkg, Error)))
+        return false;
+
+    UParticleSystem* Reloaded = LoadObject<UParticleSystem>(nullptr, *TargetObjPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    if (!TestNotNull(TEXT("LeafLight00 loaded after reset"), Reloaded))
+        return false;
+    UParticleModuleRequired* ReloadedRequired =
+        (Reloaded->Emitters.Num() && Reloaded->Emitters[0] && Reloaded->Emitters[0]->LODLevels.Num() &&
+            Reloaded->Emitters[0]->LODLevels[0])
+        ? Reloaded->Emitters[0]->LODLevels[0]->RequiredModule
+        : nullptr;
+    TestTrue(TEXT("Reset LeafLight00 is clean (not dirty)"), !Reloaded->GetOutermost()->IsDirty());
+    TestTrue(TEXT("Reset LeafLight00 restores original EmitterDuration"),
+        ReloadedRequired && FMath::IsNearlyEqual(ReloadedRequired->EmitterDuration, OriginalDuration));
+    TestTrue(TEXT("Reset LeafLight00 compares Equal"),
+        P4DiagnoseOriginalAsset(Reloaded).Comparison == EP4OriginalComparison::Equal);
+
+    FP4ExportSelectionPreview AfterReset;
+    TestTrue(TEXT("Preview reset LeafLight00: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, AfterReset, Error));
+    TestEqual(TEXT("No refusals after reset"), AfterReset.Refused.Num(), 0);
+    const FP4ExportSelectionRow* Row = AfterReset.Rows.FindByPredicate(
+        [&](const FP4ExportSelectionRow& Candidate) { return Candidate.Package == TargetPkg; });
+    TestTrue(TEXT("Reset LeafLight00 resolves to UnchangedGame"),
+        Row && Row->Disposition == EP4ExportDisposition::UnchangedGame);
+
+    // Also verify opening & closing the real Cascade editor on this real Pikmin 4 particle
+    // system keeps it Equal and UnchangedGame.
+    if (GEditor)
+    {
+        if (UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+        {
+            TestTrue(TEXT("Cascade opens real LeafLight00"), Editors->OpenEditorForAsset(Reloaded));
+            TestNotNull(TEXT("Cascade created CurveEdSetup on real LeafLight00"), Reloaded->CurveEdSetup);
+            Editors->CloseAllEditorsForAsset(Reloaded);
+        }
+    }
+    TestTrue(TEXT("Real LeafLight00 stays Equal after Cascade open/close"),
+        P4DiagnoseOriginalAsset(Reloaded).Comparison == EP4OriginalComparison::Equal);
+    FP4ExportSelectionPreview AfterRealCascade;
+    TestTrue(TEXT("Preview real LeafLight00 after Cascade open/close: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, AfterRealCascade, Error));
+    TestEqual(TEXT("No refusals on real LeafLight00 after Cascade open/close"), AfterRealCascade.Refused.Num(), 0);
 
     return !HasAnyErrors();
 }

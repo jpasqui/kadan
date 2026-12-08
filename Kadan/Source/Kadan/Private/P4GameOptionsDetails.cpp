@@ -6,6 +6,7 @@
 #include "P4NewCave.h"
 #include "P4PlacementExport.h"
 #include "P4PlacementInternal.h"
+#include "P4MapKitCore/dandori_stage.h"
 #include "AssetRegistryModule.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
@@ -97,24 +98,47 @@ TArray<FPortalTargetEntry> GatherModPortalTargets()
         const FP4ModDescriptor* Mod = FindModFor(Data.PackageName.ToString());
         if (!Mod)
             continue;
+        const std::string ModStr(TCHAR_TO_UTF8(*Mod->Id));
+        if (!P4MapKit::DandoriStage::Id(ModStr))
+            continue;
+        const auto BuildKey = [&](const char* Prefix, const FString& ShortId, FString& OutKey) -> bool
+        {
+            const std::string IdStr(TCHAR_TO_UTF8(*ShortId));
+            if (!P4MapKit::DandoriStage::Id(IdStr))
+                return false;
+            std::string Key = Prefix;
+            for (const std::string& Part : {ModStr, std::string("_"), IdStr})
+                for (char C : Part)
+                    Key += (C == '.' || C == '-') ? '_' : C;
+            if (3 + Key.size() + 4 > P4MapKit::DandoriStage::kKeyBytes)
+                return false;
+            OutKey = UTF8_TO_TCHAR(Key.c_str());
+            return true;
+        };
         if (const UP4NewCave* Cave = Cast<UP4NewCave>(Data.GetAsset()))
         {
-            FP4NewCavePlan Plan;
-            if (P4PlanNewCave(Cave, *Mod, Plan, Ignored))
+            FString BaseKey;
+            if (Cave->Floors.Num() > 0 && BuildKey("Cave_", Cave->ShortName, BaseKey))
             {
                 const FString Name = Cave->DisplayName.IsEmpty() ? Cave->ShortName : Cave->DisplayName;
-                for (int32 i = 0; i < Plan.Floors.Num(); ++i)
-                    Out.Add({FString::Printf(TEXT("%s — Floor %d (%s)"), *Name, i + 1, *Plan.Floors[i].Key),
-                        Plan.Floors[i].Key, TEXT("Custom Caves")});
+                for (int32 i = 0; i < Cave->Floors.Num(); ++i)
+                {
+                    const FString FloorKey = FString::Printf(TEXT("%s_F%02d"), *BaseKey, i);
+                    Out.Add({FString::Printf(TEXT("%s — Floor %d (%s)"), *Name, i + 1, *FloorKey),
+                        FloorKey, TEXT("Custom Caves")});
+                }
             }
         }
         else if (const UP4DandoriStage* Stage = Cast<UP4DandoriStage>(Data.GetAsset()))
         {
-            FP4DandoriStagePlan Plan;
-            if (P4PlanDandoriStage(Stage, *Mod, Plan, Ignored))
+            const char* Prefix = Stage->Menu == EP4DandoriMenu::TitleBattle ? "CaveLVS_"
+                : Stage->Menu == EP4DandoriMenu::HubBattle ? "CaveVS_"
+                                                           : "CaveSP_";
+            FString BaseKey;
+            if (!Stage->Level.IsNull() && BuildKey(Prefix, Stage->ShortName, BaseKey))
             {
                 const FString Name = Stage->DisplayName.IsEmpty() ? Stage->ShortName : Stage->DisplayName;
-                const FString FloorKey = Plan.Key + TEXT("_F00");
+                const FString FloorKey = BaseKey + TEXT("_F00");
                 Out.Add({FString::Printf(TEXT("%s (%s)"), *Name, *FloorKey), FloorKey, TEXT("Custom Dandori Stages")});
             }
         }

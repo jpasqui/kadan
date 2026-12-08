@@ -23,7 +23,7 @@ class FKadanImportPage
     // Read the game folder unless it is already read and current.
     void QueueGameFolder();
 
-    void QueueImport(bool KeepExisting);
+    void QueueImport(bool KeepExisting, bool OverwriteSelectedEdits = false);
 
     // Counts what the selection needs once the boxes stop changing. The panel calls it twice a second.
     void Tick();

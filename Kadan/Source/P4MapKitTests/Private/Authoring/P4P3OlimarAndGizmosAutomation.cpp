@@ -1,7 +1,9 @@
 #if P4_MAPKIT_TESTS
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "P4ExportNavigation.h"
 #include "P4GameNames.h"
@@ -17,6 +19,7 @@
 #include "GameFramework/Actor.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UnrealEdGlobals.h"
 
@@ -36,6 +39,26 @@ bool FP4P3OlimarHeroNavigationTest::RunTest(const FString&)
     Mod.Id = TEXT("p3_olimar_") + Suffix;
     Mod.Name = TEXT("P3 Olimar Test");
     Mod.Version = TEXT("1.0.0");
+
+    FP4ModNames ModNames;
+    FString ModNamesError;
+    const FString PackageRoot = P4ModDerivedNames(Mod, ModNames, ModNamesError) ? ModNames.PackageRoot : FString();
+    ON_SCOPE_EXIT
+    {
+        if (!PackageRoot.IsEmpty() && GEditor)
+        {
+            GEditor->NewMap();
+            for (TObjectIterator<UPackage> It; It; ++It)
+                if (It->GetName().StartsWith(PackageRoot + TEXT("/")))
+                {
+                    ResetLoaders(*It);
+                    It->SetDirtyFlag(false);
+                }
+            const FString Folder = FPaths::ConvertRelativePathToFull(
+                FPackageName::LongPackageNameToFilename(PackageRoot + TEXT("/"), TEXT("")));
+            IFileManager::Get().DeleteDirectory(*Folder, false, true);
+        }
+    };
 
     FP4NewLevelOptions Options;
     Options.Open = true;

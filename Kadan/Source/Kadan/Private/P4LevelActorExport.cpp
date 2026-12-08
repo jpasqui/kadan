@@ -1166,6 +1166,19 @@ bool P4CookWholeOriginalLevel(UWorld* World, const FString& Base, FString& Error
         P4LevelContent::Unpack(World->GetOutermost()->GetMetaData()->GetValue(World, P4LevelContent::RunLinesKey), RunLines))
     {
         const bool WasDirty = World->GetOutermost()->IsDirty();
+        TMap<FString, FString> ImportAdded;
+        for (const FString& Marked : RunLines)
+        {
+            if (!Marked.StartsWith(TEXT("+"), ESearchCase::CaseSensitive))
+                continue;
+            const FString Line = Marked.Mid(1);
+            const int32 Bar = Line.Find(TEXT(" | "), ESearchCase::CaseSensitive);
+            const int32 Is = Bar == INDEX_NONE
+                ? INDEX_NONE
+                : Line.Find(TEXT(" = "), ESearchCase::CaseSensitive, ESearchDir::FromStart, Bar);
+            if (Is != INDEX_NONE)
+                ImportAdded.Add(Line.Left(Is), Line.Mid(Is + 3));
+        }
         for (const FString& Marked : RunLines)
         {
             if (!Marked.StartsWith(TEXT("-"), ESearchCase::CaseSensitive))
@@ -1215,6 +1228,7 @@ bool P4CookWholeOriginalLevel(UWorld* World, const FString& Base, FString& Error
             if (!Property || Place < 0 || Place >= Property->ArrayDim ||
                 !P4MapKit::ReadDecodedJson(std::string(TCHAR_TO_UTF8(*Line.Mid(Is + 3))), Value))
                 continue;
+            const FString KeyPath = Line.Left(Is);
             auto Saved = MakeUnique<FSavedProperty>();
             Saved->Target = Target;
             Saved->Property = Property;
@@ -1222,8 +1236,25 @@ bool P4CookWholeOriginalLevel(UWorld* World, const FString& Base, FString& Error
             Saved->Bytes.SetNumZeroed(Property->ElementSize);
             Property->InitializeValue(Saved->Bytes.GetData());
             Property->CopySingleValue(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Target, Place));
+            // Only restore the pre-rerun import value if the creator has not changed this property since import.
+            if (const FString* LeftByImport = ImportAdded.Find(KeyPath))
+            {
+                P4LevelContent::FDecodedValue Expected;
+                FString ExpectedProblem;
+                if (!P4MapKit::ReadDecodedJson(std::string(TCHAR_TO_UTF8(**LeftByImport)), Expected) ||
+                    !P4LevelContent::PutValue(Target, Property, Place, Expected, KeyPath, ExpectedProblem) ||
+                    !Property->Identical(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Target, Place)))
+                    continue;
+            }
+            else
+            {
+                const UObject* Archetype = Target->GetArchetype();
+                if (!Archetype ||
+                    !Property->Identical(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Archetype, Place)))
+                    continue;
+            }
             FString Problem;
-            if (P4LevelContent::PutValue(Target, Property, Place, Value, Line.Left(Is), Problem))
+            if (P4LevelContent::PutValue(Target, Property, Place, Value, KeyPath, Problem))
                 Restored.Add(MoveTemp(Saved));
         }
         World->GetOutermost()->SetDirtyFlag(WasDirty);

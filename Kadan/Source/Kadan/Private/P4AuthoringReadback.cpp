@@ -245,16 +245,21 @@ bool P4ReadbackValue(FProperty* Property, const TSharedPtr<FJsonValue>& Source, 
         auto CollectSet = [&](const TSharedPtr<FJsonValue>& List, TArray<FString>& Keys,
                               TArray<TSharedPtr<FJsonValue>>& Projs) -> bool
         {
+            TArray<TPair<FString, TSharedPtr<FJsonValue>>> Pairs;
             for (const auto& Item : List->AsArray())
             {
                 TSharedPtr<FJsonValue> Elem;
                 FString Identity;
                 if (!P4ScalarProjection(Set->ElementProp, Item, Elem) || !P4ExactJson(Elem, Identity))
                     return P4AdmissionFail(Error, Label, TEXT("unsupported native set element readback"));
-                Keys.Add(Identity);
-                Projs.Add(Elem);
+                Pairs.Emplace(MoveTemp(Identity), Elem);
             }
-            Keys.Sort();
+            Pairs.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+            for (const auto& Pair : Pairs)
+            {
+                Keys.Add(Pair.Key);
+                Projs.Add(Pair.Value);
+            }
             return true;
         };
         TArray<FString> ExpectedKeys, ObservedKeys;

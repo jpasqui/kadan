@@ -343,12 +343,14 @@ TSharedRef<SWidget> MakeProfileCombo(
                 return;
             TArray<uint32> Tags;
             P4ReadGroundTags(Comp, Tags);
+            const auto* OldInfo = FindCollisionProfile(TCHAR_TO_UTF8(*Comp->GetCollisionProfileName().ToString()));
+            const uint32 OldDefault = OldInfo ? OldInfo->DefaultTag : 0u;
             const auto* Info = FindCollisionProfile(TCHAR_TO_UTF8(*Item->Name.ToString()));
             const uint32 Fallback = (Info && Info->DefaultTag) ? Info->DefaultTag : P4SoilGroundTag;
             if (Tags.Num() != Mesh->StaticMaterials.Num())
                 Tags.Init(Fallback, Mesh->StaticMaterials.Num());
             for (uint32& Tag : Tags)
-                if (Tag == 0u || (Tag & kCategoryMask) == 0u)
+                if (Tag == 0u || (Tag & kCategoryMask) == 0u || (OldDefault != 0u && Tag == OldDefault))
                     Tag = Fallback;
             FString Error;
             if (!P4SetComponentCollisionTags(Comp, Tags, Item->Name, Error))

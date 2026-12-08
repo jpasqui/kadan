@@ -65,7 +65,14 @@ TSharedRef<SWidget> SKadanPanel::NoticeArea()
         .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
         .Padding(FMargin(8, 5))
         .Visibility_Lambda(
-            [this]() { return !ShownError() || ShownMessage().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+            [this]()
+            {
+                if (ShownMessage().IsEmpty())
+                    return EVisibility::Collapsed;
+                // Import page uses its modal completion dialog and hides non-error banners; Mods page shows all notices
+                // (including export success, readiness, and cancellation).
+                return (Page == 0 && !ShownError()) ? EVisibility::Collapsed : EVisibility::Visible;
+            })
         .BorderBackgroundColor_Lambda(
             [this]() { return ShownError() ? FLinearColor(0.35f, 0.10f, 0.10f) : FLinearColor(0.10f, 0.20f, 0.28f); })
             [SNew(SHorizontalBox) +

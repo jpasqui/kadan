@@ -2,6 +2,7 @@
 #include "P4ModDescriptor.h"
 #include "P4NewCave.h"
 #include "P4NewLevel.h"
+#include "P4MapKitCore/dandori_stage.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
@@ -20,11 +21,10 @@ namespace
 {
 const FName NewCaveClassName = TEXT("P4NewCave");
 
-bool FindCaveFloorKeys(const UP4NewCave* Cave, TArray<FString>& OutKeys)
+FString FindOwningModId(const UP4NewCave* Cave)
 {
-    OutKeys.Reset();
     if (!IsValid(Cave))
-        return false;
+        return FString();
     const FString Package = Cave->GetOutermost()->GetName();
     TArray<FP4ModDescriptor> Mods;
     FString Error;
@@ -32,19 +32,34 @@ bool FindCaveFloorKeys(const UP4NewCave* Cave, TArray<FString>& OutKeys)
     for (const FP4ModDescriptor& Mod : Mods)
     {
         FP4ModNames Names;
-        if (!P4ModDerivedNames(Mod, Names, Error))
-            continue;
-        if (!Package.StartsWith(Names.PackageRoot + TEXT("/"), ESearchCase::IgnoreCase))
-            continue;
-        FP4NewCavePlan Plan;
-        if (P4PlanNewCave(Cave, Mod, Plan, Error))
-        {
-            for (const FP4NewCaveFloor& Floor : Plan.Floors)
-                OutKeys.Add(Floor.Key);
-            return OutKeys.Num() > 0;
-        }
+        if (P4ModDerivedNames(Mod, Names, Error) &&
+            Package.StartsWith(Names.PackageRoot + TEXT("/"), ESearchCase::IgnoreCase))
+            return Mod.Id;
     }
-    return false;
+    return FString();
+}
+
+// Computes the cave's floor portal keys purely from ModId, ShortName, and floor count (matching core/new_cave.h)
+// without touching disk or loading any floor UWorld assets.
+bool BuildCaveFloorKeys(const FString& ModId, const UP4NewCave* Cave, TArray<FString>& OutKeys)
+{
+    OutKeys.Reset();
+    if (!IsValid(Cave) || ModId.IsEmpty() || Cave->Floors.Num() == 0)
+        return false;
+    const std::string ModStr(TCHAR_TO_UTF8(*ModId));
+    const std::string IdStr(TCHAR_TO_UTF8(*Cave->ShortName));
+    if (!P4MapKit::DandoriStage::Id(ModStr) || !P4MapKit::DandoriStage::Id(IdStr))
+        return false;
+    std::string Base = "Cave_";
+    for (const std::string& Part : {ModStr, std::string("_"), IdStr})
+        for (char C : Part)
+            Base += (C == '.' || C == '-') ? '_' : C;
+    if (3 + Base.size() + 4 > P4MapKit::DandoriStage::kKeyBytes)
+        return false;
+    const FString BaseKey = UTF8_TO_TCHAR(Base.c_str());
+    for (int32 i = 0; i < Cave->Floors.Num(); ++i)
+        OutKeys.Add(FString::Printf(TEXT("%s_F%02d"), *BaseKey, i));
+    return OutKeys.Num() > 0;
 }
 
 class FP4NewCaveDetails final : public IDetailCustomization
@@ -61,6 +76,31 @@ public:
         TWeakObjectPtr<UP4NewCave> WeakCave = Cast<UP4NewCave>(Objects[0].Get());
         if (!WeakCave.IsValid())
             return;
+
+        // Read the owning mod ID once per details refresh rather than scanning mod descriptors every Slate tick.
+        const FString ModId = FindOwningModId(WeakCave.Get());
+        struct FKeyCache
+        {
+            FString LastShortName;
+            int32 LastFloorCount = -1;
+            TArray<FString> Keys;
+            bool Refresh(const FString& InModId, const UP4NewCave* Cave)
+            {
+                if (!IsValid(Cave))
+                {
+                    Keys.Reset();
+                    return false;
+                }
+                if (LastShortName != Cave->ShortName || LastFloorCount != Cave->Floors.Num())
+                {
+                    LastShortName = Cave->ShortName;
+                    LastFloorCount = Cave->Floors.Num();
+                    BuildCaveFloorKeys(InModId, Cave, Keys);
+                }
+                return Keys.Num() > 0;
+            }
+        };
+        TSharedRef<FKeyCache> KeyCache = MakeShared<FKeyCache>();
 
         IDetailCategoryBuilder& CaveCategory = DetailBuilder.EditCategory(TEXT("Cave"));
 
@@ -82,14 +122,13 @@ public:
                     SNew(STextBlock)
                     .AutoWrapText(true)
                     .Font(IDetailLayoutBuilder::GetDetailFont())
-                    .Text_Lambda([WeakCave]()
+                    .Text_Lambda([WeakCave, ModId, KeyCache]()
                     {
-                        TArray<FString> Keys;
-                        if (!FindCaveFloorKeys(WeakCave.Get(), Keys))
+                        if (!KeyCache->Refresh(ModId, WeakCave.Get()))
                             return FText::FromString(TEXT("Set Short Name and at least one floor to see keys."));
                         TArray<FString> Lines;
-                        for (int32 i = 0; i < Keys.Num(); ++i)
-                            Lines.Add(FString::Printf(TEXT("Floor %d: %s"), i + 1, *Keys[i]));
+                        for (int32 i = 0; i < KeyCache->Keys.Num(); ++i)
+                            Lines.Add(FString::Printf(TEXT("Floor %d: %s"), i + 1, *KeyCache->Keys[i]));
                         return FText::FromString(FString::Join(Lines, TEXT("\n")));
                     })
                 ]
@@ -98,16 +137,14 @@ public:
                     SNew(SButton)
                     .Text(FText::FromString(TEXT("Copy Floor 1")))
                     .ToolTipText(FText::FromString(TEXT("Copy Floor 1's To Level Name key to the clipboard.")))
-                    .IsEnabled_Lambda([WeakCave]()
+                    .IsEnabled_Lambda([WeakCave, ModId, KeyCache]()
                     {
-                        TArray<FString> Keys;
-                        return FindCaveFloorKeys(WeakCave.Get(), Keys);
+                        return KeyCache->Refresh(ModId, WeakCave.Get());
                     })
-                    .OnClicked_Lambda([WeakCave]()
+                    .OnClicked_Lambda([WeakCave, ModId, KeyCache]()
                     {
-                        TArray<FString> Keys;
-                        if (FindCaveFloorKeys(WeakCave.Get(), Keys) && Keys.Num())
-                            FPlatformApplicationMisc::ClipboardCopy(*Keys[0]);
+                        if (KeyCache->Refresh(ModId, WeakCave.Get()) && KeyCache->Keys.Num())
+                            FPlatformApplicationMisc::ClipboardCopy(*KeyCache->Keys[0]);
                         return FReply::Handled();
                     })
                 ]

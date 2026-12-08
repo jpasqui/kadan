@@ -11,7 +11,7 @@ class UWorld;
 struct FP4ModDescriptor;
 
 UCLASS(BlueprintType, meta = (DisplayName = "New cave",
-    ToolTip = "Settings for a custom story cave (floors, overworld entrance, and cave screen info)."))
+    ToolTip = "Settings for a custom story cave (floors, portal keys, and cave screen info)."))
 class KADAN_API UP4NewCave : public UDataAsset
 {
     GENERATED_BODY()

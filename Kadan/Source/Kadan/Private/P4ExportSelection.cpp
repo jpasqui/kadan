@@ -329,12 +329,10 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 {
                     const EP4OriginalComparison Cmp = Compared->Comparison;
                     const bool Equal = Cmp == EP4OriginalComparison::Equal;
-                    // A held asset or recovered game master material can stay dirty without content edits
-                    // (for example, an undone socket edit or a Lightmass/shader-cache pass).
-                    const bool Dirty = Object->GetOutermost()->IsDirty() &&
-                        !(Equal &&
-                            (P4Kadan::HasWholeGameAssetRoute(Object) ||
-                                P4Kadan::IsRecoveredGameMaster(Status.Record)));
+                    // Any non-level game asset whose live content comparison already matches its import
+                    // baseline is unchanged even if the editor left its package dirty (e.g. an undone edit,
+                    // Lightmass/shader cache, Cascade preview, or asset-editor bookkeeping).
+                    const bool Dirty = Object->GetOutermost()->IsDirty() && !(Equal && !Level);
                     AllUnchanged &= !Dirty && Equal;
                     Changed |= Dirty || Cmp == EP4OriginalComparison::Different;
                     NotCompared |= Cmp == EP4OriginalComparison::NotCompared;

@@ -267,12 +267,12 @@ void FKadanModule::AfterEngineInit()
                     P4RestoreOriginalActorAttachments(World);
                     P4ApplyOriginalLandscapeColorPreviews(World);
                     // Stock game maps ship with the game's own navigation unless exported with rebuilt nav;
-                    // prevent UE's automatic background nav rebuild from immediately dirtying freshly opened maps
-                    // or re-dirtying them right after Ctrl+S.
+                    // NoUpdateInEditor stops UE's automatic background nav rebuild from dirtying freshly opened maps
+                    // while still allowing explicit Build() calls (export, Set up level, Build Paths).
                     if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
                     {
                         NavSys->CancelBuild();
-                        NavSys->AddNavigationBuildLock(ENavigationBuildLock::Custom);
+                        NavSys->AddNavigationBuildLock(ENavigationBuildLock::NoUpdateInEditor);
                     }
                     // Clear open-time dirty marks caused by UE spawning editor-only nav actors or dropping
                     // unshipped dev sublevels during load.

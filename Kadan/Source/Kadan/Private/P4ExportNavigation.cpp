@@ -394,10 +394,10 @@ struct FExportNavigationSystem
                 Dirty.FindOrAdd(Level->GetOutermost()) = Level->GetOutermost()->IsDirty();
         if (Existing)
         {
-            if (Existing->IsNavigationBuildingLocked(ENavigationBuildLock::Custom))
+            if (Existing->IsNavigationBuildingLocked(ENavigationBuildLock::NoUpdateInEditor))
             {
                 Existing->RemoveNavigationBuildLock(
-                    ENavigationBuildLock::Custom, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
+                    ENavigationBuildLock::NoUpdateInEditor, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
                 RestoredBuildLock = true;
             }
             return true;
@@ -438,7 +438,7 @@ struct FExportNavigationSystem
                 World->DestroyActor(Actor);
         }
         if (Existing && RestoredBuildLock)
-            Existing->AddNavigationBuildLock(ENavigationBuildLock::Custom);
+            Existing->AddNavigationBuildLock(ENavigationBuildLock::NoUpdateInEditor);
         for (const auto& Pair : Dirty)
             if (Pair.Key.IsValid())
                 Pair.Key->SetDirtyFlag(Pair.Value);

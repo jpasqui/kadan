@@ -12,7 +12,7 @@ To add a mod, open **Kadan > Mods and export** and click **New mod**. Enter the 
 its suggested **ID**, enter the **Version**, and click **Save**. The mod should now appear in the
 list at the top of Mods.
 
-To switch to another mod, choose it in the list. Kadan shows what it includes, and What ships
+To switch to another mod, choose it in the list. Kadan shows what it includes, and **Package contents**
 updates by itself.
 
 To change the open mod's name or version, click **Edit**. The ID stays the same once you've saved

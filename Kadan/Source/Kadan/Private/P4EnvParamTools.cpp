@@ -136,7 +136,8 @@ void StripGameProvenance(UObject* Copy)
     }
 }
 
-void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArray<UObject*>& OutRefs, int32 Depth = 0)
+void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArray<UObject*>& OutRefs, int32 Depth = 0,
+    bool bLoadSoftRefs = true, TArray<FString>* OutUnloadedSoftPackages = nullptr)
 {
     if (!Struct || !Container || Depth > 12)
         return;
@@ -153,8 +154,14 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                 const FSoftObjectPtr& Ptr = Soft->GetPropertyValue(ValuePtr);
                 if (!Ptr.IsNull())
                 {
-                    if (UObject* Obj = Ptr.LoadSynchronous())
+                    if (UObject* Obj = bLoadSoftRefs ? Ptr.LoadSynchronous() : Ptr.Get())
                         OutRefs.Add(Obj);
+                    else if (!bLoadSoftRefs && OutUnloadedSoftPackages)
+                    {
+                        const FString Pkg = Ptr.ToSoftObjectPath().GetLongPackageName();
+                        if (!Pkg.IsEmpty())
+                            OutUnloadedSoftPackages->Add(Pkg);
+                    }
                 }
             }
             else if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Prop))
@@ -173,8 +180,14 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                         const FSoftObjectPtr& Ptr = InnerSoft->GetPropertyValue(Elem);
                         if (!Ptr.IsNull())
                         {
-                            if (UObject* Obj = Ptr.LoadSynchronous())
+                            if (UObject* Obj = bLoadSoftRefs ? Ptr.LoadSynchronous() : Ptr.Get())
                                 OutRefs.Add(Obj);
+                            else if (!bLoadSoftRefs && OutUnloadedSoftPackages)
+                            {
+                                const FString Pkg = Ptr.ToSoftObjectPath().GetLongPackageName();
+                                if (!Pkg.IsEmpty())
+                                    OutUnloadedSoftPackages->Add(Pkg);
+                            }
                         }
                     }
                     else if (const FObjectPropertyBase* InnerObj = CastField<FObjectPropertyBase>(ArrayProp->Inner))
@@ -184,13 +197,15 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                     }
                     else if (const FStructProperty* InnerStruct = CastField<FStructProperty>(ArrayProp->Inner))
                     {
-                        CollectStructObjectRefs(InnerStruct->Struct, Elem, OutRefs, Depth + 1);
+                        CollectStructObjectRefs(
+                            InnerStruct->Struct, Elem, OutRefs, Depth + 1, bLoadSoftRefs, OutUnloadedSoftPackages);
                     }
                 }
             }
             else if (const FStructProperty* StructProp = CastField<FStructProperty>(Prop))
             {
-                CollectStructObjectRefs(StructProp->Struct, ValuePtr, OutRefs, Depth + 1);
+                CollectStructObjectRefs(
+                    StructProp->Struct, ValuePtr, OutRefs, Depth + 1, bLoadSoftRefs, OutUnloadedSoftPackages);
             }
         }
     }
@@ -636,18 +651,26 @@ bool P4CopyStockEnvParamSections(UObject* SceneAsset, const FString& TargetFolde
     TSet<FString> Reserved;
     TArray<UObject*> Created;
     TSet<UObject*> Visited;
+    TArray<UObject*> RewiredNodes;
 
     TFunction<void(UObject*)> WalkAndReplace = [&](UObject* Node)
     {
         if (!P4IsEnvParamAsset(Node) || Visited.Contains(Node))
             return;
         Visited.Add(Node);
+        bool NodeModified = false;
         RewireStructEnvParamRefs(Node->GetClass(), Node, [&](UObject* Child) -> UObject*
         {
             if (!P4IsEnvParamAsset(Child))
                 return nullptr;
             if (IsStockGameAsset(Child))
             {
+                if (!NodeModified)
+                {
+                    Node->Modify();
+                    NodeModified = true;
+                    RewiredNodes.AddUnique(Node);
+                }
                 if (UObject** Existing = Cloned.Find(Child))
                     return *Existing;
                 UObject* RootCopy = nullptr;
@@ -670,17 +693,18 @@ bool P4CopyStockEnvParamSections(UObject* SceneAsset, const FString& TargetFolde
 
     {
         FScopedTransaction Transaction(FText::FromString(TEXT("Copy Stock Environment Sections")));
-        SceneAsset->Modify();
         WalkAndReplace(SceneAsset);
         if (!Error.IsEmpty())
             return false;
-        SceneAsset->MarkPackageDirty();
+        for (UObject* Node : RewiredNodes)
+            Node->MarkPackageDirty();
     }
 
-    if (bSavePackages && Created.Num() > 0)
+    if (bSavePackages && RewiredNodes.Num() > 0)
     {
-        if (!SaveCreatedPackage(SceneAsset->GetOutermost(), SceneAsset, Error))
-            return false;
+        for (UObject* Node : RewiredNodes)
+            if (!SaveCreatedPackage(Node->GetOutermost(), Node, Error))
+                return false;
     }
     OutCreatedAssets = MoveTemp(Created);
     return true;
@@ -691,25 +715,29 @@ int32 P4CountStockEnvParamSections(UObject* SceneAsset)
     if (!P4IsEnvParamAsset(SceneAsset))
         return 0;
     TSet<UObject*> Visited;
-    TSet<UObject*> Stock;
+    TSet<FString> StockPackages;
     TFunction<void(UObject*)> Walk = [&](UObject* Node)
     {
         if (!P4IsEnvParamAsset(Node) || Visited.Contains(Node))
             return;
         Visited.Add(Node);
         TArray<UObject*> Refs;
-        CollectStructObjectRefs(Node->GetClass(), Node, Refs);
+        TArray<FString> UnloadedSoftPackages;
+        CollectStructObjectRefs(Node->GetClass(), Node, Refs, 0, false, &UnloadedSoftPackages);
+        for (const FString& Pkg : UnloadedSoftPackages)
+            if (Pkg.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"), ESearchCase::IgnoreCase))
+                StockPackages.Add(Pkg.ToLower());
         for (UObject* Ref : Refs)
         {
             if (!P4IsEnvParamAsset(Ref))
                 continue;
             if (IsStockGameAsset(Ref))
-                Stock.Add(Ref);
+                StockPackages.Add(Ref->GetOutermost()->GetName().ToLower());
             Walk(Ref);
         }
     };
     Walk(SceneAsset);
-    return Stock.Num();
+    return StockPackages.Num();
 }
 
 bool UP4EnvParamLibrary::MakeControllerEnvironmentEditable(AActor* EnvController, bool bNight,

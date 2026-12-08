@@ -47,7 +47,7 @@ Follow [Export a mod](/guides/export/) and [Several mods](/guides/several-mods/)
 | **New mod** | Starts a mod: its name, ID and version. The ID names the mod's folder and files, and can't change after you save. |
 | **Add selected** | Adds the maps, assets or folders selected in the Content Browser. What they need comes along, but the levels you changed don't: add each one. |
 | **Remove** | Takes that item out of the mod. |
-| **What ships** | What the mod exports, worked out by itself when the mod's content changes. Anything that can't ship comes first, with why and **Locate**. What the game already has is only counted. |
+| **Package contents** | What the mod exports, worked out by itself when the mod's content changes. Anything that can't ship comes first, with why and **Locate**. Generated export assets are grouped below your own files, and what the game already has is only counted. |
 | **Export to** | Eden's mod folder when Eden is installed, or a folder you choose. |
 | **Cook for the game without Tsuchi** | See [Without Tsuchi](/guides/export/#without-tsuchi). |
 | **Export mod** | Checks the mod again and exports it. |

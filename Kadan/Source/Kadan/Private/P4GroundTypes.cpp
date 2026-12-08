@@ -702,14 +702,18 @@ bool P4AttachCreatorCollisionComponent(AActor* Actor, UStaticMesh* CollisionMesh
         return false;
     }
 
-    // Turn off collision on visual meshes unless the creator explicitly configured CP_Dither on them.
-    for (UStaticMeshComponent* Vis : Visual)
+    // Turn off collision on visual meshes when adding a physical collision profile (not query-only profiles like
+    // CP_DroneWall), unless the creator explicitly configured CP_Dither on them.
+    if (ProfileInfo->Mode != P4MapKit::TerrainTags::CollisionMode::QueryOnly)
     {
-        if (Vis->GetCollisionProfileName() != FName(TEXT("CP_Dither")) &&
-            Vis->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
+        for (UStaticMeshComponent* Vis : Visual)
         {
-            Vis->Modify();
-            Vis->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            if (Vis->GetCollisionProfileName() != FName(TEXT("CP_Dither")) &&
+                Vis->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
+            {
+                Vis->Modify();
+                Vis->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            }
         }
     }
 
@@ -747,6 +751,35 @@ bool P4RemoveCreatorCollisionComponent(UStaticMeshComponent* Component, FString&
     Component->Modify();
     Owner->RemoveInstanceComponent(Component);
     Component->DestroyComponent();
+    // If no physical StaticCollisionComponent remains on this actor, restore default BlockAll collision on
+    // visual StaticMeshComponents that were previously silenced to NoCollision (leaving CP_Dither intact).
+    bool bHasPhysicalCollision = false;
+    TInlineComponentArray<UStaticMeshComponent*> Remaining(Owner);
+    for (UStaticMeshComponent* Part : Remaining)
+    {
+        if (!IsValid(Part) || !P4IsStaticCollisionComponent(Part))
+            continue;
+        const auto* Info = P4MapKit::TerrainTags::FindCollisionProfile(
+            TCHAR_TO_UTF8(*Part->GetCollisionProfileName().ToString()));
+        if (!Info || Info->Mode != P4MapKit::TerrainTags::CollisionMode::QueryOnly)
+        {
+            bHasPhysicalCollision = true;
+            break;
+        }
+    }
+    if (!bHasPhysicalCollision)
+    {
+        for (UStaticMeshComponent* Part : Remaining)
+        {
+            if (IsValid(Part) && Part->GetClass() == UStaticMeshComponent::StaticClass() &&
+                Part->GetCollisionProfileName() != FName(TEXT("CP_Dither")) &&
+                Part->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
+            {
+                Part->Modify();
+                Part->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+            }
+        }
+    }
     Owner->MarkPackageDirty();
     Error.Reset();
     return true;

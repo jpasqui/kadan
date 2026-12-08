@@ -607,8 +607,14 @@ bool ParseTagArgument(const FString& Raw, uint32& OutTag, FString& Error)
     }
     if (Trimmed.StartsWith(TEXT("0x"), ESearchCase::IgnoreCase))
     {
-        const uint64 Value = FCString::Strtoui64(*Trimmed.Mid(2), nullptr, 16);
-        if (Value > 0xffffffffull || Value == 0ull)
+        const FString Hex = Trimmed.Mid(2);
+        bool bValidHex = !Hex.IsEmpty();
+        for (TCHAR C : Hex)
+            if (!FChar::IsHexDigit(C))
+                bValidHex = false;
+        TCHAR* End = nullptr;
+        const uint64 Value = bValidHex ? FCString::Strtoui64(*Hex, &End, 16) : 0ull;
+        if (!bValidHex || (End && *End != TEXT('\0')) || Value > 0xffffffffull || Value == 0ull)
         {
             Error = FString::Printf(TEXT("Invalid hex terrain tag '%s'."), *Trimmed);
             return false;

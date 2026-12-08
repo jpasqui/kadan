@@ -14,6 +14,7 @@
 #include "P4KadanReadOnly.h"
 #include "P4NewArea.h"
 #include "P4NewCave.h"
+#include "P4WorldSettingsDetails.h"
 #include "P4MapKitCore/level_template.h"
 #include "P4MapKitCore/new_level.h"
 #include "BSPOps.h"
@@ -1680,7 +1681,7 @@ FString SetUpKindLabel(EP4LevelKind Kind)
     }
 }
 
-// Infers the most likely level kind from the open world's package name, game rule, sublevels and portals.
+// Infers the most likely level kind from the open world's form (if declared), package name, game rule, sublevels and portals.
 EP4LevelKind DetectOpenLevelKind(UWorld* World)
 {
     if (!IsValid(World))
@@ -1688,19 +1689,33 @@ EP4LevelKind DetectOpenLevelKind(UWorld* World)
     const FString Package = World->GetOutermost()->GetName();
     const FString Short = FPackageName::GetShortName(Package);
     bool HasNightSublevel = false;
+    for (ULevelStreaming* Stream : World->GetStreamingLevels())
+        if (Stream && FPackageName::GetShortName(Stream->GetWorldAssetPackageName()).Contains(TEXT("Night")))
+            HasNightSublevel = true;
+    if (UObject* Form = P4FindLevelSettingsForm(World))
+    {
+        if (const UP4DandoriStage* Stage = Cast<UP4DandoriStage>(Form))
+        {
+            if (Stage->Menu == EP4DandoriMenu::Challenge)
+                return EP4LevelKind::Challenge;
+            return Stage->Menu == EP4DandoriMenu::TitleBattle ? EP4LevelKind::TitleBattle : EP4LevelKind::HubBattle;
+        }
+        if (const UP4NewCave* Cave = Cast<UP4NewCave>(Form))
+        {
+            for (int32 Index = 0; Index < Cave->Floors.Num(); ++Index)
+            {
+                if (Cave->Floors[Index].ToSoftObjectPath().GetLongPackageName() == Package)
+                    return (Index + 1 == Cave->Floors.Num()) ? EP4LevelKind::CaveLastFloor : EP4LevelKind::Cave;
+            }
+            return EP4LevelKind::Cave;
+        }
+        if (const UP4NewArea* Area = Cast<UP4NewArea>(Form))
+            return HasNightSublevel ? EP4LevelKind::NightArea : EP4LevelKind::Area;
+    }
     bool HasDownPortal = false;
     bool HasDungeonExit = false;
     bool IsChallengeRule = false;
     bool IsBattleRule = false;
-    bool IsSplitScreen = false;
-    if (AWorldSettings* Settings = World->GetWorldSettings())
-    {
-        if (FBoolProperty* Split = FindFProperty<FBoolProperty>(Settings->GetClass(), TEXT("bSplitScreen")))
-            IsSplitScreen = Split->GetPropertyValue_InContainer(Settings);
-    }
-    for (ULevelStreaming* Stream : World->GetStreamingLevels())
-        if (Stream && FPackageName::GetShortName(Stream->GetWorldAssetPackageName()).Contains(TEXT("Night")))
-            HasNightSublevel = true;
     for (ULevel* Level : World->GetLevels())
     {
         if (!Level)
@@ -1710,7 +1725,8 @@ EP4LevelKind DetectOpenLevelKind(UWorld* World)
             if (!IsValid(Actor))
                 continue;
             const FString ClassName = Actor->GetClass()->GetName();
-            if (ClassName.Contains(TEXT("GameRuleDandori")))
+            if (ClassName.Contains(TEXT("GameRuleStoryCaveOtakaraCollect")) ||
+                ClassName.Contains(TEXT("GameRuleDandori")))
                 IsChallengeRule = true;
             else if (ClassName.Contains(TEXT("GameRuleVs")) || ClassName.Contains(TEXT("GameRuleBattle")))
                 IsBattleRule = true;
@@ -1720,8 +1736,9 @@ EP4LevelKind DetectOpenLevelKind(UWorld* World)
                 HasDungeonExit = true;
         }
     }
-    if (IsBattleRule || IsSplitScreen || Package.Contains(TEXT("/VS/")) || Short.StartsWith(TEXT("DDB_")))
-        return IsSplitScreen ? EP4LevelKind::HubBattle : EP4LevelKind::TitleBattle;
+    if (IsBattleRule || Package.Contains(TEXT("/Ddb/")) || Package.Contains(TEXT("/VS/")) ||
+        Short.StartsWith(TEXT("DDB_")))
+        return EP4LevelKind::HubBattle;
     if (IsChallengeRule || Package.Contains(TEXT("/Challenge/")) || Short.StartsWith(TEXT("DDC_")))
         return EP4LevelKind::Challenge;
     if (Package.Contains(TEXT("/Cave/")) || Short.Contains(TEXT("_F0")) || Short.Contains(TEXT("_F1")) ||

@@ -1,4 +1,5 @@
 #include "P4KadanPanelModsPage.h"
+#include "P4KadanImport.h"
 #include "AssetRegistryModule.h"
 #include "ContentBrowserModule.h"
 #include "HAL/FileManager.h"
@@ -115,9 +116,47 @@ void FKadanModsPage::LocatePackage(const FString& Package)
             .SyncBrowserToAssets(Found);
     else
     {
+        UE_LOG(LogTemp, Warning, TEXT("Kadan: asset not found in project: %s"), *Package);
+        Host.NoticeError = true;
         Host.Message = TEXT("Asset not found in project (see Output Log).");
         ExportDetails = Package;
     }
+}
+
+void FKadanModsPage::ResetPackageToGame(const FString& Package)
+{
+    const FString ShortName = FPackageName::GetShortName(Package);
+    const EAppReturnType::Type Choice = FMessageDialog::Open(EAppMsgType::YesNo,
+        FText::FromString(FString::Printf(
+            TEXT("Reset %s to the stock game asset?\n\nAny local edits to this asset will be replaced by a fresh import "
+                 "from your Pikmin 4 game files."),
+            *ShortName)));
+    if (Choice != EAppReturnType::Yes)
+        return;
+
+    Host.WriteSettings();
+    Host.QueueOperation(TEXT("Resetting ") + ShortName + TEXT(" to game..."),
+        [this, Package, ShortName]()
+        {
+            FP4KadanImportSettings Settings;
+            FString Error;
+            if (!P4KadanLoadConfiguredImportSettings(Settings, Error) ||
+                !P4KadanResetGameAsset(Settings, Package, Error))
+            {
+                UE_LOG(LogTemp, Warning, TEXT("Kadan reset to game failed for %s: %s"), *Package, *Error);
+                Host.NoticeError = true;
+                Host.Message = Error;
+                ExportDetails = Error;
+                return;
+            }
+            ReviewExport(false);
+            if (ExportReady)
+            {
+                Host.NoticeError = false;
+                Host.Message = ShortName + TEXT(" reset to the stock game asset.");
+            }
+        },
+        true);
 }
 
 FString FKadanModsPage::KnownPersistentMap(const FP4ExportSelectionRow& Row)

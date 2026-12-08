@@ -180,8 +180,10 @@ bool FP4OutsideModMaterialPathTest::RunTest(const FString&)
     if (!OutsideIssue.IsEmpty())
         AddError(OutsideIssue);
 
-    TestFalse(TEXT("Creator material inside /Game/Carrot4/ is refused"),
-        P4CreatorMaterialGraphIssue(InCarrot.Get()).IsEmpty());
+    const FString CarrotIssue = P4CreatorMaterialGraphIssue(InCarrot.Get());
+    TestTrue(TEXT("Creator material inside /Game/Carrot4/ is allowed"), CarrotIssue.IsEmpty());
+    if (!CarrotIssue.IsEmpty())
+        AddError(CarrotIssue);
     TestFalse(TEXT("Creator material inside /Game/KadanPreview/ is refused"),
         P4CreatorMaterialGraphIssue(InPreview.Get()).IsEmpty());
     return !HasAnyErrors();

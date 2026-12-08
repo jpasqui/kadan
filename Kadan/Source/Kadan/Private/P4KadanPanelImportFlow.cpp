@@ -1,5 +1,6 @@
 #include "P4KadanPanelImportPage.h"
 #include "P4ExportContainer.h"
+#include "P4KadanReimportAsset.h"
 #include "Misc/MessageDialog.h"
 
 namespace P4KadanEditorPrivate
@@ -290,23 +291,23 @@ void FKadanImportPage::RequestReimport()
             }
             const TWeakPtr<SKadanPanel> Weak = Host.Self();
             RepairWindow = P4KadanImportRepair(Host.Self(), ImportPlan, SelectedPackages,
-                [Weak]()
+                [Weak](bool OverwriteLocalEdits)
                 {
                     if (const auto Panel = Weak.Pin())
                     {
-                        Panel->Import().QueueImport(false);
+                        Panel->Import().QueueImport(false, OverwriteLocalEdits);
                     }
                 });
         },
         true);
 }
 
-void FKadanImportPage::QueueImport(bool KeepExisting)
+void FKadanImportPage::QueueImport(bool KeepExisting, bool OverwriteSelectedEdits)
 {
     Host.QueueOperation(
         KeepExisting ? TEXT("Importing selected assets...")
                      : TEXT("Reimporting selected assets..."),
-        [this, KeepExisting]()
+        [this, KeepExisting, OverwriteSelectedEdits]()
         {
             {
                 FScopedSlowTask ReviewProgress(
@@ -331,7 +332,9 @@ void FKadanImportPage::QueueImport(bool KeepExisting)
             }
             Host.Message = KeepExisting ? TEXT("Importing selected assets...")
                                         : TEXT("Reimporting selected assets...");
-            ShowImportResult(P4KadanRunImport(EffectiveSettings(), ImportPlan, KeepExisting));
+            ShowImportResult(!KeepExisting && OverwriteSelectedEdits
+                    ? P4KadanRunImportResettingPackages(EffectiveSettings(), ImportPlan, SelectedPackages)
+                    : P4KadanRunImport(EffectiveSettings(), ImportPlan, KeepExisting));
         },
         true);
 }

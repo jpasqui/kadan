@@ -36,6 +36,7 @@
 namespace
 {
 TSet<FString> ReimportSlots;
+TSet<FString> ForceResetPackages;
 int32 SavedLevelScopes = 0;
 TSet<FName> PendingPackagesBeforeReimport;
 FString State(UObject* Asset, FString& Error, FP4MaterialInstanceNativeEvidence* Evidence = nullptr,
@@ -69,6 +70,26 @@ FString State(UObject* Asset, FString& Error, FP4MaterialInstanceNativeEvidence*
 bool P4KadanOwnsReimportSlot(const FString& Package)
 {
     return IsInGameThread() && ReimportSlots.Contains(Package);
+}
+
+bool P4KadanIsForceResetPackage(const FString& Package)
+{
+    return IsInGameThread() && ForceResetPackages.Contains(Package);
+}
+
+FP4KadanForceResetPackageScope::FP4KadanForceResetPackageScope(const FString& InPackage) : Package(InPackage)
+{
+    if (IsInGameThread() && !Package.IsEmpty() && !ForceResetPackages.Contains(Package))
+    {
+        ForceResetPackages.Add(Package);
+        Added = true;
+    }
+}
+
+FP4KadanForceResetPackageScope::~FP4KadanForceResetPackageScope()
+{
+    if (Added && IsInGameThread())
+        ForceResetPackages.Remove(Package);
 }
 
 FP4KadanReimportAsset::FP4KadanReimportAsset(const FString& Package) : Name(Package)
@@ -121,33 +142,38 @@ FP4KadanReimportAsset::FP4KadanReimportAsset(const FString& Package) : Name(Pack
             UE_LOG(LogTemp, Warning, TEXT("Exact MIC admission witness could not be written for %s"), *Name);
 #endif
     };
-    // Copies, replacements, unproven imports and edited originals keep their own contents.
+    // Copies, replacements, unproven imports and edited originals keep their own contents
+    // unless the user explicitly requested "Reset to game" for this exact package.
     // Source discovery has already used the game's actual package, so retaining content here
     // does not prevent the normal pipeline from finding new references.
-    const bool CreatorSource = P4HasCreatorSource(Original.Get());
-    if (CreatorSource || !P4ReadOriginalRecord(Original.Get(), Record, Why))
+    if (!P4KadanIsForceResetPackage(Name))
     {
-        KeepExisting = true;
-        Witness(CreatorSource ? TEXT("creator-source") : TEXT("record-unreadable"), nullptr, nullptr);
-        return;
-    }
-    TArray<UObject*> Roots;
-    GetObjectsWithOuter(PackageObject, Roots, false);
-    for (UObject* Root : Roots)
-        if (IsValid(Root) && Root != Original.Get() && !Root->IsA<UMetaData>())
+        const bool CreatorSource = P4HasCreatorSource(Original.Get());
+        if (CreatorSource || !P4ReadOriginalRecord(Original.Get(), Record, Why))
         {
             KeepExisting = true;
-            Witness(TEXT("extra-package-root"), nullptr, Root);
+            Witness(CreatorSource ? TEXT("creator-source") : TEXT("record-unreadable"), nullptr, nullptr);
             return;
         }
-    const auto Diagnostic = P4DiagnoseOriginalAsset(Original.Get());
-    const bool DirtyRefusal = PackageObject->IsDirty() &&
-        (!SavedLevelScopes || PendingPackagesBeforeReimport.Contains(FName(*Name)));
-    if (DirtyRefusal || (Diagnostic.Comparison != EP4OriginalComparison::Equal && !P4IsVerifiedStandIn(Original.Get())))
-    {
-        KeepExisting = true;
-        Witness(DirtyRefusal ? TEXT("dirty-package") : TEXT("original-comparison"), &Diagnostic, nullptr);
-        return;
+        TArray<UObject*> Roots;
+        GetObjectsWithOuter(PackageObject, Roots, false);
+        for (UObject* Root : Roots)
+            if (IsValid(Root) && Root != Original.Get() && !Root->IsA<UMetaData>())
+            {
+                KeepExisting = true;
+                Witness(TEXT("extra-package-root"), nullptr, Root);
+                return;
+            }
+        const auto Diagnostic = P4DiagnoseOriginalAsset(Original.Get());
+        const bool DirtyRefusal = PackageObject->IsDirty() &&
+            (!SavedLevelScopes || PendingPackagesBeforeReimport.Contains(FName(*Name)));
+        if (DirtyRefusal ||
+            (Diagnostic.Comparison != EP4OriginalComparison::Equal && !P4IsVerifiedStandIn(Original.Get())))
+        {
+            KeepExisting = true;
+            Witness(DirtyRefusal ? TEXT("dirty-package") : TEXT("original-comparison"), &Diagnostic, nullptr);
+            return;
+        }
     }
     OriginalFlags = PackageObject->GetPackageFlags();
     PreviousPackage.Reset(PackageObject);

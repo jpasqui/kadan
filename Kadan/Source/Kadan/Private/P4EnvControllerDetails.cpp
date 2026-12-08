@@ -105,6 +105,13 @@ public:
         const auto AddSceneRow = [&](bool bNight)
         {
             const FString Label = bNight ? TEXT("Night Scene") : TEXT("Day Scene");
+            struct FSceneStatusCache
+            {
+                TWeakObjectPtr<UObject> LastScene;
+                double LastTime = -10.0;
+                FText CachedText;
+            };
+            TSharedRef<FSceneStatusCache> Cache = MakeShared<FSceneStatusCache>();
             Category.AddCustomRow(FText::FromString(Label + TEXT(" EnvParamScene editable copy")))
                 .NameContent()
                 [
@@ -121,9 +128,17 @@ public:
                         SNew(STextBlock)
                         .Font(IDetailLayoutBuilder::GetDetailFont())
                         .AutoWrapText(true)
-                        .Text_Lambda([WeakController, bNight]()
+                        .Text_Lambda([WeakController, bNight, Cache]()
                         {
-                            return SceneStatusText(GetSceneSlot(WeakController.Get(), bNight));
+                            UObject* Scene = GetSceneSlot(WeakController.Get(), bNight);
+                            const double Now = FPlatformTime::Seconds();
+                            if (Cache->LastScene.Get() != Scene || (Now - Cache->LastTime) >= 1.0)
+                            {
+                                Cache->LastScene = Scene;
+                                Cache->LastTime = Now;
+                                Cache->CachedText = SceneStatusText(Scene);
+                            }
+                            return Cache->CachedText;
                         })
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 2)
@@ -303,13 +318,18 @@ public:
                         .Text(FText::FromString(TEXT("Copy Stock Sections")))
                         .ToolTipText(FText::FromString(
                             TEXT("Clone any child EnvParam sections that still reference stock game assets.")))
-                        .Visibility_Lambda([WeakScene]()
+                        .Visibility_Lambda([WeakScene, LastCount = MakeShared<TPair<double, int32>>(-10.0, 0)]()
                         {
                             UObject* Asset = WeakScene.Get();
-                            return (P4IsEnvParamAsset(Asset) && !IsStockAsset(Asset) &&
-                                P4CountStockEnvParamSections(Asset) > 0)
-                                ? EVisibility::Visible
-                                : EVisibility::Collapsed;
+                            if (!P4IsEnvParamAsset(Asset) || IsStockAsset(Asset))
+                                return EVisibility::Collapsed;
+                            const double Now = FPlatformTime::Seconds();
+                            if ((Now - LastCount->Key) >= 1.0)
+                            {
+                                LastCount->Key = Now;
+                                LastCount->Value = P4CountStockEnvParamSections(Asset);
+                            }
+                            return LastCount->Value > 0 ? EVisibility::Visible : EVisibility::Collapsed;
                         })
                         .OnClicked_Lambda([WeakScene]() -> FReply
                         {

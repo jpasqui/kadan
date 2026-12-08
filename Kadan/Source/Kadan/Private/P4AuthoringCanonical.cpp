@@ -250,10 +250,20 @@ bool P4CanonicalValue(FProperty* Property, TSharedPtr<FJsonValue>& Value, const 
         if (Value->Type != EJson::Array)
             return P4AdmissionFail(Error, Label, TEXT("native set array required"));
         TArray<TSharedPtr<FJsonValue>> Values = Value->AsArray();
+        TSet<FString> Seen;
         for (int32 Index = 0; Index < Values.Num(); ++Index)
-            if (!P4CanonicalValue(Set->ElementProp, Values[Index], Label + FString::Printf(TEXT("[%d]"), Index), Error,
-                    Depth + 1, false, CheckReferences))
+        {
+            const FString Entry = Label + FString::Printf(TEXT("[%d]"), Index);
+            if (!P4CanonicalValue(Set->ElementProp, Values[Index], Entry, Error, Depth + 1, false, CheckReferences))
                 return false;
+            TSharedPtr<FJsonValue> Projected;
+            FString Identity;
+            if (!P4ScalarProjection(Set->ElementProp, Values[Index], Projected) || !P4ExactJson(Projected, Identity))
+                return P4AdmissionFail(Error, Entry, TEXT("unsupported native set element"));
+            if (Seen.Contains(Identity))
+                return P4AdmissionFail(Error, Entry, TEXT("duplicate native set element"));
+            Seen.Add(Identity);
+        }
         Value = MakeShared<FJsonValueArray>(Values);
         return true;
     }
