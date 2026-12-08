@@ -474,7 +474,27 @@ bool FP4DirtyUnchangedRecoveredGameMasterTest::RunTest(const FString&)
     TestTrue(TEXT("Dirty unchanged recovered master resolves to UnchangedGame"),
         DirtyRow && DirtyRow->Disposition == EP4ExportDisposition::UnchangedGame);
 
-    // 2. Actual native content edit MUST still refuse even if the dirty flag is cleared.
+    // 2. Populating UMaterial::ReferencedTextureGuids (as PostLoad() does in -d3d11 after shader compilation) must
+    //    not change P4MaterialComparisonState or cause a false export refusal.
+    if (FArrayProperty* GuidsProp = FindFProperty<FArrayProperty>(UMaterial::StaticClass(), TEXT("ReferencedTextureGuids")))
+    {
+        auto* Guids = GuidsProp->ContainerPtrToValuePtr<TArray<FGuid>>(Master);
+        Guids->Add(FGuid::NewGuid());
+        Guids->Add(FGuid::NewGuid());
+    }
+    MasterPkg->SetDirtyFlag(false);
+    const FString AfterGuidsDigest = P4MaterialComparisonState(Master, Error);
+    TestEqual(TEXT("ReferencedTextureGuids cache does not alter native material comparison digest"),
+        AfterGuidsDigest, Record.ComparisonDigest);
+    FP4ExportSelectionPreview AfterGuids;
+    TestTrue(TEXT("Preview after ReferencedTextureGuids population: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, AfterGuids, Error));
+    const FP4ExportSelectionRow* GuidsRow = FindMasterRow(AfterGuids);
+    TestEqual(TEXT("No refusals after ReferencedTextureGuids population"), AfterGuids.Refused.Num(), 0);
+    TestTrue(TEXT("Master resolves to UnchangedGame after ReferencedTextureGuids population"),
+        GuidsRow && GuidsRow->Disposition == EP4ExportDisposition::UnchangedGame);
+
+    // 3. Actual native content edit MUST still refuse even if the dirty flag is cleared.
     Master->TwoSided = !Master->TwoSided;
     MasterPkg->SetDirtyFlag(false);
     FP4ExportSelectionPreview ActuallyEdited;

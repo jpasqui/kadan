@@ -132,9 +132,20 @@ static FString P4MaterialComparisonStateImpl(UMaterial* Material, FString& Error
                 Archive.SetError();
                 return;
             }
+            // UMaterial::ReferencedTextureGuids is a Lightmass cache populated by UpdateLightmassTextureTracking()
+            // from compiled MaterialResources: it is empty in -NullRHI or during deferred-compile bulk import, and
+            // populated on PostLoad() in -d3d11. Actual texture references are already hashed in Graph, Expressions,
+            // and CachedExpressionData.ReferencedTextures, so serialize an empty array here to keep native comparison
+            // renderer-independent while preserving the exact v1 byte layout for already-imported assets.
+            const bool bIgnoreLightmassTextureGuids = Owner == Material &&
+                Field->GetFName() == FName(TEXT("ReferencedTextureGuids")) &&
+                CastField<FArrayProperty>(Field) != nullptr;
+            TArray<FGuid> EmptyGuids;
             for (int32 Index = 0; Index < Dim && !Archive.IsError(); ++Index)
                 Field->SerializeItem(FStructuredArchiveFromArchive(Archive).GetSlot(),
-                    Field->ContainerPtrToValuePtr<void>(Owner, Index), nullptr);
+                    bIgnoreLightmassTextureGuids ? static_cast<void*>(&EmptyGuids)
+                                                 : Field->ContainerPtrToValuePtr<void>(Owner, Index),
+                    nullptr);
             if (Archive.IsError())
                 return;
             Observe(Path, Name, Begin);

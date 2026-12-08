@@ -1017,9 +1017,21 @@ bool P4SetUpLevel(
         if (Have.Contains(Path))
             continue;
         UClass* Class = ClassAt(Path);
+        // Stock camps have sibling Blueprint variants (e.g. GPodCampCave01_C alongside GPodCampSimple_C, or
+        // GOnyonCamp01_C alongside GOnyonCampSimple_C) under GPodCampBase_C / GOnyonCampBase_C. Count any sibling
+        // camp variant so Set up level does not spawn a duplicate starter camp on top of a stock camp.
+        UClass* MatchClass = Class;
+        if (Class && (Entry.Class == NL::kShipCamp || Entry.Class == NL::kOnionCamp))
+        {
+            UClass* Super = Class->GetSuperClass();
+            const FString ExpectedBase =
+                Entry.Class == NL::kShipCamp ? TEXT("GPodCampBase_C") : TEXT("GOnyonCampBase_C");
+            if (Super && Super->GetName() == ExpectedBase)
+                MatchClass = Super;
+        }
         int32 Count = 0;
         for (AActor* Actor : Actors)
-            Count += Class && Actor->IsA(Class);
+            Count += MatchClass && Actor->IsA(MatchClass);
         Have.Add(Path, Count);
     }
     TArray<const NL::Actor*> Lacked;
