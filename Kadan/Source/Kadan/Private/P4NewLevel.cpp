@@ -524,6 +524,45 @@ void SetWorldSettings(UWorld* World, const FValues& Values, TArray<FString>& Add
     Settings->PostEditChange();
 }
 
+// Wires BP_EnvController's CarrotSkySphere reference to the persistent level's BP_CarrotSkySphere actor, matching
+// every stock map (134/134) so runtime environment transitions drive the sky sphere as well as lights and fog.
+void LinkSkySphereToEnvController(UWorld* World, TArray<FString>& Added, TArray<FString>& Problems)
+{
+    if (!World || !World->PersistentLevel)
+        return;
+    UClass* EnvClass = ClassAt(Wide(NL::kEnv));
+    UClass* SkyClass = ClassAt(Wide(NL::kSky));
+    if (!EnvClass || !SkyClass)
+        return;
+    AActor* EnvActor = nullptr;
+    AActor* SkyActor = nullptr;
+    for (AActor* Actor : World->PersistentLevel->Actors)
+    {
+        if (!IsValid(Actor))
+            continue;
+        if (!EnvActor && Actor->IsA(EnvClass))
+            EnvActor = Actor;
+        else if (!SkyActor && Actor->IsA(SkyClass))
+            SkyActor = Actor;
+    }
+    if (!EnvActor || !SkyActor)
+        return;
+    FObjectProperty* Prop = FindFProperty<FObjectProperty>(EnvActor->GetClass(), TEXT("CarrotSkySphere"));
+    if (!Prop)
+        return;
+    if (Prop->GetObjectPropertyValue_InContainer(EnvActor) == SkyActor)
+        return;
+    if (!Prop->PropertyClass || !SkyActor->IsA(Prop->PropertyClass))
+    {
+        Problems.Add(TEXT("Kadan could not link CarrotSkySphere on BP_EnvController: incompatible class."));
+        return;
+    }
+    EnvActor->Modify();
+    Prop->SetObjectPropertyValue_InContainer(EnvActor, SkyActor);
+    EnvActor->PostEditChange();
+    Added.Add(TEXT("BP_EnvController: CarrotSkySphere"));
+}
+
 // The Lightmass settings the game builds its own levels with, which the creator's own Build Lighting then uses: its
 // environment's, with ambient occlusion and its material mask, which the game's terrain materials read. Settings the
 // creator changed stay, with ambient occlusion and its mask turned on, unless Force is set (updating environment).
@@ -732,6 +771,7 @@ bool MakeLevel(const FPlannedLevel& Planned, bool Navigation, bool Another, FP4N
         if (PlaceRecipeActor(LevelFor(World, Base, Actor.Sublevel, Found), Actor, Out.Problems))
             Added.AddUnique(TEXT("the ") + Wide(Actor.Label));
     }
+    LinkSkySphereToEnvController(World, Added, Out.Problems);
     bool Found = false;
     if (PlaceFloor(LevelFor(World, Base, "Ground", Found), float(Recipe.FloorSize), Out.Problems))
         Added.Add(TEXT("a starter floor"));
@@ -1131,6 +1171,7 @@ bool P4SetUpLevel(
         }
         if (!Settings.empty())
             SetWorldSettings(World, Settings, Out.Added, Out.Problems);
+        LinkSkySphereToEnvController(World, Out.Added, Out.Problems);
         SetGameLightmass(World, Out.Added, Options.UpdateExistingEnvironment && UpdatedEnvironment);
         if (EnvTransaction && !UpdatedEnvironment)
             EnvTransaction->Cancel();

@@ -177,15 +177,23 @@ inline Recipe RecipeFor(Kind K) {
     }
     // The area the game builds its navigation in, around the starter floor.
     R.Actors.push_back(Make(kNavBounds, "", 0, 0, 0, 0, {}, "navigation bounds"));
-    // World settings: the game's player camera for an area; the starting preset's name (and split-screen for
-    // Dandori Battles, as in DDB_AI001_P and DDB_AI002_P) for a stage. A cave's floor sets none of these
+    // World settings: the game's player camera for an area; the starting preset's name (and split-screen + VS pop
+    // table for Dandori Battles, as in DDB_AI001_P..DDB_AI006_P) for a stage; and MaxUndilatedFrameTime = 0.03 on
+    // caves, challenges and battles (matching all 110 stock indoor maps). A cave's floor sets no PresetStartName
     // (its preset's name is its own, and the game has no such row).
     if (IsArea(K))
         R.WorldSettings = {{"CameraClassOverride", "/Game/Carrot4/Core/Camera/BP_CarrotPlayerCamera_Dither.BP_CarrotPlayerCamera_Dither_C"}};
     else if (Battle)
-        R.WorldSettings = {{"PresetStartName", "YYB2"}, {"bSplitScreen", "True"}};
-    else if (!IsCave(K))
-        R.WorldSettings = {{"PresetStartName", "Poko2"}};
+        R.WorldSettings = {
+            {"PresetStartName", "YYB2"},
+            {"bSplitScreen", "True"},
+            {"VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01"},
+            {"MaxUndilatedFrameTime", "0.03"},
+        };
+    else if (IsCave(K))
+        R.WorldSettings = {{"MaxUndilatedFrameTime", "0.03"}};
+    else
+        R.WorldSettings = {{"PresetStartName", "Poko2"}, {"MaxUndilatedFrameTime", "0.03"}};
     return R;
 }
 

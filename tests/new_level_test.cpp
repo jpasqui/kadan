@@ -35,12 +35,18 @@ int main() {
     CHECK(Rule0 && Rule0->Properties[0].first == "GameSettings" &&
           Rule0->Properties[0].second.find("GameRule=StoryCaveOtakaraCollection") != std::string::npos &&
           Rule0->Properties[0].second.find("Minutes=5") != std::string::npos);
-    CHECK(Challenge.WorldSettings == (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "Poko2"}}));
+    CHECK(Challenge.WorldSettings ==
+          (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "Poko2"}, {"MaxUndilatedFrameTime", "0.03"}}));
     const Recipe Battle = RecipeFor(Kind::HubBattle);
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
     CHECK(Battle.WorldSettings ==
-          (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "YYB2"}, {"bSplitScreen", "True"}}));
+          (std::vector<std::pair<std::string, std::string>>{
+              {"PresetStartName", "YYB2"},
+              {"bSplitScreen", "True"},
+              {"VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01"},
+              {"MaxUndilatedFrameTime", "0.03"},
+          }));
     CHECK(RecipeFor(Kind::TitleBattle).WorldSettings == Battle.WorldSettings);
     // Each team's camp has its own number, as in the game's battles: the second team's is 1, the first keeps the
     // class's 0.
@@ -79,7 +85,8 @@ int main() {
               Find(R, kEnv)->Properties[1].second.find("TC_stg_Common_Panorama02_Small_HDR") != std::string::npos);
         CHECK(Count(R, kCaptain) == 1 && Count(R, kShip) == 1 && Count(R, kShipCamp) == 1 && Count(R, kNavBounds) == 1);
         CHECK(Count(R, kHole) == (K == Kind::CaveFloor) && Count(R, kExit) == (K == Kind::CaveLastFloor));
-        CHECK(R.WorldSettings.empty() && R.FloorSize > 0);
+        CHECK(R.WorldSettings == (std::vector<std::pair<std::string, std::string>>{{"MaxUndilatedFrameTime", "0.03"}}) &&
+              R.FloorSize > 0);
     }
     // Outdoor areas, challenges and battles save SkyLight.SourceType = SLS_CapturedScene so the game's
     // arrival sky-light cache fills instead of capturing an empty cubemap.
@@ -107,7 +114,9 @@ int main() {
               "/Game/Carrot4/Terrain/Cave/Type/Common/HDRI/Textures/TC_stg_Common_Panorama02_Small_HDR.TC_stg_Common_Panorama02_Small_HDR",
               "/Game/Carrot4/MasterMaterial/Unique/Black/M_Black_Master.M_Black_Master"}));
     CHECK(Assets(Challenge).size() == 2 && Assets(Challenge)[0] == Env + "Cave/Cave_Blocks/Base/EP_Cave_Blocks_Bright.EP_Cave_Blocks_Bright");
-    CHECK(Assets(Battle).size() == 2 && Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright");
+    CHECK(Assets(Battle).size() == 3 &&
+          Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright" &&
+          Assets(Battle)[2] == "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01");
     CHECK(NamesObject("/Game/Carrot4/A.A") && !NamesObject("Poko2") && !NamesObject("(bSuckWasurena=True)"));
 
     // Names, in the game's folders for each kind: an area as Carrot4/Maps/Main/Area/Area001/Area001_P, with its

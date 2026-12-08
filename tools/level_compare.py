@@ -1539,7 +1539,7 @@ def compare_by_kind(creator_set, stock_sets, min_share=1.0):
     stock = [kind_profile(s) for s in stock_sets]
     needed = max(1, math.ceil(min_share * len(stock)))
     result = {'creator': creator_set.name, 'stock': [s.name for s in stock_sets], 'missing_kinds': [],
-              'field_rules': [], 'id_rules': [], 'ranges': [], 'creator_only_kinds': []}
+              'field_rules': [], 'present_rules': [], 'id_rules': [], 'ranges': [], 'creator_only_kinds': []}
     all_keys = set(creator)
     for profile in stock:
         all_keys.update(profile)
@@ -1583,6 +1583,12 @@ def compare_by_kind(creator_set, stock_sets, min_share=1.0):
                         'creator': dict(collections.Counter(wrong).most_common(5)),
                         'creator_differing': sum(wrong.values()), 'creator_objects': len(creator[key])})
                 continue
+            if NOT_SET not in stock_values and creator_values.get(NOT_SET, 0) > 0:
+                result['present_rules'].append({
+                    'group': key[0], 'kind': key[1], 'field': field,
+                    'stock_levels': len(having), 'stock_objects': sum(len(p[key]) for p in having),
+                    'stock_examples': [v for v, _ in stock_values.most_common(4)],
+                    'creator_missing': creator_values[NOT_SET], 'creator_objects': len(creator[key])})
             # A number every stock level has once: say when the creator's is outside their range.
             singles = [next(iter(v)) for v in per_level if len(v) == 1]
             if len(singles) == len(per_level) and len(creator[key]) == 1 and all(
@@ -1612,6 +1618,15 @@ def by_kind_report(result, limit=40):
         lines.append(f"  [{item['group']}] {item['kind']} {item['field']}: stock {short(item['stock'], 80)} "
                      f"({item['stock_objects']} objects in {item['stock_levels']} levels); creator "
                      f"{item['creator_differing']}/{item['creator_objects']}: {values}")
+    if result.get('present_rules'):
+        lines.append('')
+        lines.append(f"Fields every stock object of a kind sets (varying values), missing from the creator: "
+                     f"{len(result['present_rules'])}")
+        for item in result['present_rules']:
+            examples = '; '.join(short(v, 60) for v in item['stock_examples'])
+            lines.append(f"  [{item['group']}] {item['kind']} {item['field']}: set in all {item['stock_levels']} "
+                         f"stock levels ({item['stock_objects']} objects; e.g. {examples}); creator missing "
+                         f"{item['creator_missing']}/{item['creator_objects']}")
     if result['id_rules']:
         lines.append('')
         lines.append('Ids every stock level shares, which the creator level does not: ' + ', '.join(

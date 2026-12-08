@@ -198,6 +198,8 @@ int main() {
     const std::int32_t SkyClass = B.AddImportPath("/Game/Carrot4/Terrain/Sky/BP_CarrotSkySphere", "BP_CarrotSkySphere_C", "BlueprintGeneratedClass");
     const std::int32_t SkyLightClass = B.AddImportPath("/Script/Engine", "SkyLightComponent", "Class");
     const std::int32_t RuleClass = B.AddImportPath("/Game/Carrot4/Placeables/GameRule/BP_CarrotGameRuleStory", "BP_CarrotGameRuleStory_C", "BlueprintGeneratedClass");
+    const std::int32_t WsClass = B.AddImportPath("/Script/Carrot4", "MyWorldSettings", "Class");
+    const std::int32_t VppAsset = B.AddImportPath("/Game/Carrot4/Core/VS/Pop/VPP_06", "VPP_06");
     const std::int32_t EnvDay = B.AddImportPath("/Game/Carrot4/Core/Graphics/GraphicsEnv/Area/Area002/EP_Area002_Day", "EP_Area002_Day");
     const std::int32_t EnvNight = B.AddImportPath("/Game/Carrot4/Core/Graphics/GraphicsEnv/Area/Area002/EP_Area002_Night", "EP_Area002_Night");
     const std::int32_t SkyMat = B.AddImportPath("/Game/Carrot4/Terrain/Sky/Area002/MI_Area002_Sky", "MI_Area002_Sky");
@@ -236,6 +238,12 @@ int main() {
     Put(RuleData, 0);
     B.AddExport(RuleClass, 0, "BP_CarrotGameRuleStory_0", RuleData);
 
+    std::vector<std::uint8_t> WsData;
+    B.PutObjectProp(WsData, "VsPopParameterAsset", VppAsset);
+    B.PutNone(WsData);
+    Put(WsData, 0);
+    B.AddExport(WsClass, 0, "MyWorldSettings", WsData);
+
     std::vector<std::uint8_t> Header, Body;
     B.Build("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", Header, Body);
 
@@ -244,6 +252,7 @@ int main() {
     CHECK(ReadLevelTemplate("/Game/Carrot4/Maps/Main/Area/Area002/Area002_P", Header, Body, T, Err));
     CHECK(T.HasEnv && T.HasSky);
     CHECK(T.CaveThemeType == "Brick" && T.CaveLightMode == "Dark");
+    CHECK(T.VsPopParameterAsset == "/Game/Carrot4/Core/VS/Pop/VPP_06.VPP_06");
     const auto HasProp = [](const std::vector<std::pair<std::string, std::string>>& Props,
                              const std::string& K, const std::string& V) {
         for (const auto& P : Props) if (P.first == K && P.second == V) return true;
@@ -284,6 +293,12 @@ int main() {
             CHECK(GS.find("CaveLightMode=Dark") != std::string::npos);
         }
     }
+    CHECK(!HasProp(MergedChallenge.WorldSettings, "VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_06.VPP_06"));
+
+    // ApplyTemplate onto a Battle copies VsPopParameterAsset into WorldSettings while preserving bSplitScreen.
+    const NL::Recipe MergedBattle = ApplyTemplate(NL::Kind::HubBattle, NL::RecipeFor(NL::Kind::HubBattle), T);
+    CHECK(HasProp(MergedBattle.WorldSettings, "VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_06.VPP_06"));
+    CHECK(HasProp(MergedBattle.WorldSettings, "bSplitScreen", "True"));
 
     // Undecodable allowlisted properties must fail the read and name the property instead of silently skipping it.
     {

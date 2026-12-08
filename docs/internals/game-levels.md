@@ -47,11 +47,11 @@ Kadan's recipes and generated scenes follow these examples:
 | Level | Game rule | Environment | Start |
 | --- | --- | --- | --- |
 | `Area001_P` | `BP_CarrotGameRuleStory` with `bSuckWasurena` | `EP_Area001_Day` and `_Night` | `CameraClassOverride` is `BP_CarrotPlayerCamera_Dither` |
-| `Cave003_F00_P` (challenge) | `BP_CarrotGameRuleStoryCaveOtakaraCollect`: `StoryCaveOtakaraCollection`, 5:00, `Blocks`, `Bright` | `EP_Cave_Blocks_Bright` | `Poko2`; captain 10 units above the ship and camp |
-| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`, `bSplitScreen = True`; each captain 10 units above that team's Onion and camp |
-| `Cave033_F00_P` (cave floor) | `BP_CarrotGameRuleStory` with no timer, `Soil` | `EP_Cave_Soil_Bright`, no night | Captain, ship and `GPodCampCave01` share one spot |
+| `Cave003_F00_P` (challenge) | `BP_CarrotGameRuleStoryCaveOtakaraCollect`: `StoryCaveOtakaraCollection`, 5:00, `Blocks`, `Bright` | `EP_Cave_Blocks_Bright` | `Poko2`, `MaxUndilatedFrameTime = 0.03`; captain 10 units above the ship and camp |
+| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`, `bSplitScreen = True`, `VsPopParameterAsset` (`VPP_AI01` on AI001, `VPP_06` on AI002; all 6 stock battles set a `VPP_*` table for Bonus Finds/roulette), `MaxUndilatedFrameTime = 0.03`; each captain 10 units above that team's Onion and camp |
+| `Cave033_F00_P` (cave floor) | `BP_CarrotGameRuleStory` with no timer, `Soil` | `EP_Cave_Soil_Bright`, no night | `MaxUndilatedFrameTime = 0.03`; captain, ship and `GPodCampCave01` share one spot |
 
-Each captain is in the Player sublevel, and the ship, camps and Onions are in Objects.
+Each captain is in the Player sublevel, and the ship, camps and Onions are in Objects. Every stock persistent map (134/134 in 1.1.1) wires `BP_EnvController.CarrotSkySphere` to its `BP_CarrotSkySphere` actor, and every stock cave, challenge and battle (110/110) sets `MyWorldSettings.MaxUndilatedFrameTime = 0.03`.
 
 ## Areas
 
