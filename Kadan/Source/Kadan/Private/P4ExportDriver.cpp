@@ -712,8 +712,7 @@ bool FP4ExportRun::StageMaterials()
             ? Request.ExtractedGameDirectory / TEXT(P4_GAME_CONTENT_FOLDER)
             : Request.ExtractedGameDirectory;
     // Through UE's shaders the cook compiles for the game too (GLSL_SWITCH), which UE's workers cannot.
-    if (P4UseSwitchShaderRoute())
-        SwitchInProcess.Emplace();
+    // Only take the in-process shader scope when the selection actually contains custom materials to stage.
     Materials.Emplace();
     {
         // Maps are compiled for the shader format of the build the mod is exported against.
@@ -724,10 +723,20 @@ bool FP4ExportRun::StageMaterials()
         Materials->SetShaderFormat(UTF8_TO_TCHAR(Build.Family->ShaderFormat));
     }
     TArray<UObject*> Assets;
+    bool bHasMaterialAsset = false;
     for (const FString& Package : Own)
-        Assets.Add(LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package)));
+    {
+        UObject* Loaded = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
+        if (Cast<UMaterialInterface>(Loaded))
+            bHasMaterialAsset = true;
+        Assets.Add(Loaded);
+    }
+    if (P4UseSwitchShaderRoute() && bHasMaterialAsset)
+        SwitchInProcess.Emplace();
     if (!Materials->Prepare(Names.PackageRoot, Assets, Error))
         return Fail(Error);
+    if (P4UseSwitchShaderRoute() && !SwitchInProcess.IsSet() && Materials->HasMaterials())
+        SwitchInProcess.Emplace();
     Result.Told.Append(Materials->Told());
     for (UObject* Asset : Assets)
         if (Asset)

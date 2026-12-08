@@ -2,9 +2,11 @@
 
 #include "P4BlueprintPlan.h"
 #include "Channels/MovieSceneFloatChannel.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FrameRate.h"
 #include "Misc/OutputDevice.h"
+#include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/UnrealType.h"
@@ -14,8 +16,69 @@ namespace P4Plan
 	const TCHAR* const Format = TEXT("p4-blueprint-plan");
 	const int32 Version = 1;
 
+	namespace
+	{
+		struct FCachedPlan
+		{
+			int64 Size = -1;
+			FDateTime MTime;
+			TSharedPtr<FJsonObject> Plan;
+		};
+		constexpr int64 MaxCachedPlanBytes = 32ll * 1024 * 1024;
+		constexpr int64 MaxSingleCachedPlanBytes = 1024ll * 1024;
+		int32 PlanCacheDepth = 0;
+		int64 PlanCacheBytes = 0;
+		TMap<FString, FCachedPlan> PlanCache;
+	}
+
+	FCacheScope::FCacheScope()
+	{
+		if (IsInGameThread())
+			++PlanCacheDepth;
+	}
+
+	FCacheScope::~FCacheScope()
+	{
+		if (IsInGameThread() && PlanCacheDepth > 0 && --PlanCacheDepth == 0)
+			ClearCache();
+	}
+
+	void Evict(const FString& File)
+	{
+		if (!IsInGameThread() || PlanCache.Num() == 0)
+			return;
+		const FString Key = FPaths::ConvertRelativePathToFull(File);
+		FCachedPlan Removed;
+		if (PlanCache.RemoveAndCopyValue(Key, Removed) && Removed.Size > 0)
+			PlanCacheBytes = FMath::Max<int64>(0, PlanCacheBytes - Removed.Size);
+	}
+
+	void ClearCache()
+	{
+		if (!IsInGameThread())
+			return;
+		PlanCache.Empty();
+		PlanCacheBytes = 0;
+	}
+
 	TSharedPtr<FJsonObject> Load(const FString& File, FString& Why)
 	{
+		const bool bUseCache = IsInGameThread() && PlanCacheDepth > 0;
+		FString Key;
+		FFileStatData Stat;
+		if (bUseCache)
+		{
+			Key = FPaths::ConvertRelativePathToFull(File);
+			Stat = IFileManager::Get().GetStatData(*Key);
+			if (Stat.bIsValid && !Stat.bIsDirectory)
+			{
+				if (const FCachedPlan* Cached = PlanCache.Find(Key))
+				{
+					if (Cached->Size == Stat.FileSize && Cached->MTime == Stat.ModificationTime && Cached->Plan.IsValid())
+						return Cached->Plan;
+				}
+			}
+		}
 		FString Text;
 		TSharedPtr<FJsonObject> Plan;
 		if (!FFileHelper::LoadFileToString(Text, *File))
@@ -34,6 +97,16 @@ namespace P4Plan
 		{
 			Why = FString::Printf(TEXT("%s is not an import plan of version %d (it says \"%s\", version %d)"), *File, Version, *Held, (int32)Number);
 			return nullptr;
+		}
+		if (bUseCache && Stat.bIsValid && !Stat.bIsDirectory &&
+			Stat.FileSize > 0 && Stat.FileSize <= MaxSingleCachedPlanBytes &&
+			PlanCacheBytes + Stat.FileSize <= MaxCachedPlanBytes)
+		{
+			if (const FCachedPlan* Prior = PlanCache.Find(Key))
+				if (Prior->Size > 0)
+					PlanCacheBytes = FMath::Max<int64>(0, PlanCacheBytes - Prior->Size);
+			PlanCache.Add(Key, FCachedPlan{ Stat.FileSize, Stat.ModificationTime, Plan });
+			PlanCacheBytes += Stat.FileSize;
 		}
 		return Plan;
 	}

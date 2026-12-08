@@ -15,6 +15,8 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "Misc/SecureHash.h"
 #if PLATFORM_WINDOWS
 #include "Windows/WindowsHWrapper.h"
 #elif PLATFORM_UNIX
@@ -77,37 +79,56 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
     const double Deadline = FPlatformTime::Seconds() + Timeout;
     bool Okay = true;
     int64 Total = 0;
-    auto Drain = [&]()
+    auto Drain = [&](bool bFull)
     {
-        TArray<uint8> Part;
-        FPlatformProcess::ReadPipeToArray(Read, Part);
-        // Binary output is never shown, but the last bytes can still say the tool ran out of memory.
-        LastBytes.Append(Part);
-        if (LastBytes.Num() > 512)
-            LastBytes.RemoveAt(0, LastBytes.Num() - 512, false);
-        if (!Okay)
-            return;
-        if (Part.Num() > ByteLimit - Total)
+        int32 Rounds = 0;
+        int64 Drained = 0;
+        for (;;)
         {
-            Error = TEXT("The container tool printed more than this export reads.");
-            Okay = false;
-        }
-        else
-        {
-            Total += Part.Num();
-            if (Sink)
+            if (!bFull && (Rounds >= 16 || Drained >= 256 * 1024))
+                break;
+            TArray<uint8> Part;
+            FPlatformProcess::ReadPipeToArray(Read, Part);
+            if (!Part.Num())
+                break;
+            ++Rounds;
+            Drained += Part.Num();
+            // Binary output is never shown, but the last bytes can still say the tool ran out of memory.
+            LastBytes.Append(Part);
+            if (LastBytes.Num() > 512)
+                LastBytes.RemoveAt(0, LastBytes.Num() - 512, false);
+            if (!Okay)
+                break;
+            if (Part.Num() > ByteLimit - Total)
             {
-                if (Part.Num() && !(*Sink)(Part.GetData(), Part.Num(), Error))
-                    Okay = false;
+                Error = TEXT("The container tool printed more than this export reads.");
+                Okay = false;
+                break;
             }
             else
-                Bytes.Append(Part);
+            {
+                Total += Part.Num();
+                if (Sink)
+                {
+                    if (!(*Sink)(Part.GetData(), Part.Num(), Error))
+                    {
+                        Okay = false;
+                        break;
+                    }
+                }
+                else
+                {
+                    if (Bytes.Max() < Bytes.Num() + Part.Num())
+                        Bytes.Reserve(FMath::Max(Bytes.Num() * 2, Bytes.Num() + Part.Num()));
+                    Bytes.Append(Part);
+                }
+            }
         }
     };
     while (FPlatformProcess::IsProcRunning(Process))
     {
         P4PulseExportProgress();
-        Drain();
+        Drain(false);
         // A cancel stops the tool: the export's work folder is reset the next time anyway.
         const bool Canceled = Okay && P4ExportCancelRequested();
         if (!Okay || Canceled || FPlatformTime::Seconds() >= Deadline)
@@ -122,7 +143,7 @@ bool RunOnce(const FString& Executable, const TArray<FString>& Args, double Time
         }
         FPlatformProcess::Sleep(0.001f);
     }
-    Drain();
+    Drain(Okay);
     int32 Code = -1;
     if (!FPlatformProcess::GetProcReturnCode(Process, &Code) || Code != 0)
     {
@@ -237,9 +258,75 @@ bool Text(const TArray<uint8>& Bytes, FString& Out, FString& Error)
     return true;
 }
 
-bool Header(const FP4ExportContainerTools& Tools, const FString& Utoc, const FString& Work,
-    P4MapKit::Export::ContainerHeader& Out, FString& Error, FString* Digest = nullptr)
+#if PLATFORM_WINDOWS
+bool UtocFileStamp(const FString& File, FString& OutStamp)
 {
+    const HANDLE H = CreateFileW(*File, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (H == INVALID_HANDLE_VALUE)
+        return false;
+    BY_HANDLE_FILE_INFORMATION I{};
+    const bool Known = GetFileInformationByHandle(H, &I) != 0;
+    CloseHandle(H);
+    if (!Known)
+        return false;
+    OutStamp = FString::Printf(TEXT("%u|%u|%u|%u|%u|%u|%u"), I.dwVolumeSerialNumber, I.nFileIndexHigh, I.nFileIndexLow,
+        I.nFileSizeHigh, I.nFileSizeLow, I.ftLastWriteTime.dwHighDateTime, I.ftLastWriteTime.dwLowDateTime);
+    return true;
+}
+
+constexpr uint32 HeaderCacheMagic = 0x4B484332u; // "KHC2"
+constexpr int32 HeaderCacheEnvelopeBytes = 4 + 4 + 20; // Magic + BodySize + SHA1
+
+FString HeaderCacheFile(const FString& UtocDigest, const FString& RetocDigest)
+{
+    if (UtocDigest.Len() != 64 || RetocDigest.Len() != 64)
+        return FString();
+    const FString Key = FString::Printf(TEXT("utoc-header-2|%s|%s"), *UtocDigest, *RetocDigest);
+    return FPaths::Combine(
+        FPlatformProcess::UserSettingsDir(), TEXT("Kadan/RegistryCache"), TEXT("hdr-") + FMD5::HashAnsiString(*Key) + TEXT(".bin"));
+}
+#endif
+
+bool Header(const FP4ExportContainerTools& Tools, const FString& Utoc, const FString& Work,
+    P4MapKit::Export::ContainerHeader& Out, FString& Error, FString* Digest = nullptr,
+    const FString* KnownUtocDigest = nullptr, const FString* KnownRetocDigest = nullptr)
+{
+#if PLATFORM_WINDOWS
+    const FString CachePath =
+        (KnownUtocDigest && KnownRetocDigest) ? HeaderCacheFile(*KnownUtocDigest, *KnownRetocDigest) : FString();
+    if (!CachePath.IsEmpty())
+    {
+        TArray<uint8> CachedBytes;
+        if (FFileHelper::LoadFileToArray(CachedBytes, *CachePath, FILEREAD_Silent) &&
+            CachedBytes.Num() > HeaderCacheEnvelopeBytes &&
+            CachedBytes.Num() <= HeaderCacheEnvelopeBytes + 64 * 1024 * 1024)
+        {
+            uint32 Magic = 0;
+            uint32 BodySize = 0;
+            uint8 ExpectedHash[20] = {};
+            FMemory::Memcpy(&Magic, CachedBytes.GetData(), 4);
+            FMemory::Memcpy(&BodySize, CachedBytes.GetData() + 4, 4);
+            FMemory::Memcpy(ExpectedHash, CachedBytes.GetData() + 8, 20);
+            if (Magic == HeaderCacheMagic &&
+                uint64(CachedBytes.Num()) == uint64(HeaderCacheEnvelopeBytes) + uint64(BodySize) && BodySize > 0)
+            {
+                const uint8* Payload = CachedBytes.GetData() + HeaderCacheEnvelopeBytes;
+                uint8 ActualHash[20] = {};
+                FSHA1::HashBuffer(Payload, BodySize, ActualHash);
+                if (FMemory::Memcmp(ActualHash, ExpectedHash, 20) == 0)
+                {
+                    std::vector<std::uint8_t> Native(Payload, Payload + BodySize);
+                    std::string Why;
+                    if (P4MapKit::Export::ReadContainerHeader(Native, Out, Why))
+                    {
+                        if (!Digest || P4HashSourceBuffers(Payload, int32(BodySize), nullptr, 0, *Digest))
+                            return true;
+                    }
+                }
+            }
+        }
+    }
+#endif
     TArray<uint8> Bytes;
     FString Listing;
     if (!Run(Tools.Retoc, {TEXT("list"), Utoc}, Tools.TimeoutSeconds, Bytes, Error) || !Text(Bytes, Listing, Error))
@@ -304,6 +391,28 @@ bool Header(const FP4ExportContainerTools& Tools, const FString& Utoc, const FSt
         Error = TEXT("Cannot hash actual container header bytes");
         return false;
     }
+#if PLATFORM_WINDOWS
+    if (!CachePath.IsEmpty())
+    {
+        TArray<uint8> Wrapped;
+        Wrapped.SetNumUninitialized(HeaderCacheEnvelopeBytes + Bytes.Num());
+        const uint32 Magic = HeaderCacheMagic;
+        const uint32 BodySize = uint32(Bytes.Num());
+        uint8 Hash[20] = {};
+        FSHA1::HashBuffer(Bytes.GetData(), Bytes.Num(), Hash);
+        FMemory::Memcpy(Wrapped.GetData(), &Magic, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 4, &BodySize, 4);
+        FMemory::Memcpy(Wrapped.GetData() + 8, Hash, 20);
+        if (Bytes.Num() > 0)
+            FMemory::Memcpy(Wrapped.GetData() + HeaderCacheEnvelopeBytes, Bytes.GetData(), Bytes.Num());
+        const FString Temporary =
+            CachePath + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(CachePath), true);
+        if (FFileHelper::SaveArrayToFile(Wrapped, *Temporary) &&
+            !IFileManager::Get().Move(*CachePath, *Temporary, true, true))
+            IFileManager::Get().Delete(*Temporary, false, true, true);
+    }
+#endif
     return true;
 }
 
@@ -498,6 +607,38 @@ bool P4ReadExportGameInventory(const FP4ExportContainerTools& Tools, const FStri
     FP4ExportGameInventory& Out, FString& Error)
 {
     const FString Utoc = FPaths::Combine(Paks, P4GameContainerIn(Paks) + TEXT(".utoc"));
+    FP4CurrentGameRegistryPtr Registry;
+    if (!P4AcquireCurrentGameRegistry(Tools, Paks, Work, Registry, Error))
+        return false;
+#if PLATFORM_WINDOWS
+    struct FCachedInventory
+    {
+        FString CanonicalPaks, UtocStamp, RegistryDigest, RetocDigest;
+        FP4ExportGameInventory Inventory;
+    };
+    static FCriticalSection InventoryCacheLock;
+    static FCachedInventory InventoryCache;
+    FString CanonicalPaks = FPaths::ConvertRelativePathToFull(Paks);
+    FPaths::NormalizeDirectoryName(CanonicalPaks);
+    FString NowStamp;
+    if (UtocFileStamp(Utoc, NowStamp))
+    {
+        FScopeLock Lock(&InventoryCacheLock);
+        if (InventoryCache.Inventory.IsValid() && FPaths::IsSamePath(InventoryCache.CanonicalPaks, CanonicalPaks) &&
+            InventoryCache.UtocStamp == NowStamp &&
+            P4ExactNativeString(InventoryCache.RegistryDigest, Registry->RegistrySha256()) &&
+            P4ExactNativeString(InventoryCache.RetocDigest, Registry->RetocSha256()))
+        {
+            if (Registry->IsCurrent(Tools, Paks, Error))
+            {
+                Out = InventoryCache.Inventory;
+                Error.Reset();
+                return true;
+            }
+            return false;
+        }
+    }
+#endif
     int64 UtocSize = 0;
     FString BeforeUtoc;
     if (!P4HashFile(Utoc, int64(512) * 1024 * 1024, UtocSize, BeforeUtoc) || UtocSize <= 0)
@@ -505,9 +646,8 @@ bool P4ReadExportGameInventory(const FP4ExportContainerTools& Tools, const FStri
         Error = TEXT("Actual game container index is unreadable or exceeds its bound");
         return false;
     }
-    FP4CurrentGameRegistryPtr Registry;
     TArray<FString> Names;
-    if (!P4AcquireCurrentGameRegistry(Tools, Paks, Work, Registry, Error) || !Registry->PackageNames(Names, Error))
+    if (!Registry->PackageNames(Names, Error))
         return false;
     FP4ExportGameInventory Result;
     Result.RegistryDigest = Registry->RegistrySha256();
@@ -537,7 +677,8 @@ bool P4ReadExportGameInventory(const FP4ExportContainerTools& Tools, const FStri
         return false;
     }
     P4MapKit::Export::ContainerHeader Actual;
-    if (!Header(Tools, Utoc, Work, Actual, Error, &Result.HeaderDigest))
+    const FString RetocDigest = Registry->RetocSha256();
+    if (!Header(Tools, Utoc, Work, Actual, Error, &Result.HeaderDigest, &BeforeUtoc, &RetocDigest))
         return false;
     int64 AfterSize = 0;
     if (!P4HashFile(Utoc, int64(512) * 1024 * 1024, AfterSize, Result.UtocDigest) || AfterSize != UtocSize ||
@@ -569,6 +710,18 @@ bool P4ReadExportGameInventory(const FP4ExportContainerTools& Tools, const FStri
     if (!Registry->IsCurrent(Tools, Paks, Error))
         return false;
     Result.Valid = true;
+#if PLATFORM_WINDOWS
+    FString AfterStamp;
+    if (UtocFileStamp(Utoc, AfterStamp) && AfterStamp == NowStamp)
+    {
+        FScopeLock Lock(&InventoryCacheLock);
+        InventoryCache.CanonicalPaks = CanonicalPaks;
+        InventoryCache.UtocStamp = AfterStamp;
+        InventoryCache.RegistryDigest = Result.RegistryDigest;
+        InventoryCache.RetocDigest = RetocDigest;
+        InventoryCache.Inventory = Result;
+    }
+#endif
     Out = MoveTemp(Result);
     Error.Reset();
     return true;

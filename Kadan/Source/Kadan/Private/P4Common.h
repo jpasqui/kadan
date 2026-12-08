@@ -27,3 +27,10 @@ TSharedPtr<FJsonObject> P4ParseJsonObject(const FString& Text);
 FString P4CondensedJson(const TSharedRef<FJsonObject>& Object);
 FString P4CondensedJson(const TArray<TSharedPtr<FJsonValue>>& Values);
 FString P4CondensedJson(const TSharedPtr<FJsonValue>& Value);
+
+class UMaterialInterface;
+// True while a bulk import run is deferring editor shader compilation until the run ends.
+bool P4IsDeferringMaterialShaderCompiles();
+// Records a material whose editor shader compilation was deferred or canceled so still-loaded
+// materials re-queue rendering shaders when the bulk import finishes.
+void P4NoteDeferredMaterialShaderCompile(UMaterialInterface* Material);

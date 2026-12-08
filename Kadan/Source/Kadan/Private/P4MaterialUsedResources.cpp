@@ -266,6 +266,111 @@ int32 P4TracedMaterialOwnerGraphHits()
 {
     return UsedTraceCache().GraphHits;
 }
+void P4ClearMaterialUsedTraceCache()
+{
+    if (IsInGameThread())
+        UsedTraceCache().Clear();
+}
+
+void P4PretraceMaterialOwners(const TArray<FP4MaterialFamilySourcesPtr>& Families,
+    const UsedM::MaterialOriginalImportRawResolver& Raw, const UsedM::MaterialOriginalArchiveAccess& Archive,
+    const FString& HeldArchiveSha256)
+{
+    if (!IsInGameThread() || Families.Num() < 2 || HeldArchiveSha256.Len() != 64)
+        return;
+    const std::string ArchiveKey = UsedUtf8(HeldArchiveSha256);
+    auto& Cache = UsedTraceCache();
+    struct FFamilySnapshots
+    {
+        std::map<std::string, UsedM::MaterialOriginalImportRawAsset> Map;
+    };
+    struct FOwnerTask
+    {
+        std::string Owner;
+        TSharedPtr<FFamilySnapshots> Family;
+    };
+    TArray<FOwnerTask> Work;
+    std::set<std::string> SeenOwners;
+    for (const FP4MaterialFamilySourcesPtr& Family : Families)
+    {
+        if (!Family.IsValid())
+            continue;
+        auto Snapshots = MakeShared<FFamilySnapshots>();
+        bool Ok = true;
+        try
+        {
+            for (const auto& Binding : Family->Bindings())
+                Snapshots->Map.emplace(UsedUtf8(Binding.Package), UsedRaw(Binding));
+        }
+        catch (...)
+        {
+            Ok = false;
+        }
+        if (!Ok)
+            continue;
+        const UsedM::MaterialOriginalImportRawResolver FamilyRead =
+            [&Snapshots, &Raw](const std::string& Package, UsedM::MaterialOriginalImportRawAsset& Out)
+        {
+            const auto Found = Snapshots->Map.find(Package);
+            if (Found != Snapshots->Map.end())
+            {
+                Out = Found->second;
+                return true;
+            }
+            return Raw && Raw(Package, Out);
+        };
+        for (const auto& Pair : Family->ShaderOwners())
+        {
+            const std::string Owner = UsedUtf8(Pair.Value);
+            if (!SeenOwners.insert(Owner).second)
+                continue;
+            UsedM::FMaterialUsedResourceDiscovery Existing;
+            if (!Cache.Find(Owner, FamilyRead, ArchiveKey, Existing))
+                Work.Add({Owner, Snapshots});
+        }
+    }
+    if (Work.Num() < 2)
+        return;
+    std::vector<UsedM::FMaterialUsedResourceDiscovery> Traced(size_t(Work.Num()));
+    std::vector<FP4MaterialUsedTraceCache::FReads> Witness(size_t(Work.Num()));
+    std::unique_ptr<bool[]> Cacheable(new bool[size_t(Work.Num())]);
+    std::unique_ptr<bool[]> Succeeded(new bool[size_t(Work.Num())]);
+    for (int32 i = 0; i < Work.Num(); ++i)
+    {
+        Cacheable[size_t(i)] = true;
+        Succeeded[size_t(i)] = false;
+    }
+    FCriticalSection ReadLock;
+    UsedRunParallel(size_t(Work.Num()),
+        [&](std::size_t i)
+        {
+            const FOwnerTask& Task = Work[int32(i)];
+            const UsedM::MaterialOriginalImportRawResolver Own =
+                [&Task, &Raw, &ReadLock](const std::string& Package, UsedM::MaterialOriginalImportRawAsset& Out)
+            {
+                const auto Found = Task.Family->Map.find(Package);
+                if (Found != Task.Family->Map.end())
+                {
+                    Out = Found->second;
+                    return true;
+                }
+                FScopeLock Hold(&ReadLock);
+                return Raw && Raw(Package, Out);
+            };
+            try
+            {
+                Traced[i] = UsedM::DiscoverOriginalMaterialUsedResources(
+                    Task.Owner, FP4MaterialUsedTraceCache::Logging(Own, Witness[i], Cacheable[i]), Archive);
+                Succeeded[i] = true;
+            }
+            catch (...)
+            {
+            }
+        });
+    for (int32 i = 0; i < Work.Num(); ++i)
+        if (Succeeded[size_t(i)] && Cacheable[size_t(i)])
+            Cache.Keep(Work[i].Owner, ArchiveKey, std::move(Witness[size_t(i)]), Traced[size_t(i)]);
+}
 
 FP4MaterialUsedResources P4DiscoverMaterialUsedResourcesNative(const FP4MaterialFamilySources& Family,
     const UsedM::MaterialOriginalImportRawResolver& Raw, const UsedM::MaterialOriginalArchiveAccess& Archive,

@@ -147,17 +147,28 @@ FP4KadanImportPlan P4KadanPlanImport(const TArray<TSharedPtr<FP4KadanSourceAsset
         }
     }
     TMap<FName, int32> References;
+    TMap<FName, bool> ExistingCache;
+    ExistingCache.Reserve(Wanted.Num());
+    auto IsExistingReal = [&](const FName& Id, const FString& Pkg) -> bool
+    {
+        if (const bool* Cached = ExistingCache.Find(Id))
+            return *Cached;
+        const bool Exists = ExistingReal(Pkg);
+        ExistingCache.Add(Id, Exists);
+        return Exists;
+    };
     for (const FName& Identity : Wanted)
     {
         const auto& Asset = ByPackage[Identity];
         const FString& Package = Asset->Package;
         Plan.Assets.Add(Asset);
         Plan.SourceBytes += Asset->SourceBytes;
-        if (ExistingReal(Package))
+        const bool AlreadyExists = IsExistingReal(Identity, Package);
+        if (AlreadyExists)
             ++Plan.AlreadyPresent;
         else
             Plan.RemainingSourceBytes += Asset->SourceBytes;
-        const bool Preserved = Resume && ExistingReal(Package);
+        const bool Preserved = Resume && AlreadyExists;
         for (const FString& Dependency : ExecutionDependencies(*Asset))
         {
             const bool Soft = SoftDependency(*Asset, Dependency);
@@ -182,8 +193,8 @@ FP4KadanImportPlan P4KadanPlanImport(const TArray<TSharedPtr<FP4KadanSourceAsset
             const auto& Required = ByPackage[DependencyIdentity];
             const bool DeclaredClassEdge = Plan.DeclarationReferences.Contains(Identity) &&
                 BlueprintKind(Required->Kind) && Required->Kind != TEXT("LevelSequence");
-            if (!Soft && !Preserved && !ExistingReal(Dependency) && Rank(Required->Kind) > Rank(Asset->Kind) &&
-                !DeclaredClassEdge)
+            if (!Soft && !Preserved && Rank(Required->Kind) > Rank(Asset->Kind) && !DeclaredClassEdge &&
+                !IsExistingReal(DependencyIdentity, Dependency))
                 Plan.Problems.AddUnique(Package + TEXT(" needs the ") + Required->Kind + TEXT(" ") + Dependency +
                     TEXT(", which imports later, so it cannot be imported yet."));
         }

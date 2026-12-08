@@ -675,7 +675,7 @@ void Layout(UMaterial* Material)
 
 namespace P4MaterialGraph
 {
-UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Error)
+UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Error, bool bDeferShaderCompile)
 {
     Error.Reset();
     if (!IsInGameThread())
@@ -1068,7 +1068,23 @@ UMaterial* Build(const FString& GraphJson, const FString& Package, FString& Erro
     }
     Layout(Material);
     Material->PreEditChange(nullptr);
-    Material->PostEditChange();
+    if (bDeferShaderCompile)
+    {
+        // Bulk import without shader wait: update cached expression data, shading model, StateId,
+        // and lightmass tracking without triggering CacheResourceShadersForRendering (which spawns
+        // ShaderCompileWorker processes) or FGlobalComponentRecreateRenderStateContext. Any
+        // material still loaded when the import finishes is re-queued then.
+        Material->UpdateCachedExpressionData();
+        Material->RebuildShadingModelField();
+        Material->StateId = FGuid::NewGuid();
+        FPropertyChangedEvent Interactive(nullptr, EPropertyChangeType::Interactive);
+        Material->PostEditChangeProperty(Interactive);
+        if (GIsEditor)
+            Material->UpdateLightmassTextureTracking();
+        P4NoteDeferredMaterialShaderCompile(Material);
+    }
+    else
+        Material->PostEditChange();
     if (Package.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"), ESearchCase::CaseSensitive))
     {
         // A recovered game master is reference material. The first release exports instances and

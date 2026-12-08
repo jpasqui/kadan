@@ -116,6 +116,78 @@ void KeepBoundRead(const FString& Key, const FP4KadanSourceBinding& Binding, int
 }
 } //namespace
 
+namespace
+{
+void AddSourcesToMaps(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources,
+    TMap<FName, FP4KadanImportSourceScope::FPaths>& Paths, TSet<FName>& Ambiguous)
+{
+    // A material import binds its family's rows again for each instance, so what a row binds is kept with the
+    // row's own words: a row kept under the same address with other words is worked out again.
+    struct FMade
+    {
+        FString Package, Header, Body;
+        bool Valid = false;
+        FName Key;
+        FP4KadanImportSourceScope::FPaths Value;
+    };
+    static TMap<const FP4KadanSourceAsset*, FMade> Made;
+    if (Made.Num() > 200000)
+        Made.Reset();
+    Paths.Reserve(Paths.Num() + Sources.Num());
+    for (const auto& Source : Sources)
+    {
+        if (!Source.IsValid())
+            continue;
+        FMade* Row = Made.Find(Source.Get());
+        if (!Row || !Row->Package.Equals(Source->Package, ESearchCase::CaseSensitive) ||
+            !Row->Header.Equals(Source->Header, ESearchCase::CaseSensitive) ||
+            !Row->Body.Equals(Source->Body, ESearchCase::CaseSensitive))
+        {
+            Row = &Made.Add(Source.Get(), FMade{Source->Package, Source->Header, Source->Body});
+            Row->Valid = Canonical(Source->Package);
+            if (Row->Valid)
+            {
+                Row->Key = FName(*Source->Package);
+                Row->Value = FP4KadanImportSourceScope::FPaths{Source->Package,
+                    ::FPaths::ConvertRelativePathToFull(Source->Header),
+                    ::FPaths::ConvertRelativePathToFull(Source->Body)};
+                // Keep missing paths bound, so read failure cannot select another file.
+                if (Source->Header.IsEmpty())
+                    Row->Value.Header.Reset();
+                if (Source->Body.IsEmpty())
+                    Row->Value.Body.Reset();
+            }
+        }
+        if (!Row->Valid)
+            continue;
+        const FName Key = Row->Key;
+        if (Ambiguous.Contains(Key))
+            continue;
+        const FP4KadanImportSourceScope::FPaths& Value = Row->Value;
+        if (const FP4KadanImportSourceScope::FPaths* Prior = Paths.Find(Key))
+        {
+            if (!Prior->Package.Equals(Value.Package, ESearchCase::CaseSensitive) ||
+                !::FPaths::IsSamePath(Prior->Header, Value.Header) || !::FPaths::IsSamePath(Prior->Body, Value.Body))
+            {
+                Paths.Remove(Key);
+                Ambiguous.Add(Key);
+            }
+        }
+        else
+            Paths.Add(Key, Value);
+    }
+}
+} // namespace
+
+TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> FP4KadanImportSourceScope::PrepareBase(
+    const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources)
+{
+    check(IsInGameThread());
+    auto Prepared = MakeShared<FPreparedBase>();
+    AddSourcesToMaps(Sources, Prepared->Paths, Prepared->Ambiguous);
+    return Prepared;
+}
+
 FP4KadanImportSourceScope::FP4KadanImportSourceScope(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources)
 {
     check(IsInGameThread());
@@ -124,6 +196,17 @@ FP4KadanImportSourceScope::FP4KadanImportSourceScope(const TArray<TSharedPtr<FP4
     Previous = Active;
     Active = this;
     AddSources(Sources);
+}
+FP4KadanImportSourceScope::FP4KadanImportSourceScope(
+    const TSharedPtr<const FPreparedBase>& InBase, const TArray<TSharedPtr<FP4KadanSourceAsset>>& Overrides)
+    : Base(InBase)
+{
+    check(IsInGameThread());
+    if (!Active)
+        ++Generation;
+    Previous = Active;
+    Active = this;
+    AddSources(Overrides);
 }
 FP4KadanImportSourceScope::~FP4KadanImportSourceScope()
 {
@@ -147,64 +230,16 @@ int64 P4KadanImportGeneration()
 void FP4KadanImportSourceScope::AddSources(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Sources)
 {
     check(IsInGameThread());
-    // A material import binds its family's rows again for each instance, so what a row binds is kept with the
-    // row's own words: a row kept under the same address with other words is worked out again.
-    struct FMade
-    {
-        FString Package, Header, Body;
-        bool Valid = false;
-        FName Key;
-        FPaths Value;
-    };
-    static TMap<const FP4KadanSourceAsset*, FMade> Made;
-    if (Made.Num() > 200000)
-        Made.Reset();
-    for (const auto& Source : Sources)
-    {
-        if (!Source.IsValid())
-            continue;
-        FMade* Row = Made.Find(Source.Get());
-        if (!Row || !Row->Package.Equals(Source->Package, ESearchCase::CaseSensitive) ||
-            !Row->Header.Equals(Source->Header, ESearchCase::CaseSensitive) ||
-            !Row->Body.Equals(Source->Body, ESearchCase::CaseSensitive))
-        {
-            Row = &Made.Add(Source.Get(), FMade{Source->Package, Source->Header, Source->Body});
-            Row->Valid = Canonical(Source->Package);
-            if (Row->Valid)
-            {
-                Row->Key = FName(*Source->Package);
-                Row->Value = FPaths{Source->Package, ::FPaths::ConvertRelativePathToFull(Source->Header),
-                    ::FPaths::ConvertRelativePathToFull(Source->Body)};
-                // Keep missing paths bound, so read failure cannot select another file.
-                if (Source->Header.IsEmpty())
-                    Row->Value.Header.Reset();
-                if (Source->Body.IsEmpty())
-                    Row->Value.Body.Reset();
-            }
-        }
-        if (!Row->Valid)
-            continue;
-        const FName Key = Row->Key;
-        if (Ambiguous.Contains(Key))
-            continue;
-        const FPaths& Value = Row->Value;
-        if (const FPaths* Prior = Paths.Find(Key))
-        {
-            if (!Prior->Package.Equals(Value.Package, ESearchCase::CaseSensitive) ||
-                !::FPaths::IsSamePath(Prior->Header, Value.Header) || !::FPaths::IsSamePath(Prior->Body, Value.Body))
-            {
-                Paths.Remove(Key);
-                Ambiguous.Add(Key);
-            }
-        }
-        else
-            Paths.Add(Key, Value);
-    }
+    AddSourcesToMaps(Sources, Paths, Ambiguous);
 }
 bool P4KadanHasBoundSource(const FString& Package)
 {
     check(IsInGameThread());
-    return Active && (Active->Paths.Contains(FName(*Package)) || Active->Ambiguous.Contains(FName(*Package)));
+    if (!Active)
+        return false;
+    const FName Key(*Package);
+    return Active->Paths.Contains(Key) || Active->Ambiguous.Contains(Key) ||
+        (Active->Base.IsValid() && (Active->Base->Paths.Contains(Key) || Active->Base->Ambiguous.Contains(Key)));
 }
 bool P4KadanReadBoundSource(const FString& Package, FP4KadanSourceBinding& Out, FString& Error)
 {
@@ -231,6 +266,15 @@ const FP4KadanSourceBinding* FP4KadanImportSourceScope::Bound(const FString& Pac
         return nullptr;
     }
     const auto* Found = Active->Paths.Find(Key);
+    if (!Found && Active->Base.IsValid())
+    {
+        if (Active->Base->Ambiguous.Contains(Key))
+        {
+            Error = TEXT("Current import source binding is ambiguous");
+            return nullptr;
+        }
+        Found = Active->Base->Paths.Find(Key);
+    }
     if (!Found)
     {
         Error = TEXT("No current import source binding for this class package");

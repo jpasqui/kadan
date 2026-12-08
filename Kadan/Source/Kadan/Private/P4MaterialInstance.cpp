@@ -12,6 +12,7 @@
 #include "P4OriginalImportSave.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInterface.h"
+#include "MaterialShared.h"
 #include "Engine/Texture.h"
 #include "StaticParameterSet.h"
 #include "AssetRegistryModule.h"
@@ -449,7 +450,29 @@ UMaterialInstanceConstant* Build(const FString& InstanceJson, const FString& Pac
                 FMaterialParameterInfo(Value.Key), Mask[0], Mask[1], Mask[2], Mask[3], true, FGuid()));
         }
     }
-    Instance->UpdateStaticPermutation(Static, Base);
+    // A freshly created instance has no scene components referencing it yet, so during bulk import
+    // skip global component render-state recreation on UpdateStaticPermutation and cancel background
+    // D3D11 shader compilation immediately (still-loaded instances re-queue when the import ends).
+    const bool bDeferShaders = !GUsingNullRHI && P4ImportPublication::IsImporting() && P4IsDeferringMaterialShaderCompiles();
+    const auto CancelInstanceShaders = [Instance, bDeferShaders]()
+    {
+        if (bDeferShaders)
+        {
+            for (int32 Quality = 0; Quality < EMaterialQualityLevel::Num; ++Quality)
+                if (FMaterialResource* Resource =
+                        Instance->GetMaterialResource(GMaxRHIFeatureLevel, EMaterialQualityLevel::Type(Quality)))
+                    Resource->CancelCompilation();
+            P4NoteDeferredMaterialShaderCompile(Instance);
+        }
+    };
+    if (P4ImportPublication::IsImporting())
+    {
+        FMaterialUpdateContext UpdateContext(0);
+        Instance->UpdateStaticPermutation(Static, Base, false, &UpdateContext);
+        CancelInstanceShaders();
+    }
+    else
+        Instance->UpdateStaticPermutation(Static, Base);
     // The ordinary editor update also resolves parameter expression bindings.
     // Do this only on an actually recovered fresh build, before its first native
     // baseline; PostLoad performs the same binding initialization on cold load.
@@ -460,6 +483,7 @@ UMaterialInstanceConstant* Build(const FString& InstanceJson, const FString& Pac
         Instance->PreEditChange(nullptr);
         Instance->PostEditChange();
     }
+    CancelInstanceShaders();
     // What the instance does not override is the parent's. The engine copies it when asked.
     Instance->UpdateOverridableBaseProperties();
     FAssetRegistryModule::AssetCreated(Instance);

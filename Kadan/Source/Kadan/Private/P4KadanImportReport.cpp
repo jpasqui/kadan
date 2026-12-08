@@ -3,6 +3,7 @@
 #include "P4KadanImportInternal.h"
 #include "P4Common.h"
 #include "P4ExportContainer.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
 
 using namespace P4KadanImport;
 
@@ -11,7 +12,7 @@ namespace P4KadanImport
 FString JsonText(const TSharedRef<FJsonObject>& Object)
 {
     FString Text;
-    FJsonSerializer::Serialize(Object, TJsonWriterFactory<TCHAR>::Create(&Text));
+    FJsonSerializer::Serialize(Object, TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text));
     return Text;
 }
 
@@ -32,7 +33,7 @@ TSharedRef<FJsonObject> NativeImportReport(bool Valid, const FString& Error, con
 
 } // namespace P4KadanImport
 
-double P4KadanReportInterval = 5.0;
+double P4KadanReportInterval = 20.0;
 
 namespace
 {
@@ -61,15 +62,52 @@ void FP4KadanImportRun::WaitForMemory()
 {
     const FString Setting = FPlatformMisc::GetEnvironmentVariable(TEXT("P4_KADAN_MEMORY_FLOOR_GB"));
     const double Floor = (Setting.IsEmpty() ? 4.0 : FCString::Atod(*Setting)) * GigaBytes;
-    if (MemoryWaitLeft <= 0.0 || double(P4AvailableCommitBytes()) >= Floor)
+    const double CurrentCommit = double(P4AvailableCommitBytes());
+    if (MemoryWaitLeft <= 0.0 || CurrentCommit >= Floor)
+        return;
+    // When no explicit floor was requested and the machine still has comfortable commit (>1.5 GB)
+    // and physical RAM (>4 GB), do not force GC or stall waiting for another process.
+    if (Setting.IsEmpty() && CurrentCommit >= 1.5 * GigaBytes &&
+        double(FPlatformMemory::GetStats().AvailablePhysical) >= 4.0 * GigaBytes)
+        return;
+    // Free finished UObjects and trim our own memory before waiting on other processes (throttled so
+    // we never run full GC on every single asset when commit stays near the floor).
+    const double Now = FPlatformTime::Seconds();
+    if (Now - LastForcedRelease >= 20.0)
+    {
+        LastForcedRelease = Now;
+        ReleaseFinishedAssets(true);
+        if (double(P4AvailableCommitBytes()) < Floor)
+            FMemory::Trim();
+    }
+    const double AfterTrimCommit = double(P4AvailableCommitBytes());
+    if (AfterTrimCommit >= Floor)
+        return;
+    // If an earlier wait already saw no other process freeing commit, do not stall again on every
+    // subsequent asset; only re-check after a cooldown.
+    if (Setting.IsEmpty() && Now - LastMemoryStall < 60.0)
         return;
     const double Started = FPlatformTime::Seconds();
+    double BaselineCommit = AfterTrimCommit;
+    int32 StalledSeconds = 0;
     while (MemoryWaitLeft > 0.0 && double(P4AvailableCommitBytes()) < Floor && !(Progress && Progress->ShouldCancel()))
     {
         if (Progress)
             Progress->EnterProgressFrame(0.f);
         FPlatformProcess::Sleep(1.f);
         MemoryWaitLeft -= 1.0;
+        const double NowCommit = double(P4AvailableCommitBytes());
+        if (NowCommit >= BaselineCommit + 64.0 * 1024.0 * 1024.0)
+        {
+            BaselineCommit = NowCommit;
+            StalledSeconds = 0;
+        }
+        else if (++StalledSeconds >= 2)
+        {
+            // No other process freed memory; continuing is better than stalling for two minutes.
+            LastMemoryStall = FPlatformTime::Seconds();
+            break;
+        }
     }
     if (double(P4AvailableCommitBytes()) < Floor)
         Warnings.AddUnique(TEXT("This computer is low on memory, so this import could fail or be slow. Closing other programs helps."));

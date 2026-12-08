@@ -147,8 +147,8 @@ protected:
         }
         if (O == "EX_StructConst")
         {
-            auto F = OwnerData.Sig.Fields.find(Str(P["struct"]["path"]));
-            if (F != OwnerData.Sig.Fields.end() && F->second.Items.size() + 1 == K.size())
+            auto F = OwnerData.Sig.FieldsMap().find(Str(P["struct"]["path"]));
+            if (F != OwnerData.Sig.FieldsMap().end() && F->second.Items.size() + 1 == K.size())
             {
                 std::vector<std::string> V;
                 for (std::size_t X = 0; X + 1 < K.size(); ++X)

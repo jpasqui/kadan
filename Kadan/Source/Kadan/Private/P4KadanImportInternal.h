@@ -87,6 +87,8 @@ FString ConfiguredConversionCache(const FP4KadanImportSettings& Settings);
 FString CurrentConversionCacheIdentity(const FP4KadanImportSettings& Settings);
 bool ConvertOriginalInCache(const FP4KadanImportSettings& Settings, const FP4KadanContainerIndex& Index,
     const FString& Package, const FString& Into, const FString& Cache, FString& Error, bool* FromCache);
+bool ScanPackageFiles(const TArray<FString>& Files, TArray<TSharedPtr<FP4KadanSourceAsset>>& Assets,
+    TArray<FString>& Problems);
 } // namespace P4KadanImport
 
 // One run of an import plan (P4KadanRunImport): the plan's packages imported in their order, what they
@@ -112,7 +114,7 @@ private:
         FP4MaterialFamilySourcesPtr CompleteFamily;
         FP4MaterialFamilyPreparedStagePtr PreparedFamily;
         TSharedPtr<FP4MaterialRecovery> Recovery;
-        TArray<TSharedPtr<FP4KadanSourceAsset>> RecoverySources, UsedResourceRows;
+        TArray<TSharedPtr<FP4KadanSourceAsset>> OverlaySources, UsedResourceRows;
         TSharedPtr<FP4MaterialUsedResources> FinalUsed;
         TSharedPtr<FJsonObject> Evidence;
         FString Problem;
@@ -142,7 +144,7 @@ private:
         FP4MaterialFamilySourcesPtr CompleteFamily;
         FP4MaterialFamilyPreparedStagePtr PreparedFamily;
         TSharedPtr<FP4MaterialRecovery> FamilyRecovery;
-        TArray<TSharedPtr<FP4KadanSourceAsset>> RecoverySources, UsedResourceRows;
+        TArray<TSharedPtr<FP4KadanSourceAsset>> RecoverySources, OverlaySources, UsedResourceRows;
         TSharedPtr<FP4MaterialUsedResources> FinalUsed;
         TSharedPtr<FJsonObject> FamilyEvidence;
         FString FamilyProblem;
@@ -158,7 +160,8 @@ private:
     // The report (P4KadanImportReport.cpp).
     void Spent(const FString& Step, double Since);
     void WaitForMemory();
-    void ReleaseFinishedAssets();
+    void ReleaseFinishedAssets(bool Force = false);
+    void PrestageMaterialFamilies(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Assets);
     void Checkpoint(bool Force = false);
     FP4KadanImportResult Finish();
     bool VerifiedGameIdentity(const FP4KadanSourceAsset& Asset, FString& Detail);
@@ -256,6 +259,8 @@ private:
     double LowestAvailableMemory = TNumericLimits<double>::Max();
     double MemoryWaitLeft = 120.0;
     double MemoryAtLastRelease = 0.0;
+    double LastForcedRelease = -1e9;
+    double LastMemoryStall = -1e9;
     TSet<FObjectKey> PackagesBeforeRun;
     double RunStarted = 0.0;
     double LastCheckpoint = -1e9;
@@ -308,10 +313,16 @@ private:
     TSet<FName> DeclarationDeferred;
     TMap<FName, FString> DiscoveredTableSourceDigests;
     TUniquePtr<FP4MaterialRecovery> ExtractedRecovery;
+    FP4MaterialRecovery* ActiveMaterialRecovery();
     // Only source metadata enters these scoped material recipes. Reverse MICs
     // never enter Sources, the Blueprint scope, BringIn roots or Plan.Assets.
     FP4MaterialFamilyAcquireContextPtr MaterialSourceContext;
+    TMap<FName, FP4MaterialFamilyPreparedStagePtr> PrestagedFamilies;
     TMap<FName, TSharedPtr<FFamilyRun>> FamilyRuns;
+    TMap<FName, TSet<FName>> VerifiedUsedResources;
+    TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> NonMaterialScopeBase;
+    int32 NonMaterialScopeSourcesCount = -1;
+    TSharedPtr<const FP4KadanImportSourceScope::FPreparedBase> GetNonMaterialScopeBase();
     TFunction<bool()> MaterialShouldCancel;
     const FString Originals;
     // Game assets this computer imported in earlier projects; a resumed run takes them instead of building them.

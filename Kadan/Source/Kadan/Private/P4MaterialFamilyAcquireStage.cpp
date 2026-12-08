@@ -14,6 +14,7 @@ THIRD_PARTY_INCLUDES_END
 #include "P4ExportProcess.h"
 #include "P4NativeHash.h"
 #include "P4KadanImportSources.h"
+#include "Async/ParallelFor.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -253,50 +254,71 @@ struct FFamilyStageCustody
             static uint32 GetKeyHash(const FString& Value) { return FCrc::StrCrc32(*Value); }
         };
         const TSet<FString, FExactPath> AllowedSet(Allowed), NowSet(Now);
-        int64 Total = 0;
         for (const FString& File : Now)
-        {
             if (!AllowedSet.Contains(File))
             {
                 Preserve = true;
                 Error = TEXT("Converter produced an unexpected material-stage file: ") + File;
                 return false;
             }
+        struct FObservedRow
+        {
+            bool Reused = false;
+            bool Ok = false;
+            int64 Size = 0;
+            FFamilyStageFile File;
+        };
+        TArray<FObservedRow> Observed;
+        Observed.SetNum(Now.Num());
+        const auto ObserveOne = [&](int32 Index)
+        {
+            const FString& File = Now[Index];
+            FObservedRow& Row = Observed[Index];
+            const FFamilyStageFile* Prior = Files.Find(File);
 #if PLATFORM_WINDOWS
-            // A file already hashed here keeps its bytes while its identity is the same, since a write
-            // moves its time. Hashing every staged file again at every check was a quarter of an import.
             BY_HANDLE_FILE_INFORMATION Seen{};
-            if (const auto* Prior = Files.Find(File))
-                if (FamilyStageIdentity(File, Seen) && FamilyStageSame(Prior->Info, Seen))
-                {
-                    Total += (int64(Seen.nFileSizeHigh) << 32) | Seen.nFileSizeLow;
-                    if (Total > 256 * 1024 * 1024)
-                    {
-                        Preserve = true;
-                        Error = TEXT("Material-stage bytes exceed their bound");
-                        return false;
-                    }
-                    continue;
-                }
+            if (Prior && FamilyStageIdentity(File, Seen) && FamilyStageSame(Prior->Info, Seen))
+            {
+                Row.Reused = true;
+                Row.Ok = true;
+                Row.Size = (int64(Seen.nFileSizeHigh) << 32) | Seen.nFileSizeLow;
+                return;
+            }
 #endif
-            FFamilyStageFile Current;
-            if (!FamilyStageObserve(File, Current))
+            if (!FamilyStageObserve(File, Row.File))
+                return;
+            Row.Size = IFileManager::Get().FileSize(*File);
+            Row.Ok = true;
+        };
+        if (Now.Num() >= 8)
+            ParallelFor(Now.Num(), ObserveOne, EParallelForFlags::Unbalanced);
+        else
+            for (int32 Index = 0; Index < Now.Num(); ++Index)
+                ObserveOne(Index);
+        int64 Total = 0;
+        for (int32 Index = 0; Index < Now.Num(); ++Index)
+        {
+            const FString& File = Now[Index];
+            FObservedRow& Row = Observed[Index];
+            if (!Row.Ok)
             {
                 Preserve = true;
                 Error = TEXT("Cannot bind material-stage file identity/bytes: ") + File;
                 return false;
             }
-            Total += IFileManager::Get().FileSize(*File);
+            Total += Row.Size;
             if (Total > 256 * 1024 * 1024)
             {
                 Preserve = true;
                 Error = TEXT("Material-stage bytes exceed their bound");
                 return false;
             }
+            if (Row.Reused)
+                continue;
             if (const auto* Prior = Files.Find(File))
             {
 #if PLATFORM_WINDOWS
-                if (!FamilyStageSame(Prior->Info, Current.Info) || !P4ExactNativeString(Prior->Digest, Current.Digest))
+                if (!FamilyStageSame(Prior->Info, Row.File.Info) || !P4ExactNativeString(Prior->Digest, Row.File.Digest))
                 {
                     Preserve = true;
                     Error = TEXT("A previous material-stage file changed");
@@ -310,7 +332,7 @@ struct FFamilyStageCustody
 #endif
             }
             else
-                Files.Add(File, MoveTemp(Current));
+                Files.Add(File, MoveTemp(Row.File));
         }
         for (const auto& Prior : Files)
             if (!NowSet.Contains(Prior.Key))
@@ -434,26 +456,8 @@ struct FP4MaterialFamilyAcquireContext::FImpl
     {
         if (HasFreshIndex)
             return true;
-        TArray<uint8> Listing;
-        if (!P4RunExportTool(FPaths::ConvertRelativePathToFull(Settings.Retoc),
-                {TEXT("list"), FPaths::ConvertRelativePathToFull(Settings.GamePaks), TEXT("--path")}, 600, Listing,
-                Error))
+        if (!P4KadanReadContainerIndex(Settings, FreshIndex, Error))
             return false;
-        if (Listing.Num() == 0 || Listing.Contains(uint8(0)))
-        {
-            Error = TEXT("Fresh family container index is empty or binary");
-            return false;
-        }
-        FUTF8ToTCHAR Wide(reinterpret_cast<const ANSICHAR*>(Listing.GetData()), Listing.Num());
-        const FString Text(Wide.Length(), Wide.Get());
-        FTCHARToUTF8 Round(*Text);
-        if (Round.Length() != Listing.Num() || FMemory::Memcmp(Round.Get(), Listing.GetData(), Listing.Num()) ||
-            !FreshIndex.Read(Text, Error))
-        {
-            if (Error.IsEmpty())
-                Error = TEXT("Fresh family container index is not exact UTF-8");
-            return false;
-        }
         HasFreshIndex = true;
         return true;
     }
@@ -776,6 +780,236 @@ EP4MaterialFamilyStageResult P4PrepareMissingMaterialFamilyStage(const FP4Materi
     Out = MoveTemp(Ready);
     Error.Reset();
     return EP4MaterialFamilyStageResult::Ready;
+}
+
+void P4PrestageMissingMaterialFamilies(const FP4MaterialFamilyAcquireContextPtr& Context,
+    const TArray<FString>& Selections, const TArray<TSharedPtr<FP4KadanSourceAsset>>& Registered,
+    const TFunction<bool()>& Cancel, TMap<FName, FP4MaterialFamilyPreparedStagePtr>& OutStages)
+{
+#if !PLATFORM_WINDOWS
+    (void)Context;
+    (void)Selections;
+    (void)Registered;
+    (void)Cancel;
+    (void)OutStages;
+    return;
+#else
+    FString Error;
+    if (Selections.Num() < 2 || !Context.IsValid() || !Context->Current(Error) || (Cancel && Cancel()))
+        return;
+    auto& C = *Context->Impl;
+    bool Cancelled = false;
+    if (!C.HasFreshIndex)
+    {
+        if (!FamilyStageAllowed(Selections, Cancel, Cancelled, Error) || !Context->Current(Error))
+            return;
+        if (!C.ReadFreshIndex(Error))
+            return;
+    }
+    TSet<FName> RegisteredSet;
+    RegisteredSet.Reserve(Registered.Num());
+    for (const auto& Row : Registered)
+        if (Row.IsValid() && !Row->Package.IsEmpty())
+            RegisteredSet.Add(FName(*Row->Package));
+    struct FPendingFamily
+    {
+        FString Master;
+        P4MapKit::Material::FMaterialRegistryFamily RegistryFamily;
+        TArray<FString> MissingPackages, MissingRelatives;
+        int32 Lane = 0;
+    };
+    TArray<FPendingFamily> Work;
+    TSet<FName> SeenMasters;
+    TSet<FName> SeenMissing;
+    TArray<FString> AllMissingPackages;
+    for (const FString& Selection : Selections)
+    {
+        P4MapKit::Material::FMaterialRegistryFamily RegistryFamily;
+        FString FamilyError;
+        if (!C.Registry->Family(Selection, RegistryFamily, FamilyError))
+            continue;
+        const FString Master = UTF8_TO_TCHAR(RegistryFamily.Master.Package.c_str());
+        const FName MasterKey(*Master);
+        if (SeenMasters.Contains(MasterKey))
+            continue;
+        SeenMasters.Add(MasterKey);
+        FPendingFamily Entry;
+        Entry.Master = Master;
+        bool Valid = true;
+        for (const auto& Member : RegistryFamily.Members)
+        {
+            const FString Package = UTF8_TO_TCHAR(Member.Package.c_str());
+            const FName Key(*Package);
+            if (RegisteredSet.Contains(Key))
+                continue;
+            FString Relative, ResolveError;
+            if (!C.FreshIndex.Resolve(Package, Relative, ResolveError) ||
+                !P4ExactNativeString(FPaths::GetExtension(Relative), TEXT("uasset")))
+            {
+                Valid = false;
+                break;
+            }
+            const FString CachedHeader = FamilyStageFull(C.Cache / Relative);
+            if (!FamilyStageBundleAbsent(CachedHeader))
+                continue;
+            if (SeenMissing.Contains(Key))
+            {
+                Valid = false;
+                break;
+            }
+            Entry.MissingPackages.Add(Package);
+            Entry.MissingRelatives.Add(Relative);
+        }
+        if (!Valid || Entry.MissingPackages.Num() == 0)
+            continue;
+        for (const FString& Package : Entry.MissingPackages)
+        {
+            SeenMissing.Add(FName(*Package));
+            AllMissingPackages.Add(Package);
+        }
+        Entry.RegistryFamily = MoveTemp(RegistryFamily);
+        Work.Add(MoveTemp(Entry));
+    }
+    if (Work.Num() < 2)
+        return;
+    if (!FamilyStageAllowed(AllMissingPackages, Cancel, Cancelled, Error) || !Context->Current(Error))
+        return;
+    const FString Base = FamilyStageFull(FPaths::ProjectSavedDir() / TEXT("Kadan/MaterialFamilyAcquireStage"));
+    const FString BatchRoot = FamilyStageFull(Base / (TEXT("Batch_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+    if (!FamilyStageNoReparseAncestors(Base) || !IFileManager::Get().MakeDirectory(*BatchRoot, true))
+        return;
+    struct FBatchCleanup
+    {
+        FString Dir;
+        ~FBatchCleanup() { IFileManager::Get().DeleteDirectory(*Dir, false, true); }
+    } Cleanup{BatchRoot};
+    const int32 Lanes = FMath::Min(FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 2, 1, 8), Work.Num());
+    TArray<TArray<FString>> LaneRelatives;
+    TArray<FString> LaneDirs, LaneErrors;
+    LaneRelatives.SetNum(Lanes);
+    LaneDirs.SetNum(Lanes);
+    LaneErrors.SetNum(Lanes);
+    TArray<bool> LaneOk;
+    LaneOk.Init(false, Lanes);
+    for (int32 Index = 0; Index < Work.Num(); ++Index)
+    {
+        const int32 Lane = Index % Lanes;
+        Work[Index].Lane = Lane;
+        LaneRelatives[Lane].Append(Work[Index].MissingRelatives);
+    }
+    for (int32 Lane = 0; Lane < Lanes; ++Lane)
+    {
+        LaneDirs[Lane] = FamilyStageFull(BatchRoot / FString::Printf(TEXT("L%d"), Lane));
+        IFileManager::Get().MakeDirectory(*LaneDirs[Lane], true);
+    }
+    ParallelFor(Lanes,
+        [&](int32 Lane)
+        {
+            if (LaneRelatives[Lane].Num() > 0)
+                LaneOk[Lane] = P4KadanConvertMountedOriginals(C.Settings, LaneRelatives[Lane], LaneDirs[Lane], LaneErrors[Lane]);
+        });
+    if ((Cancel && Cancel()) || !Context->Current(Error))
+        return;
+    TMap<FName, TArray<TSharedPtr<FP4KadanSourceAsset>>> RegisteredByPackage;
+    RegisteredByPackage.Reserve(Registered.Num());
+    for (const auto& Row : Registered)
+        if (Row.IsValid() && !Row->Package.IsEmpty())
+            RegisteredByPackage.FindOrAdd(FName(*Row->Package)).Add(Row);
+    for (const FPendingFamily& Entry : Work)
+    {
+        if (!LaneOk[Entry.Lane])
+            continue;
+        if ((Cancel && Cancel()) || !Context->Current(Error))
+            break;
+        auto State = MakeUnique<FP4MaterialFamilyPreparedStage::FImpl>();
+        State->Context = Context;
+        State->Settings = C.Settings;
+        FString FamilyError;
+        if (!FamilyStageInitialize(*State, C.Settings, C.Cache, C.Registry->LeaseEpoch(), FamilyError))
+            continue;
+        const FString Root = State->Root;
+        const FString& SrcLane = LaneDirs[Entry.Lane];
+        TArray<FString> Allowed;
+        State->Files.GetKeys(Allowed);
+        TArray<TSharedPtr<FP4KadanSourceAsset>> Rows;
+        Rows.Reserve(int32(Entry.RegistryFamily.Members.size()) + 4);
+        for (const auto& Member : Entry.RegistryFamily.Members)
+            if (const auto* Found = RegisteredByPackage.Find(FName(UTF8_TO_TCHAR(Member.Package.c_str()))))
+                Rows.Append(*Found);
+        bool MovedAll = true;
+        for (int32 i = 0; i < Entry.MissingPackages.Num(); ++i)
+        {
+            const FString& Package = Entry.MissingPackages[i];
+            const FString& Relative = Entry.MissingRelatives[i];
+            const FString DstHeader = FamilyStageFull(Root / Relative);
+            if (!FamilyStageInside(DstHeader, Root) || !FamilyStageBundleAbsent(DstHeader) ||
+                !FamilyStageBundleAbsent(C.Cache / Relative))
+            {
+                MovedAll = false;
+                break;
+            }
+            const FString SrcHeader = FamilyStageFull(SrcLane / Relative);
+            if (!IFileManager::Get().FileExists(*SrcHeader))
+            {
+                MovedAll = false;
+                break;
+            }
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(DstHeader), true);
+            for (const TCHAR* E : {TEXT("uasset"), TEXT("uexp"), TEXT("ubulk"), TEXT("uptnl"), TEXT("m.ubulk")})
+            {
+                const FString From = FPaths::ChangeExtension(SrcHeader, E);
+                const FString To = FPaths::ChangeExtension(DstHeader, E);
+                Allowed.Add(To);
+                if (IFileManager::Get().FileExists(*From))
+                {
+                    if (!::MoveFileW(*From, *To))
+                    {
+                        MovedAll = false;
+                        break;
+                    }
+                }
+            }
+            if (!MovedAll)
+                break;
+            if (!P4KadanExtractedPackageReady(DstHeader, Package, FamilyError))
+            {
+                MovedAll = false;
+                break;
+            }
+            const auto Expected = std::find_if(Entry.RegistryFamily.Members.begin(), Entry.RegistryFamily.Members.end(),
+                [&](const P4MapKit::Material::FMaterialParentRow& Member)
+                { return P4ExactNativeString(UTF8_TO_TCHAR(Member.Package.c_str()), Package); });
+            if (Expected == Entry.RegistryFamily.Members.end())
+            {
+                MovedAll = false;
+                break;
+            }
+            auto Row = MakeShared<FP4KadanSourceAsset>();
+            Row->Package = Package;
+            Row->Header = DstHeader;
+            Row->Body = FPaths::ChangeExtension(DstHeader, TEXT("uexp"));
+            Row->Kind = UTF8_TO_TCHAR(Expected->Class.c_str());
+            Rows.Add(MoveTemp(Row));
+        }
+        if (!MovedAll)
+            continue;
+        if (!State->Capture(Allowed, FamilyError))
+            continue;
+        State->Converted = Entry.MissingPackages.Num();
+        FP4MaterialFamilySourcesPtr Family;
+        TArray<FString> RemainingMissing;
+        const auto Read = P4ReadMaterialFamilySources(
+            C.Settings, C.Registry, Entry.Master, Rows, &C.FreshIndex, Family, RemainingMissing, FamilyError);
+        if (Read != EP4MaterialFamilySourceRead::Ready || !Family.IsValid())
+            continue;
+        State->Family = Family;
+        FP4MaterialFamilyPreparedStagePtr Ready(new FP4MaterialFamilyPreparedStage(MoveTemp(State)));
+        if (!Ready->Current(FamilyError))
+            continue;
+        for (const auto& Member : Family->Bindings())
+            OutStages.Add(FName(*Member.Package), Ready);
+    }
+#endif
 }
 
 EP4MaterialFamilyStageResult FP4MaterialFamilyPreparedStage::PrepareUsedResources(const FP4MaterialUsedResources& Used,

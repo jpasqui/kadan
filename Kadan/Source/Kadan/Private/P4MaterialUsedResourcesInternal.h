@@ -14,3 +14,10 @@ FP4MaterialUsedResources P4DiscoverMaterialUsedResourcesNative(const FP4Material
 bool P4FindTracedMaterialOwnerGraph(const std::string& Owner,const P4MapKit::Material::MaterialOriginalImportRawResolver& Read,
     const FString& HeldArchiveSha256,const std::vector<std::string>& Collections,P4MapKit::Material::Json& Graph);
 int32 P4TracedMaterialOwnerGraphHits();
+void P4ClearMaterialUsedTraceCache();
+// Pre-traces all unique shader owners across multiple prestaged material families in a single
+// multi-core wave to warm the trace cache before per-family discovery and recovery.
+void P4PretraceMaterialOwners(const TArray<TSharedPtr<const FP4MaterialFamilySources>>& Families,
+    const P4MapKit::Material::MaterialOriginalImportRawResolver& Raw,
+    const P4MapKit::Material::MaterialOriginalArchiveAccess& Archive,
+    const FString& HeldArchiveSha256);
