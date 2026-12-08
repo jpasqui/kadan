@@ -62,6 +62,10 @@ public:
     // The required guard protects selected registry/stage/source lifetime.
     FP4MaterialUsedResources DiscoverUsedResources(const FP4MaterialFamilySources& Family,
         const TFunction<bool(FString&)>& SourceCurrent);
+    // Pre-traces all unique shader owners across multiple prestaged families in parallel.
+    void PretraceFamilies(const TArray<TSharedPtr<const FP4MaterialFamilySources>>& Families);
+    // Releases cached raw buffers and recovered family memos to reclaim commit before Blueprint import.
+    void ReleaseTransientCaches();
     // Lazy SHA of immutable held archive bytes, shared across recipe scopes.
     int32 ArchiveDigestComputes()const;
     // Owner graphs a family recovery took from a used-resource trace instead of recovering them again.

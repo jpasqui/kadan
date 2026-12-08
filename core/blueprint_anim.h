@@ -403,23 +403,23 @@ inline J Model::EnumOf(GraphSignatures& Sig, const J& Entry) const
             const auto Folded = SignatureUnicode::Lower(Name);
             for (const auto& Owner : Sig.Chain(Package + "." + Doc["class"]["name"].S()))
             {
-                const auto Types = Sig.Types.find(Owner);
-                if (Types != Sig.Types.end() && Types->second.Has(Folded) && Types->second[Folded].Truth())
+                const auto Types = Sig.TypesMap().find(Owner);
+                if (Types != Sig.TypesMap().end() && Types->second.Has(Folded) && Types->second[Folded].Truth())
                     return Optional(Types->second[Folded], "enum_path");
             }
             for (const auto& P : Doc["class"]["properties"].Items)
                 if (P["name"].S() == Name && Optional(P, "enum").Truth())
                     return P["enum"];
             std::vector<std::string> Named;
-            for (const auto& E : Sig.Enums)
+            for (const auto& E : Sig.EnumsMap())
                 if (SignatureUnicode::Lower(Leaf(E.first)) == "e" + Folded)
                     Named.push_back(E.first);
             return Named.size() == 1 ? J(Named[0]) : J();
         }
         if ((*Node)["t"].S() == "call")
         {
-            const auto Native = Sig.Native.find((*Node)["cls"].S() + "." + (*Node)["fn"].S());
-            if (Native == Sig.Native.end())
+            const auto Native = Sig.NativeMap().find((*Node)["cls"].S() + "." + (*Node)["fn"].S());
+            if (Native == Sig.NativeMap().end())
                 return {};
             return Optional(ObjectOr(Optional(ObjectOr(Optional(ObjectOr(Optional(Native->second, "script_signature")),
                                                                 "return_property")),
@@ -517,10 +517,10 @@ inline J Model::Plan(const J& ValueText, GraphSignatures* Sig) const
             if (Ends(Struct.at(Name), ".AnimNode_BlendListByEnum"))
             {
                 const auto Enum = Wired && Sig ? EnumOf(*Sig, *Wired) : J();
-                const auto NamesI = Enum.Truth() && Sig ? Sig->Enums.find(Enum.S())
-                                    : Sig               ? Sig->Enums.end()
-                                                        : std::map<std::string, J>::iterator();
-                if (!Sig || NamesI == Sig->Enums.end() || !NamesI->second.Truth())
+                const auto NamesI = Enum.Truth() && Sig ? Sig->EnumsMap().find(Enum.S())
+                                    : Sig               ? Sig->EnumsMap().end()
+                                                        : std::map<std::string, J>::const_iterator();
+                if (!Sig || NamesI == Sig->EnumsMap().end() || !NamesI->second.Truth())
                     Notes.Items.push_back(Name + ": the enum it switches on was not found");
                 else
                 {

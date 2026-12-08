@@ -477,6 +477,7 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
                         for (uint64 Factory : Pair.Value)
                             Uses.FindOrAdd(Master).AddUnique(Factory);
     }
+    TOptional<FP4SwitchShadersInEditorProcess> CompileScope;
     for (UObject* Asset : Assets)
     {
         UMaterialInterface* Graph = Cast<UMaterialInterface>(Asset);
@@ -497,6 +498,8 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
             return false;
         }
         Paths.Add(Package);
+        if (P4UseSwitchShaderRoute() && !CompileScope.IsSet())
+            CompileScope.Emplace();
         FP4CreatorMaterialCompileRequest Request;
         Request.CreatorMaterial = Graph->GetMaterial();
         Request.CreatorInstance = Instance;

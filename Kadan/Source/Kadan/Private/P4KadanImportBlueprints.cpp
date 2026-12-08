@@ -2,6 +2,7 @@
 // animation cycles and the tables that name a class by type.
 
 #include "P4KadanImportInternal.h"
+#include "P4PlaceActors.h"
 #include "P4GamePaths.h"
 
 using namespace P4KadanImport;
@@ -251,6 +252,7 @@ bool FP4KadanImportRun::ImportBlueprintBatch()
     // All Blueprints of the plan are made together, so that they can name each other. One that
     // needs a package that did not import is left out of the run.
     BlueprintsRun = true;
+    ReleaseFinishedAssets(true);
     TArray<TSharedPtr<FP4KadanSourceAsset>> Selected;
     TArray<FString> BlueprintPackages;
     for (const auto& Other : AssetsToImport)
@@ -442,8 +444,47 @@ bool FP4KadanImportRun::KeepReferences(TArray<FString> Walk)
     Names.Sort([](FName A, FName B) { return A.ToString() < B.ToString(); });
     for (const FName Identity : Names)
         Place(KeptSources[Identity]);
+    // Bring in and import all non-kept dependencies across Ordered in ONE batched BringIn call
+    // rather than calling BringIn + P4KadanPlanImport once per kept asset.
+    TSet<FName> AlreadyBrought;
+    {
+        TArray<FString> AllNeeds;
+        for (const auto& One : Ordered)
+            for (const FString& Dependency : One->Dependencies)
+            {
+                const FName Needed(*Dependency);
+                if (!AlreadyBrought.Contains(Needed) && !SoftDependency(*One, Dependency) && !KeptSources.Contains(Needed) &&
+                    !ImportedIdentities.Contains(Needed) && !NotImported.Contains(Needed) &&
+                    (!ExistingReal(Dependency) || (!Resume && ExistingRetainedNativeKind(Dependency))))
+                {
+                    AlreadyBrought.Add(Needed);
+                    AllNeeds.Add(Dependency);
+                }
+            }
+        if (AllNeeds.Num())
+        {
+            const int32 ProblemsBefore = Problems.Num();
+            const TArray<TSharedPtr<FP4KadanSourceAsset>> Brought = BringIn(AllNeeds);
+            TArray<TSharedPtr<FP4KadanSourceAsset>> BroughtMaterials;
+            for (const auto& Need : Brought)
+                if (!BlueprintKind(Need->Kind) && !DeclarationDeferred.Contains(FName(*Need->Package)))
+                    BroughtMaterials.Add(Need);
+            PrestageMaterialFamilies(BroughtMaterials);
+            for (const auto& Need : Brought)
+                if (!BlueprintKind(Need->Kind) && !DeclarationDeferred.Contains(FName(*Need->Package)) &&
+                    !ImportOne(Need))
+                {
+                    Stop = true;
+                    break;
+                }
+            if (Stop || Problems.Num() != ProblemsBefore || FatalFailure)
+                Stop = true;
+        }
+    }
     for (const auto& One : Ordered)
     {
+        if (Stop || Cancelled || ReportWriteFailed || FatalFailure)
+            break;
         Progress->EnterProgressFrame(0.f, FText::FromString(One->Package));
         if (Progress->ShouldCancel())
         {
@@ -457,7 +498,7 @@ bool FP4KadanImportRun::KeepReferences(TArray<FString> Walk)
         for (const FString& Dependency : One->Dependencies)
         {
             const FName Needed(*Dependency);
-            if (!SoftDependency(*One, Dependency) && !KeptSources.Contains(Needed) &&
+            if (!AlreadyBrought.Contains(Needed) && !SoftDependency(*One, Dependency) && !KeptSources.Contains(Needed) &&
                 !ImportedIdentities.Contains(Needed) && !NotImported.Contains(Needed) &&
                 (!ExistingReal(Dependency) || (!Resume && ExistingRetainedNativeKind(Dependency))))
                 Needs.Add(Dependency);
@@ -494,6 +535,18 @@ bool FP4KadanImportRun::KeepReferences(TArray<FString> Walk)
 bool FP4KadanImportRun::RunBlueprintBatch(const TArray<TSharedPtr<FP4KadanSourceAsset>>& Selected,
     const TArray<FString>& BlueprintPackages, const FP4KadanBlueprintPlans& BlueprintPlans)
 {
+    // Release material family stages and buffers before running the Blueprint batch to keep peak RAM low.
+    PrestagedFamilies.Empty();
+    FamilyRuns.Empty();
+    MaterialSourceContext.Reset();
+    ExtractedRecovery.Reset();
+    VerifiedUsedResources.Empty();
+    NonMaterialScopeBase.Reset();
+    NonMaterialScopeSourcesCount = -1;
+    if (MaterialRecovery)
+        MaterialRecovery->ReleaseTransientCaches();
+    ReleaseFinishedAssets(true);
+    FMemory::Trim();
     SnapshotExistingClasses();
     // Counted without the deferred dependencies it imports through ImportOne (those count by kind).
     const double BlueprintRunStarted = FPlatformTime::Seconds();
@@ -503,13 +556,17 @@ bool FP4KadanImportRun::RunBlueprintBatch(const TArray<TSharedPtr<FP4KadanSource
             InsideBefore += Pair.Value;
     const bool bExplicitBlueprintReimport = !Resume && Selected.Num() == 1 && BlueprintPackages.Num() == 1 &&
         Selected[0].IsValid() && Selected[0]->Package == BlueprintPackages[0];
-    const FP4BlueprintImportRunResult BlueprintResult = UP4BlueprintImport::RunSelectedNative(BlueprintPlans.Folder,
-        Folder / TEXT("blueprint-import.json"), BlueprintPackages, !Resume,
-        DeclarationDeferred.Num() ? TFunction<bool(const TMap<FName, UClass*>&, FString&)>(
-                                        [this](const TMap<FName, UClass*>& Declared, FString& Error)
-                                        { return ImportDeclaredDependencies(Declared, Error); })
-                                  : TFunction<bool(const TMap<FName, UClass*>&, FString&)>(),
-        true, BlueprintPlans.ValidateWidgetSource, bExplicitBlueprintReimport);
+    FP4BlueprintImportRunResult BlueprintResult;
+    {
+        FP4SuspendPlaceActorRefresh SuspendPlaceActors;
+        BlueprintResult = UP4BlueprintImport::RunSelectedNative(BlueprintPlans.Folder,
+            Folder / TEXT("blueprint-import.json"), BlueprintPackages, !Resume,
+            DeclarationDeferred.Num() ? TFunction<bool(const TMap<FName, UClass*>&, FString&)>(
+                                            [this](const TMap<FName, UClass*>& Declared, FString& Error)
+                                            { return ImportDeclaredDependencies(Declared, Error); })
+                                      : TFunction<bool(const TMap<FName, UClass*>&, FString&)>(),
+            true, BlueprintPlans.ValidateWidgetSource, bExplicitBlueprintReimport);
+    }
     double InsideAfter = 0;
     for (const auto& Pair : Seconds)
         if (Pair.Key.StartsWith(TEXT("import ")) || Pair.Key == TEXT("report"))

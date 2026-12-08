@@ -37,8 +37,12 @@ ID, with underscores for the dots that Unreal doesn't allow in a folder name: `/
    Corgwin gives there.
 2. Choose your mod and type the level's ID: lowercase letters and digits, such as `course`. The
    dialog calls it the **Area ID**, **Cave ID** or **Stage ID**. It names the level and its form,
-   not your mod. For a cave, set its number of floors too. Click **Make level**. If the ID can't be
-   used, the dialog says why and stays open so you can change it.
+   not your mod. For a cave, set its number of floors too.
+3. Optionally pick a stock game level under **Base on** to copy its lighting, sky and (for caves and
+   stages) theme settings instead of the kind's default. Check **Show all game levels** to pick from
+   other kinds too.
+4. Click **Make level**. If the ID or chosen base level can't be used, the dialog says why and stays
+   open so you can change it.
 
 </Steps>
 
@@ -90,12 +94,15 @@ Kadan doesn't support the Nintendo Switch 2 Edition.
 
 ## Set up level
 
-If you made a level yourself, open it and choose **Kadan > Set up level**, then its kind. Kadan
-adds what the level lacks: the rule, environment controller, sky, captain, base and navigation
-bounds, and the World Settings it hasn't set. Then it builds the navigation. It also tells you which
-sublevels to rename, and which setting it couldn't make because the project lacks the game's asset
-it names. Save the level to keep what it added. A cave's floors have two kinds: one for a
-floor with a hole to the next, and one for the last floor.
+If you made a level yourself, open it and choose **Kadan > Set up level**, then its kind. The dialog
+lets you choose a stock base level under **Base on** and check **Update existing lighting & sky** to
+replace the level's existing environment controller, sky sphere and Lightmass settings with the chosen
+base level's (undoable with **Ctrl+Z**). Click **Set up level** to run it. Kadan adds what the level
+lacks: the rule, environment controller, sky, captain, base and navigation bounds, and the World
+Settings it hasn't set. Then it builds the navigation. It also tells you which sublevels to rename,
+and which setting it couldn't make because the project lacks the game's asset it names. Save the
+level to keep what it added. A cave's floors have two kinds: one for a floor with a hole to the next,
+and one for the last floor.
 
 The environment controller lights the level as the game does, with its own sun, sky light and fog.
 If your level already has a sun or a sky light, Set up level tells you so: the level is then lit
@@ -151,12 +158,14 @@ New level gives the persistent level's **World Settings** the game's Lightmass s
 the environment in the environment controller's **Env Param Scene Day**, with **Use Ambient
 Occlusion** and **Generate Ambient Occlusion Material Mask** on. Every lightmap of the game's own
 levels has that mask, and the game's terrain materials read it. **Set up level** does the same for
-a level whose Lightmass settings are still Unreal's defaults. When you've changed them, it keeps
-your values and turns on only those two.
+a level whose Lightmass settings are still Unreal's defaults; when you've changed them, it keeps
+your values and turns on only those two unless **Update existing lighting & sky** is checked, which
+replaces them with the chosen base level's environment Lightmass settings.
 
-The Lightmass settings stay when you choose another environment. To take the new environment's,
-reset the World Settings' **Lightmass Settings** to their defaults and choose **Set up level**
-again.
+If you change **Env Param Scene Day** by hand later, the Lightmass settings stay as they were. To
+take the new environment's Lightmass settings, either run **Set up level** with **Update existing
+lighting & sky** checked, or reset the World Settings' **Lightmass Settings** to their defaults and
+run **Set up level** again.
 
 Place the lights your map needs, then rebuild lighting from Unreal's **Build** menu and save every
 level and its build data. The game's settings are finer than Unreal's defaults, so a build can take

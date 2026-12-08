@@ -45,7 +45,31 @@ struct FP4NewLevelOptions
     bool AskToSave = true;
     // How many floors a new cave has, 1 to 16.
     int32 Floors = 2;
+    // Optional stock persistent map package (e.g. /Game/Carrot4/Maps/Main/Area/Area002/Area002_P) to copy
+    // lighting, sky and theme settings from. Empty uses the kind's built-in default recipe.
+    FString BaseLevel;
 };
+
+struct FP4SetUpLevelOptions
+{
+    bool BuildNavigation = true;
+    // Optional stock persistent map package to base lighting, sky and theme settings on. Empty uses the kind's default.
+    FString BaseLevel;
+    // When true, updates an existing BP_EnvController, BP_CarrotSkySphere and Lightmass settings in the open level
+    // to match the chosen base level (or kind's default), instead of only placing missing actors.
+    bool UpdateExistingEnvironment = false;
+};
+
+struct FP4BaseLevelEntry
+{
+    // Empty package represents the kind's built-in default recipe.
+    FString Package, Label;
+    bool MatchesKind = true;
+};
+
+// Lists stock persistent maps available to base lighting and settings on. Always begins with the kind's built-in
+// default entry, even when no game containers or extracted folder are configured (Error then gives a hint).
+KADAN_API bool P4ListBaseLevels(EP4LevelKind Kind, bool IncludeAll, TArray<FP4BaseLevelEntry>& Out, FString& Error);
 
 // Makes a level of the kind in the mod's content: its persistent level and sublevels, the game's actors with the
 // values the game's own levels give them, a starter floor, the world settings, and the matching form (New area,
@@ -64,6 +88,8 @@ KADAN_API bool P4CheckNewLevel(EP4LevelKind Kind, const FP4ModDescriptor& Mod, c
 // told, and so is a value whose object the project still lacks after the import. The level is left unsaved for the
 // creator to look at.
 KADAN_API bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, bool BuildNavigation, FP4NewLevelResult& Out, FString& Error);
+KADAN_API bool P4SetUpLevel(UWorld* World, EP4LevelKind Kind, const FP4SetUpLevelOptions& Options,
+    FP4NewLevelResult& Out, FString& Error);
 
 // Places an actor of Class in the open level's sublevel named <base>_<Part> (the level itself for an empty Part) and
 // saves that level. Null when the class or the sublevel is not there.
@@ -77,6 +103,7 @@ KADAN_API AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size);
 class FMenuBuilder;
 void P4NewLevelMenu(FMenuBuilder& Menu);
 
-// The New level dialog for a kind, in a window that is not shown yet. The menu shows it modal.
+// The New level and Set up level dialogs for a kind, in windows that are not shown yet. The menu shows them modal.
 class SWindow;
 KADAN_API TSharedRef<SWindow> P4NewLevelWindow(EP4LevelKind Kind);
+KADAN_API TSharedRef<SWindow> P4SetUpLevelWindow(EP4LevelKind Kind);

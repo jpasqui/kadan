@@ -4,6 +4,7 @@
 #include "P4NativeHash.h"
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
+#include <unordered_map>
 THIRD_PARTY_INCLUDES_START
 #include "P4MapKitCore/material_family_source_validation.h"
 THIRD_PARTY_INCLUDES_END
@@ -44,6 +45,7 @@ struct FP4MaterialFamilySources::FImpl
     int32 OwnerCount = 0;
     TArray<FP4KadanSourceBinding> Sources;
     TMap<FString, FString> Classes, Owners;
+    mutable int64 CheckedImport = 0;
 };
 FP4MaterialFamilySources::FP4MaterialFamilySources(TUniquePtr<FImpl>&& In) : Impl(MoveTemp(In))
 {}
@@ -90,6 +92,9 @@ bool FP4MaterialFamilySources::Current(const FP4KadanImportSettings& Settings, F
     }
     if (!Impl->Registry.IsValid() || !Impl->Registry->IsCurrent(FamilySourceTools(Settings), Settings.GamePaks, Error))
         return false;
+    const int64 Import = P4KadanImportGeneration();
+    if (Import && Impl->CheckedImport == Import)
+        return true;
     if (!Impl->UsedCache.IsEmpty())
     {
         FString Now;
@@ -104,7 +109,10 @@ bool FP4MaterialFamilySources::Current(const FP4KadanImportSettings& Settings, F
     for (const auto& Source : Impl->Sources)
         if (!P4KadanSourceBindingCurrent(Source, Error))
             return false;
-    return Impl->Registry->IsCurrent(FamilySourceTools(Settings), Settings.GamePaks, Error);
+    if (!Impl->Registry->IsCurrent(FamilySourceTools(Settings), Settings.GamePaks, Error))
+        return false;
+    Impl->CheckedImport = Import;
+    return true;
 }
 void FP4MaterialFamilySources::AppendMetadataSources(TArray<TSharedPtr<FP4KadanSourceAsset>>& Out) const
 {
@@ -222,6 +230,8 @@ EP4MaterialFamilySourceRead P4ReadMaterialFamilySources(const FP4KadanImportSett
     if (UsedCache)
         State->UsedCache = Cache;
     int64 Total = 0;
+    std::unordered_map<std::string, FamilySource::FMaterialFamilyRawSource> RawByPackage;
+    RawByPackage.reserve(Family.Members.size());
     for (const auto& Member : Family.Members)
     {
         const FString Package = FamilySourceWide(Member.Package);
@@ -247,13 +257,22 @@ EP4MaterialFamilySourceRead P4ReadMaterialFamilySources(const FP4KadanImportSett
             return Refused(TEXT("Material family source set exceeds its byte bound"));
         // Validate available actual edges/owners independently of the missing
         // request list. A malformed supplied member never triggers acquisition.
-        const std::vector<uint8> HeaderBytes(Binding.Header.GetData(), Binding.Header.GetData() + Binding.Header.Num());
-        const std::vector<uint8> BodyBytes(Binding.Body.GetData(), Binding.Body.GetData() + Binding.Body.Num());
-        FamilySource::FMaterialFamilySourceMember Checked;
-        P4MapKit::FReadError SourceError;
-        if (!FamilySource::MaterialFamilySourceDetail::SourceMember(
-                Member, P4MapKit::ReadPackage(HeaderBytes, BodyBytes), BodyBytes, Checked, SourceError))
-            return Refused(FamilySourceWide(SourceError.Code));
+        auto HeaderBytes = std::make_shared<const std::vector<uint8>>(
+            Binding.Header.GetData(), Binding.Header.GetData() + Binding.Header.Num());
+        auto BodyBytes = std::make_shared<const std::vector<uint8>>(
+            Binding.Body.GetData(), Binding.Body.GetData() + Binding.Body.Num());
+        // When any member is missing, validate available members here so a malformed supplied
+        // member refuses immediately rather than triggering acquisition. When all members are
+        // present, ValidateMaterialFamilySources below performs the exact same per-member check.
+        if (MissingSources.Num() > 0)
+        {
+            FamilySource::FMaterialFamilySourceMember Checked;
+            P4MapKit::FReadError SourceError;
+            if (!FamilySource::MaterialFamilySourceDetail::SourceMember(
+                    Member, P4MapKit::ReadPackage(*HeaderBytes, *BodyBytes), *BodyBytes, Checked, SourceError))
+                return Refused(FamilySourceWide(SourceError.Code));
+        }
+        RawByPackage.emplace(Member.Package, FamilySource::FMaterialFamilyRawSource{std::move(HeaderBytes), std::move(BodyBytes)});
         State->Sources.Add(MoveTemp(Binding));
         State->Classes.Add(Package, FamilySourceWide(Member.Class));
     }
@@ -270,6 +289,7 @@ EP4MaterialFamilySourceRead P4ReadMaterialFamilySources(const FP4KadanImportSett
             return Refused(Error);
     if (!Registry->IsCurrent(FamilySourceTools(Settings), Settings.GamePaks, Error))
         return Refused(Error);
+    State->CheckedImport = P4KadanImportGeneration();
     if (MissingSources.Num())
     {
         MissingSources.Sort();
@@ -282,16 +302,11 @@ EP4MaterialFamilySourceRead P4ReadMaterialFamilySources(const FP4KadanImportSett
     P4MapKit::FReadError ReadError;
     const auto Resolve = [&](const std::string& Package, FamilySource::FMaterialFamilyRawSource& Raw)
     {
-        for (const auto& Source : State->Sources)
-            if (FamilySourceUtf8(Source.Package) == Package)
-            {
-                Raw.Header = std::make_shared<const std::vector<uint8>>(
-                    Source.Header.GetData(), Source.Header.GetData() + Source.Header.Num());
-                Raw.Body = std::make_shared<const std::vector<uint8>>(
-                    Source.Body.GetData(), Source.Body.GetData() + Source.Body.Num());
-                return true;
-            }
-        return false;
+        const auto Found = RawByPackage.find(Package);
+        if (Found == RawByPackage.end())
+            return false;
+        Raw = Found->second;
+        return true;
     };
     if (!FamilySource::ValidateMaterialFamilySources(Family, Resolve, Witness, ReadError))
         return Refused(FamilySourceWide(ReadError.Code));

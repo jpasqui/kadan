@@ -16,8 +16,11 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
+#include "Misc/ScopeRWLock.h"
 #include "Misc/SecureHash.h"
 #include "Modules/ModuleManager.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "ShaderCompilerCommon.h"
 #include "ShaderCore.h"
 #include "ShaderPreprocessor.h"
@@ -219,7 +222,8 @@ bool ApplySourcePatches(FString& Source, FString& Error)
         }
         FromFile = ParsePatches(Text);
     }
-    Source.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
+    if (Source.Contains(TEXT("\r")))
+        Source.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
     // Which base pass this is, for patches whose change differs between the two: KADAN_TRANSLUCENT in their code.
     // Both passes declare both passes' buffers; the forward lighting code reads its own pass's (UE's ForwardLightData).
     const bool bTranslucent = Source.Contains(
@@ -342,6 +346,261 @@ void DecodeTable(const TArray<uint32>& Entries, const TArray<FString>& SlotNames
             }
         Out.Add(Row);
     }
+}
+
+struct FCachedSwitchShader
+{
+    TArray<uint8> Payload;
+    FShaderParameterMap ParameterMap;
+    TArray<uint8> PlatformDebugData;
+    uint32 NumTextureSamplers = 0;
+};
+
+struct FSwitchShaderCache
+{
+    FRWLock Lock;
+    TMap<FString, FCachedSwitchShader> Entries;
+    bool bPrunedDiskCache = false;
+    uint32 PrunedVersion = 0;
+    static constexpr int32 MaxEntries = 4096;
+    static constexpr uint32 DiskMagic = 0x4B534332u; // "KSC2"
+    static constexpr int32 EnvelopeBytes = 4 + 4 + 20; // Magic + BodySize + SHA1
+
+    static FString CacheRootDir()
+    {
+        return FPaths::Combine(FPlatformProcess::UserSettingsDir(), TEXT("Kadan/SwitchShaderCache"));
+    }
+
+    static FString VersionFolderName(uint32 Version)
+    {
+        return FString::Printf(TEXT("v%08X"), Version);
+    }
+
+    static FString DiskPath(uint32 Version, const FString& Key)
+    {
+        return FPaths::Combine(CacheRootDir(), VersionFolderName(Version), Key.Left(2), Key + TEXT(".bin"));
+    }
+
+    void PruneOldVersionsIfNeeded(uint32 Version)
+    {
+        {
+            FReadScopeLock Read(Lock);
+            if (bPrunedDiskCache && PrunedVersion == Version)
+                return;
+        }
+        {
+            FWriteScopeLock Write(Lock);
+            if (bPrunedDiskCache && PrunedVersion == Version)
+                return;
+            bPrunedDiskCache = true;
+            PrunedVersion = Version;
+        }
+        const FString Root = CacheRootDir();
+        const FString Keep = VersionFolderName(Version);
+        IFileManager& Files = IFileManager::Get();
+        if (!Files.DirectoryExists(*Root))
+            return;
+        TArray<FString> StaleDirs;
+        Files.IterateDirectory(*Root,
+            [&Keep, &StaleDirs](const TCHAR* Path, bool bIsDirectory) -> bool
+            {
+                if (bIsDirectory)
+                {
+                    const FString Name = FPaths::GetCleanFilename(Path);
+                    if (!Name.Equals(Keep, ESearchCase::IgnoreCase))
+                        StaleDirs.Add(Path);
+                }
+                return true;
+            });
+        for (const FString& Dir : StaleDirs)
+            Files.DeleteDirectory(*Dir, false, true);
+    }
+
+    static bool LoadFromDisk(uint32 Version, const FString& Key, FCachedSwitchShader& Out)
+    {
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *DiskPath(Version, Key), FILEREAD_Silent) ||
+            Bytes.Num() < EnvelopeBytes)
+            return false;
+        uint32 Magic = 0;
+        uint32 BodySize = 0;
+        uint8 ExpectedHash[20] = {};
+        FMemory::Memcpy(&Magic, Bytes.GetData(), 4);
+        FMemory::Memcpy(&BodySize, Bytes.GetData() + 4, 4);
+        FMemory::Memcpy(ExpectedHash, Bytes.GetData() + 8, 20);
+        if (Magic != DiskMagic || uint64(Bytes.Num()) != uint64(EnvelopeBytes) + uint64(BodySize))
+            return false;
+        uint8 ActualHash[20] = {};
+        FSHA1::HashBuffer(Bytes.GetData() + EnvelopeBytes, BodySize, ActualHash);
+        if (FMemory::Memcmp(ActualHash, ExpectedHash, 20) != 0)
+            return false;
+        FMemoryReader Reader(Bytes, true);
+        Reader.Seek(EnvelopeBytes);
+        Reader << Out.NumTextureSamplers;
+        Reader << Out.Payload;
+        Reader << Out.PlatformDebugData;
+        int32 ParamCount = 0;
+        Reader << ParamCount;
+        if (Reader.IsError() || ParamCount < 0 || ParamCount > 65536)
+            return false;
+        for (int32 i = 0; i < ParamCount; ++i)
+        {
+            FString Name;
+            uint16 BufferIndex = 0, BaseIndex = 0, Size = 0;
+            uint8 Type = 0;
+            Reader << Name << BufferIndex << BaseIndex << Size << Type;
+            if (Reader.IsError())
+                return false;
+            Out.ParameterMap.AddParameterAllocation(
+                *Name, BufferIndex, BaseIndex, Size, static_cast<EShaderParameterType>(Type));
+        }
+        return !Reader.IsError() && Reader.AtEnd();
+    }
+
+    static void SaveToDisk(uint32 Version, const FString& Key, const FCachedSwitchShader& Entry)
+    {
+        TArray<uint8> Body;
+        FMemoryWriter Writer(Body, true);
+        uint32 NumSamplers = Entry.NumTextureSamplers;
+        TArray<uint8> Payload = Entry.Payload;
+        TArray<uint8> Debug = Entry.PlatformDebugData;
+        Writer << NumSamplers << Payload << Debug;
+        const TMap<FString, FParameterAllocation>& Map = Entry.ParameterMap.GetParameterMap();
+        int32 ParamCount = Map.Num();
+        Writer << ParamCount;
+        for (const auto& Pair : Map)
+        {
+            FString Name = Pair.Key;
+            uint16 BufferIndex = Pair.Value.BufferIndex;
+            uint16 BaseIndex = Pair.Value.BaseIndex;
+            uint16 Size = Pair.Value.Size;
+            uint8 Type = static_cast<uint8>(Pair.Value.Type);
+            Writer << Name << BufferIndex << BaseIndex << Size << Type;
+        }
+        TArray<uint8> Bytes;
+        Bytes.SetNumUninitialized(EnvelopeBytes + Body.Num());
+        const uint32 Magic = DiskMagic;
+        const uint32 BodySize = uint32(Body.Num());
+        uint8 Hash[20] = {};
+        FSHA1::HashBuffer(Body.GetData(), Body.Num(), Hash);
+        FMemory::Memcpy(Bytes.GetData(), &Magic, 4);
+        FMemory::Memcpy(Bytes.GetData() + 4, &BodySize, 4);
+        FMemory::Memcpy(Bytes.GetData() + 8, Hash, 20);
+        if (Body.Num() > 0)
+            FMemory::Memcpy(Bytes.GetData() + EnvelopeBytes, Body.GetData(), Body.Num());
+        const FString Path = DiskPath(Version, Key);
+        const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+        if (FFileHelper::SaveArrayToFile(Bytes, *Temp) && !IFileManager::Get().Move(*Path, *Temp, true, true))
+            IFileManager::Get().Delete(*Temp, false, true, true);
+    }
+
+    bool Find(uint32 Version, const FString& Key, FCachedSwitchShader& Out)
+    {
+        PruneOldVersionsIfNeeded(Version);
+        {
+            FReadScopeLock Read(Lock);
+            if (const FCachedSwitchShader* Found = Entries.Find(Key))
+            {
+                Out = *Found;
+                return true;
+            }
+        }
+        if (LoadFromDisk(Version, Key, Out))
+        {
+            FWriteScopeLock Write(Lock);
+            if (Entries.Num() >= MaxEntries)
+                Entries.Empty();
+            Entries.Add(Key, Out);
+            return true;
+        }
+        return false;
+    }
+
+    void Keep(uint32 Version, const FString& Key, FCachedSwitchShader&& Entry)
+    {
+        PruneOldVersionsIfNeeded(Version);
+        SaveToDisk(Version, Key, Entry);
+        FWriteScopeLock Write(Lock);
+        if (Entries.Num() >= MaxEntries)
+            Entries.Empty();
+        Entries.Add(Key, MoveTemp(Entry));
+    }
+};
+
+FSwitchShaderCache& SwitchShaderCache()
+{
+    static FSwitchShaderCache Cache;
+    return Cache;
+}
+
+FString BuildSwitchShaderCacheKey(uint32 Version, const FShaderCompilerInput& Input, bool bGroundSoft,
+    const FString& Source, const FShaderCompilerDefinitions& ConductorDefines)
+{
+    FSHA1 Hash;
+    auto HashU32 = [&Hash](uint32 V) { Hash.Update(reinterpret_cast<const uint8*>(&V), sizeof(V)); };
+    auto HashStr = [&Hash, &HashU32](const FString& S)
+    {
+        const FTCHARToUTF8 U(*S);
+        HashU32(uint32(U.Length()));
+        if (U.Length() > 0)
+            Hash.Update(reinterpret_cast<const uint8*>(U.Get()), uint64(U.Length()));
+    };
+    HashU32(Version);
+    HashU32(uint32(Input.Target.Frequency));
+    HashU32(Input.IsUsingTessellation() ? 1u : 0u);
+    HashU32(bGroundSoft ? 1u : 0u);
+    HashU32(Input.VirtualSourceFilePath.EndsWith(TEXT("BasePassPixelShader.usf")) ? 1u : 0u);
+    HashStr(Input.EntryPointName);
+    HashStr(Source);
+
+    TArray<FString> Keys;
+    ConductorDefines.GetDefinitionMap().GetKeys(Keys);
+    Keys.Sort();
+    HashU32(uint32(Keys.Num()));
+    for (const FString& K : Keys)
+    {
+        HashStr(K);
+        HashStr(ConductorDefines.GetDefinitionMap().FindChecked(K));
+    }
+
+    Keys.Reset();
+    Input.Environment.ResourceTableMap.GetKeys(Keys);
+    Keys.Sort();
+    HashU32(uint32(Keys.Num()));
+    for (const FString& K : Keys)
+    {
+        const FResourceTableEntry& E = Input.Environment.ResourceTableMap.FindChecked(K);
+        HashStr(K);
+        HashStr(E.UniformBufferName);
+        HashU32(uint32(E.Type));
+        HashU32(uint32(E.ResourceIndex));
+    }
+
+    Keys.Reset();
+    Input.Environment.ResourceTableLayoutHashes.GetKeys(Keys);
+    Keys.Sort();
+    HashU32(uint32(Keys.Num()));
+    for (const FString& K : Keys)
+    {
+        HashStr(K);
+        HashU32(Input.Environment.ResourceTableLayoutHashes.FindChecked(K));
+    }
+
+    Keys.Reset();
+    Input.Environment.ResourceTableLayoutSlots.GetKeys(Keys);
+    Keys.Sort();
+    HashU32(uint32(Keys.Num()));
+    for (const FString& K : Keys)
+    {
+        HashStr(K);
+        HashStr(Input.Environment.ResourceTableLayoutSlots.FindChecked(K));
+    }
+
+    Hash.Final();
+    uint8 Digest[20];
+    Hash.GetHash(Digest);
+    return BytesToHex(Digest, 20);
 }
 
 class FKadanShaderFormat : public IShaderFormat
@@ -607,6 +866,24 @@ private:
                     Define.Key != TEXT("KADAN_TLM"))
                     ConductorDefines.SetDefine(*Define.Key, *Define.Value);
         }
+        const bool bUseCache = !bDump && OwnDumpBase.IsEmpty();
+        const uint32 CacheVersion = bUseCache ? GetVersion(NAME_GLSL_SWITCH) : 0u;
+        FString CacheKey;
+        if (bUseCache)
+        {
+            CacheKey = BuildSwitchShaderCacheKey(CacheVersion, Input, bGroundSoft, Source, ConductorDefines);
+            FCachedSwitchShader Hit;
+            if (SwitchShaderCache().Find(CacheVersion, CacheKey, Hit))
+            {
+                Output.ShaderCode.GetWriteAccess().Append(Hit.Payload);
+                Output.ParameterMap = MoveTemp(Hit.ParameterMap);
+                Output.PlatformDebugData = MoveTemp(Hit.PlatformDebugData);
+                Output.NumTextureSamplers = Hit.NumTextureSamplers;
+                Output.bSucceeded = true;
+                Parser.ValidateShaderParameterTypes(Input, Output);
+                return;
+            }
+        }
         Conductor.LoadSource(Source, Input.VirtualSourceFilePath, Input.EntryPointName, Frequency, &ConductorDefines);
         CrossCompiler::FShaderConductorOptions Options;
         Options.TargetProfile = HCT_FeatureLevelSM5;
@@ -814,6 +1091,15 @@ private:
         }
         Output.NumTextureSamplers = Bindings.SamplerSlots;
         Output.bSucceeded = true;
+        if (bUseCache && !CacheKey.IsEmpty())
+        {
+            FCachedSwitchShader Entry;
+            Entry.Payload = Payload;
+            Entry.ParameterMap = Output.ParameterMap;
+            Entry.PlatformDebugData = Output.PlatformDebugData;
+            Entry.NumTextureSamplers = Output.NumTextureSamplers;
+            SwitchShaderCache().Keep(CacheVersion, CacheKey, MoveTemp(Entry));
+        }
         Parser.ValidateShaderParameterTypes(Input, Output);
     }
 };

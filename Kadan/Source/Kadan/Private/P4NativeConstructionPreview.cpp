@@ -1,11 +1,14 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4Common.h"
 #include "P4BuildObjectPreview.h"
+#include "P4GameNames.h"
 #include "P4GateWallPreview.h"
 #include "P4MaterialGraph.h"
 #include "P4OriginalBuiltLighting.h"
 #include "Components/DecalComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Containers/Ticker.h"
+#include "Engine/TextureCube.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "GameFramework/Actor.h"
@@ -521,4 +524,79 @@ FP4CookMovableRoots::~FP4CookMovableRoots()
     for (const auto& Own : Roots)
         if (USceneComponent* Root = Own.Key.Get())
             Root->Mobility = TEnumAsByte<EComponentMobility::Type>(Own.Value);
+}
+
+bool P4EnvSceneSkyLightDefaults(AActor* Controller, uint8& OutSourceType, UTextureCube*& OutCubemap)
+{
+    OutSourceType = 0;
+    OutCubemap = nullptr;
+    if (!IsValid(Controller))
+        return false;
+    const FObjectPropertyBase* SceneProp =
+        FindFProperty<FObjectPropertyBase>(Controller->GetClass(), TEXT("EnvParamSceneDay"));
+    UObject* Scene = SceneProp ? SceneProp->GetObjectPropertyValue_InContainer(Controller) : nullptr;
+    if (!Scene)
+        return false;
+    const FObjectPropertyBase* LightingProp =
+        FindFProperty<FObjectPropertyBase>(Scene->GetClass(), TEXT("EnvParamLighting"));
+    UObject* Lighting = LightingProp ? LightingProp->GetObjectPropertyValue_InContainer(Scene) : nullptr;
+    if (!Lighting)
+        return false;
+    const FProperty* SourceProp = FindFProperty<FProperty>(Lighting->GetClass(), TEXT("SkyLightSourceType"));
+    if (!SourceProp)
+        return false;
+    const void* At = SourceProp->ContainerPtrToValuePtr<void>(Lighting);
+    if (const FEnumProperty* Enum = CastField<FEnumProperty>(SourceProp))
+        OutSourceType = uint8(Enum->GetUnderlyingProperty()->GetSignedIntPropertyValue(At));
+    else if (const FNumericProperty* Num = CastField<FNumericProperty>(SourceProp))
+        OutSourceType = uint8(Num->GetSignedIntPropertyValue(At));
+    else
+        return false;
+    if (const FObjectPropertyBase* CubeProp =
+            FindFProperty<FObjectPropertyBase>(Lighting->GetClass(), TEXT("SkyLightCubemap")))
+        OutCubemap = Cast<UTextureCube>(CubeProp->GetObjectPropertyValue_InContainer(Lighting));
+    return true;
+}
+
+FP4CookEnvSkyLightSource::FP4CookEnvSkyLightSource(UWorld* World)
+{
+    if (!World || !World->PersistentLevel)
+        return;
+    const UClass* EnvClass = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".EnvController"));
+    if (!EnvClass)
+        return;
+    for (AActor* Actor : World->PersistentLevel->Actors)
+    {
+        if (!IsValid(Actor) || Actor->HasAnyFlags(RF_Transient) || !Actor->IsA(EnvClass))
+            continue;
+        const FObjectPropertyBase* SkyProp = FindFProperty<FObjectPropertyBase>(Actor->GetClass(), TEXT("SkyLight"));
+        USkyLightComponent* Light =
+            SkyProp ? Cast<USkyLightComponent>(SkyProp->GetObjectPropertyValue_InContainer(Actor)) : nullptr;
+        if (!Light || Light->SourceType != SLS_SpecifiedCubemap || Light->Cubemap != nullptr)
+            continue;
+        uint8 DesiredSource = 0;
+        UTextureCube* DesiredCubemap = nullptr;
+        if (!P4EnvSceneSkyLightDefaults(Actor, DesiredSource, DesiredCubemap))
+            continue;
+        if (DesiredSource == uint8(SLS_CapturedScene))
+        {
+            Lights.Add({Light, uint8(Light->SourceType.GetValue()), Light->Cubemap});
+            Light->SourceType = SLS_CapturedScene;
+        }
+        else if (DesiredSource == uint8(SLS_SpecifiedCubemap) && DesiredCubemap)
+        {
+            Lights.Add({Light, uint8(Light->SourceType.GetValue()), Light->Cubemap});
+            Light->Cubemap = DesiredCubemap;
+        }
+    }
+}
+
+FP4CookEnvSkyLightSource::~FP4CookEnvSkyLightSource()
+{
+    for (const FSavedSkyLight& Saved : Lights)
+        if (USkyLightComponent* Light = Saved.Light.Get())
+        {
+            Light->SourceType = TEnumAsByte<ESkyLightSourceType>(Saved.SourceType);
+            Light->Cubemap = Saved.Cubemap.Get();
+        }
 }

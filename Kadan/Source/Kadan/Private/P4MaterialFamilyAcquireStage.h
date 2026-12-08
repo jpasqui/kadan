@@ -29,6 +29,12 @@ KADAN_API EP4MaterialFamilyStageResult P4PrepareMissingMaterialFamilyStage(const
     const FString& Selection, const TArray<TSharedPtr<FP4KadanSourceAsset>>& Registered,
     const FP4KadanContainerIndex* ExistingLookup, const TFunction<bool()>& Cancel, FP4MaterialFamilyPreparedStagePtr&,
     FString& Error);
+// Batches missing-member conversion across multiple distinct material families using parallel retoc lanes,
+// then moves each family's converted bundles into its own isolated prepared stage without cache publication.
+// Families that cannot be prestaged cleanly are simply omitted so callers fall back to single-family staging.
+KADAN_API void P4PrestageMissingMaterialFamilies(const FP4MaterialFamilyAcquireContextPtr&,
+    const TArray<FString>& Selections, const TArray<TSharedPtr<FP4KadanSourceAsset>>& Registered,
+    const TFunction<bool()>& Cancel, TMap<FName, FP4MaterialFamilyPreparedStagePtr>& OutStages);
 // Preserve existing checked-locator callers; an absent locator asks the context
 // to obtain its fresh current list before it reads cache paths.
 inline EP4MaterialFamilyStageResult P4PrepareMissingMaterialFamilyStage(
@@ -55,6 +61,9 @@ private:
     friend KADAN_API EP4MaterialFamilyStageResult P4PrepareMissingMaterialFamilyStage(
         const FP4MaterialFamilyAcquireContextPtr&, const FString&, const TArray<TSharedPtr<FP4KadanSourceAsset>>&,
         const FP4KadanContainerIndex*, const TFunction<bool()>&, FP4MaterialFamilyPreparedStagePtr&, FString&);
+    friend KADAN_API void P4PrestageMissingMaterialFamilies(const FP4MaterialFamilyAcquireContextPtr&,
+        const TArray<FString>&, const TArray<TSharedPtr<FP4KadanSourceAsset>>&, const TFunction<bool()>&,
+        TMap<FName, FP4MaterialFamilyPreparedStagePtr>&);
 };
 // Preparation witness. No cache publication/commit method exists.
 // Only this explicit lifetime owns the fresh marked stage. Exact unchanged own
@@ -89,4 +98,7 @@ private:
     friend KADAN_API EP4MaterialFamilyStageResult P4PrepareMissingMaterialFamilyStage(
         const FP4MaterialFamilyAcquireContextPtr&, const FString&, const TArray<TSharedPtr<FP4KadanSourceAsset>>&,
         const FP4KadanContainerIndex*, const TFunction<bool()>&, FP4MaterialFamilyPreparedStagePtr&, FString&);
+    friend KADAN_API void P4PrestageMissingMaterialFamilies(const FP4MaterialFamilyAcquireContextPtr&,
+        const TArray<FString>&, const TArray<TSharedPtr<FP4KadanSourceAsset>>&, const TFunction<bool()>&,
+        TMap<FName, FP4MaterialFamilyPreparedStagePtr>&);
 };

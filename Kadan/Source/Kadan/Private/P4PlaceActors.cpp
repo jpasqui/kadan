@@ -136,10 +136,36 @@ void FKadanModule::StartupModule()
         AfterEngineInit();
 }
 
+namespace
+{
+int32 PlaceActorRefreshSuspendDepth = 0;
+bool bPlaceActorRefreshDeferred = false;
+FKadanModule* ActiveKadanModule = nullptr;
+} // namespace
+
+FP4SuspendPlaceActorRefresh::FP4SuspendPlaceActorRefresh()
+{
+    if (IsInGameThread())
+        ++PlaceActorRefreshSuspendDepth;
+}
+
+FP4SuspendPlaceActorRefresh::~FP4SuspendPlaceActorRefresh()
+{
+    if (!IsInGameThread() || PlaceActorRefreshSuspendDepth <= 0)
+        return;
+    if (--PlaceActorRefreshSuspendDepth == 0 && bPlaceActorRefreshDeferred)
+    {
+        bPlaceActorRefreshDeferred = false;
+        if (ActiveKadanModule)
+            ActiveKadanModule->Refresh(false);
+    }
+}
+
 void FKadanModule::AfterEngineInit()
 {
     if (!GEditor)
         return;
+    ActiveKadanModule = this;
     P4StartEditorExposure();
     P4StartOriginalComponentReferences();
     P4Kadan::InitializeMutationGuards();
@@ -151,11 +177,12 @@ void FKadanModule::AfterEngineInit()
             {
                 // Reconstruction spawns into inactive worlds and must keep the source's
                 // component structure, including actors whose source has no root.
-                // ChildActorComponent announces its deferred spawn before FinishSpawning
-                // runs the inherited SCS. Installing a root here makes UE skip the
-                // original DefaultSceneRoot node and its entire scene-component tree.
-                // OverrideParentComponent is already assigned at this notification.
-                if (!Actor || Actor->IsChildActor() || !Actor->GetWorld() ||
+                // Deferred spawns (ChildActorComponent and Blueprint compile reinstancing)
+                // announce OnLevelActorAdded before ExecuteConstruction runs the SCS.
+                // Installing a Movable DefaultSceneRoot here makes UE skip an SCS
+                // DefaultSceneRoot tree or refuse to attach a Static SCS root (leaving it
+                // at 0,0,0 while the actor's root stays at the original transform).
+                if (!Actor || Actor->IsChildActor() || Actor->HasDeferredComponentRegistration() || !Actor->GetWorld() ||
                     Actor->GetWorld()->WorldType != EWorldType::Editor || !RecoveredActor(Actor->GetClass()) ||
                     !Actor->GetClass()->FindPropertyByName(TEXT("GenerateInfo")))
                     return;
@@ -164,7 +191,16 @@ void FKadanModule::AfterEngineInit()
                 UP4AuthoringTools::EnsureActorRoot(Actor);
             });
     if (!BlueprintHandle.IsValid())
-        BlueprintHandle = GEditor->OnBlueprintCompiled().AddLambda([this]() { Refresh(); });
+        BlueprintHandle = GEditor->OnBlueprintCompiled().AddLambda(
+            [this]()
+            {
+                if (PlaceActorRefreshSuspendDepth > 0)
+                {
+                    bPlaceActorRefreshDeferred = true;
+                    return;
+                }
+                Refresh();
+            });
     P4StartOriginalLandscapeColorPreviews();
     P4StartGateWallPreviews();
     P4StartBuildObjectPreviews();
@@ -329,6 +365,8 @@ int32 FKadanModule::Refresh(bool bLoadAssets)
 
 void FKadanModule::ShutdownModule()
 {
+    if (ActiveKadanModule == this)
+        ActiveKadanModule = nullptr;
     P4UnregisterSwitchShaderCompiler();
     P4UnregisterMaterialGameSettings();
     P4UnregisterGameOptionsDetails();

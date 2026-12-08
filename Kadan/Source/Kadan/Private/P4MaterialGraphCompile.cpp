@@ -9,6 +9,7 @@
 #include "P4MaterialGraph.h"
 #include "P4PackageSave.h"
 #include "P4OriginalRecord.h"
+#include "P4OriginalImportSave.h"
 #include "P4NativeHash.h"
 #include "P4KadanMaterialExpressions.h"
 #include "P4OriginalRawNormalOperation.h"
@@ -277,7 +278,10 @@ FString P4BuildMaterialGraphReport(const FString& GraphJson, const FString& Pack
         }
         return true;
     };
-    TStrongObjectPtr<UMaterial> Material(CheckSource() ? P4BuildMaterialFromGraph(GraphJson, Package, Error) : nullptr);
+    const bool bDeferShaderCompile =
+        !GUsingNullRHI && !bWaitForShaders && P4ImportPublication::IsImporting() && P4IsDeferringMaterialShaderCompiles();
+    TStrongObjectPtr<UMaterial> Material(
+        CheckSource() ? P4MaterialGraph::Build(GraphJson, Package, Error, bDeferShaderCompile) : nullptr);
     if (Material.IsValid())
     {
         Report->SetStringField(TEXT("asset"), Material->GetPathName());
@@ -287,9 +291,20 @@ FString P4BuildMaterialGraphReport(const FString& GraphJson, const FString& Pack
         if (!Graph.IsEmpty() && P4ParseJson(Graph, Read))
             Report->SetObjectField(TEXT("graph"), Read);
         Report->SetBoolField(TEXT("renderer_active"), !GUsingNullRHI);
-        // PostEditChange has queued the shader map; an import does not wait for it.
+        // PostEditChange queues editor D3D11 shader compilation. During a bulk import that does not
+        // wait for shaders, cancel those background worker jobs immediately so ShaderCompileWorker
+        // processes do not compete for CPU/commit while importing. Still-loaded materials are
+        // re-queued via ForceRecompileForRendering when the import finishes; unloaded ones compile
+        // when next loaded.
         if (!GUsingNullRHI && Error.IsEmpty() && !bWaitForShaders)
+        {
             Report->SetBoolField(TEXT("compile_deferred"), true);
+            if (bDeferShaderCompile)
+            {
+                Material->CancelOutstandingCompilation();
+                P4NoteDeferredMaterialShaderCompile(Material.Get());
+            }
+        }
         else if (!GUsingNullRHI && Error.IsEmpty())
         {
             // PostEditChange queues the real platform shader map. Reuse the
@@ -318,7 +333,7 @@ FString P4BuildMaterialGraphReport(const FString& GraphJson, const FString& Pack
                 Why))
         {
             Report->SetBoolField(TEXT("saved"), true);
-            if (Report->HasField(TEXT("compile_deferred")))
+            if (Report->HasField(TEXT("compile_deferred")) && !P4ImportPublication::IsImporting())
                 P4WatchMasterCompile(Material.Get());
         }
         else if (Error.IsEmpty())
