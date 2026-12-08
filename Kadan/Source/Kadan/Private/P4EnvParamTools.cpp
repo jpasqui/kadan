@@ -20,11 +20,13 @@
 #include "LightingBuildOptions.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "RenderingThread.h"
 #include "ScopedTransaction.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UObject/SoftObjectPtr.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -737,6 +739,49 @@ bool UP4EnvParamLibrary::BakeLightingAndReflections(FString& Error)
         Error = TEXT("No active editor world to bake.");
         return false;
     }
+    // Lightmass and reflection capture updates can mark referenced game materials dirty in memory even when their
+    // contents did not change. Keep only the open world's own levels and MapBuildData dirty so the creator saves the
+    // new bake without dirtying untouched game packages.
+    TSet<UPackage*> WorldPackages;
+    WorldPackages.Add(World->GetOutermost());
+    for (ULevel* Level : World->GetLevels())
+    {
+        if (!IsValid(Level))
+            continue;
+        WorldPackages.Add(Level->GetOutermost());
+        if (IsValid(Level->MapBuildData))
+            WorldPackages.Add(Level->MapBuildData->GetOutermost());
+    }
+    TArray<TWeakObjectPtr<UPackage>> CleanNonWorldPackages;
+    for (TObjectIterator<UPackage> It; It; ++It)
+    {
+        if (!It->IsDirty() && !WorldPackages.Contains(*It))
+            CleanNonWorldPackages.Add(*It);
+    }
+    ON_SCOPE_EXIT
+    {
+        for (const TWeakObjectPtr<UPackage>& Pkg : CleanNonWorldPackages)
+        {
+            if (!Pkg.IsValid() || !Pkg->IsDirty())
+                continue;
+            // Re-check MapBuildData packages that may have been created during the bake.
+            bool BelongsToWorld = WorldPackages.Contains(Pkg.Get());
+            if (!BelongsToWorld && IsValid(World))
+            {
+                for (ULevel* Level : World->GetLevels())
+                {
+                    if (IsValid(Level) && IsValid(Level->MapBuildData) &&
+                        Level->MapBuildData->GetOutermost() == Pkg.Get())
+                    {
+                        BelongsToWorld = true;
+                        break;
+                    }
+                }
+            }
+            if (!BelongsToWorld)
+                Pkg->SetDirtyFlag(false);
+        }
+    };
     FLightmassWorldInfoSettings LightmassSettings;
     FString FromSection;
     P4GameLightmassSettings(World, LightmassSettings, FromSection);

@@ -3,12 +3,16 @@
 #include "P4ExportSelection.h"
 #include "P4ExportContainer.h"
 #include "P4LevelExport.h"
+#include "P4MaterialGraph.h"
+#include "P4OriginalRecord.h"
 #include "P4PlacementExport.h"
 #include "P4GameNames.h"
 #include "AssetRegistryModule.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "NavMesh/RecastNavMesh.h"
 #include "UObject/MetaData.h"
 #include "UObject/UnrealType.h"
@@ -384,6 +388,103 @@ bool FP4WholeLevelNavStripTest::RunTest(const FString&)
     TestEqual(TEXT("Exactly one editor-added navigation actor detected"), EditorNav.Num(), 1);
     TestTrue(TEXT("Editor-added nav actor is selected, imported nav actor is kept"),
         EditorNav.Num() == 1 && EditorNav[0].Get() == EditorAddedNav);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4DirtyUnchangedRecoveredGameMasterTest,
+    "P4MapKit.Export.DirtyUnchangedRecoveredGameMaster",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4DirtyUnchangedRecoveredGameMasterTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    FP4ExportModRequest Req;
+    FP4ModNames Names;
+    if (!P4ExportDriverTest::Request(*this, TEXT("selection.dirty.master"), TEXT("Selection Dirty Master"), Req, Names))
+        return false;
+    FP4ExportGameInventory Inventory;
+    FString Error;
+    if (!TestTrue(TEXT("Read game inventory: ") + Error,
+            P4ReadExportGameInventory(Req.Tools, Req.GamePaksDirectory, Req.WorkDirectory, Inventory, Error)))
+        return false;
+
+    const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FString MasterPkgName = TEXT("/Game/Carrot4/__KadanTestDirtyMaster_") + Id;
+    const FString ChildPkgName = Names.PackageRoot / (TEXT("MI_DirtyMasterChild_") + Id);
+    UPackage* MasterPkg = CreatePackage(*MasterPkgName);
+    UMaterial* Master = NewObject<UMaterial>(MasterPkg, TEXT("M_DirtyMaster"), RF_Public | RF_Standalone);
+    UPackage* ChildPkg = CreatePackage(*ChildPkgName);
+    UMaterialInstanceConstant* Child =
+        NewObject<UMaterialInstanceConstant>(ChildPkg, TEXT("MI_DirtyMasterChild"), RF_Public | RF_Standalone);
+    if (!TestNotNull(TEXT("Master created"), Master) || !TestNotNull(TEXT("Child created"), Child))
+        return false;
+    Child->SetParentEditorOnly(Master);
+    FAssetRegistryModule::AssetCreated(Master);
+    FAssetRegistryModule::AssetCreated(Child);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(Child);
+        FAssetRegistryModule::AssetDeleted(Master);
+        Child->ClearFlags(RF_Public | RF_Standalone);
+        Master->ClearFlags(RF_Public | RF_Standalone);
+        Child->Rename(nullptr, GetTransientPackage(),
+            REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
+        Master->Rename(nullptr, GetTransientPackage(),
+            REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
+        Child->MarkPendingKill();
+        Master->MarkPendingKill();
+    };
+
+    FP4OriginalRecord Record;
+    Record.Version = 2;
+    Record.Package = MasterPkgName;
+    Record.Class = TEXT("/Script/Engine.Material");
+    Record.Kind = TEXT("material");
+    Record.SourceDigest = TEXT("0123456789abcdef0123456789abcdef");
+    Record.SourceDigestKind = TEXT("material-graph-v2-md5");
+    Record.ComparisonSchema = TEXT("material-native-state-v1");
+    Record.Fidelity = TEXT("recovered-pixel-contract");
+    Record.ReferenceOnly = true;
+    Record.ReadOnly = true;
+    // Stamp intrinsic game-source UserData first (matching P4BuildMaterialFromGraph) before hashing native state.
+    if (!TestTrue(TEXT("Recorded initial game source on master: ") + Error,
+            P4MarkOriginalAsset(Master, Record, Error)))
+        return false;
+    Record.ComparisonDigest = P4MaterialComparisonState(Master, Error);
+    if (!TestTrue(TEXT("Computed native material comparison digest: ") + Error, !Record.ComparisonDigest.IsEmpty()))
+        return false;
+    if (!TestTrue(TEXT("Marked original recovered game master record: ") + Error,
+            P4MarkOriginalAsset(Master, Record, Error)))
+        return false;
+
+    const TArray<FP4ExportRoot> Roots = {
+        {EP4ExportRootKind::Package, ChildPkgName}, {EP4ExportRootKind::Package, MasterPkgName}};
+    const auto FindMasterRow = [&](const FP4ExportSelectionPreview& Preview) -> const FP4ExportSelectionRow*
+    {
+        return Preview.Rows.FindByPredicate(
+            [&](const FP4ExportSelectionRow& Row) { return Row.Package == MasterPkgName; });
+    };
+
+    // 1. Dirty flag set (e.g. by Lightmass or shader caching) while native state is unchanged must NOT refuse.
+    MasterPkg->SetDirtyFlag(true);
+    FP4ExportSelectionPreview DirtyUnchanged;
+    TestTrue(TEXT("Preview with dirty unchanged recovered master: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, DirtyUnchanged, Error));
+    const FP4ExportSelectionRow* DirtyRow = FindMasterRow(DirtyUnchanged);
+    TestEqual(TEXT("No refusals for dirty unchanged recovered master"), DirtyUnchanged.Refused.Num(), 0);
+    TestTrue(TEXT("Dirty unchanged recovered master resolves to UnchangedGame"),
+        DirtyRow && DirtyRow->Disposition == EP4ExportDisposition::UnchangedGame);
+
+    // 2. Actual native content edit MUST still refuse even if the dirty flag is cleared.
+    Master->TwoSided = !Master->TwoSided;
+    MasterPkg->SetDirtyFlag(false);
+    FP4ExportSelectionPreview ActuallyEdited;
+    TestTrue(TEXT("Preview with edited recovered master: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, ActuallyEdited, Error));
+    const FP4ExportSelectionRow* EditedRow = FindMasterRow(ActuallyEdited);
+    TestEqual(TEXT("Edited recovered master is refused"), ActuallyEdited.Refused.Num(), 1);
+    TestTrue(TEXT("Edited recovered master resolves to NeedsReplacementProof"),
+        EditedRow && EditedRow->Disposition == EP4ExportDisposition::NeedsReplacementProof);
+
     return !HasAnyErrors();
 }
 #endif
