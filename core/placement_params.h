@@ -379,18 +379,31 @@ inline bool ReadMembers(Reader& R, const std::vector<Field>& Fields, Value& Out,
         One.Is = Field.Of->Is;
         if (Field.Of->Is == Kind::Repeat)
         {
-            const Value* Count = Out.Find(Field.Of->CountFrom);
-            if (!Count)
+            if (Field.Of->CountFrom.empty())
             {
-                Error = "count of " + Field.Name + " missing";
-                return false;
+                while (R.At < R.Size)
+                {
+                    Value Item;
+                    if (!ReadValue(R, *Field.Of->Item, Item, Error))
+                        return false;
+                    One.Items.push_back(Item);
+                }
             }
-            for (std::uint64_t I = 0; I < Count->Bits; ++I)
+            else
             {
-                Value Item;
-                if (!ReadValue(R, *Field.Of->Item, Item, Error))
+                const Value* Count = Out.Find(Field.Of->CountFrom);
+                if (!Count)
+                {
+                    Error = "count of " + Field.Name + " missing";
                     return false;
-                One.Items.push_back(Item);
+                }
+                for (std::uint64_t I = 0; I < Count->Bits; ++I)
+                {
+                    Value Item;
+                    if (!ReadValue(R, *Field.Of->Item, Item, Error))
+                        return false;
+                    One.Items.push_back(Item);
+                }
             }
         }
         else if (Field.Of->Is == Kind::Bools)
@@ -569,11 +582,14 @@ inline bool WriteMembers(
         }
         if (Field.Of->Is == Kind::Repeat)
         {
-            const Value* Count = In.Find(Field.Of->CountFrom);
-            if (!Count || Count->Bits != One->Items.size())
+            if (!Field.Of->CountFrom.empty())
             {
-                Error = Field.Name + " does not have the count its counter says";
-                return false;
+                const Value* Count = In.Find(Field.Of->CountFrom);
+                if (!Count || Count->Bits != One->Items.size())
+                {
+                    Error = Field.Name + " does not have the count its counter says";
+                    return false;
+                }
             }
             for (const auto& Item : One->Items)
                 if (!WriteValue(W, *Field.Of->Item, Item, V, Error))

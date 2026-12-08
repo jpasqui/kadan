@@ -1924,12 +1924,61 @@ static void ShapeFillers()
     Crab.ComponentChain = {"KanitamaAIComponent", "TekiAIComponent", "CarrotAIComponent", "CarrotActorComponent",
         "ActorComponent", "Object"};
     Filled(Slot::AIDynamic, Crab, "CrystalComponent.CrystalParameters", "crystal_lives", "CrystalComponent", "");
-    // Nothing else holds these blobs back: each is written for a new placement.
+    // A trampoline (Pikmin 4 1.1.1: UTrampolineAIComponent::SerializeStatic at 0x014a16d0, parameter at 0x014a1cc0;
+    // verified against 1.1.1 code + 1.1.1/2.0.0 placement rows, 2.0.0 code not read): bHiddenTsubo (>0x202208179)
+    // followed by an uncounted run of world locations for every component whose name starts with TargetLocation.
+    Context Trampoline;
+    Trampoline.ActorChain = {"GActor", "Actor", "Object"};
+    Trampoline.ComponentChain = {"TrampolineAIComponent", "ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
+    CHECK(Writable(Slot::AIStatic, Trampoline, Trampoline.ComponentChain));
+    CHECK(Writable(Slot::AIDynamic, Trampoline, Trampoline.ComponentChain));
+    Field Targets;
+    CHECK(FieldOf(Slot::AIStatic, Trampoline, "target_locations", Targets) &&
+        Targets.Fill == "world_locations_by_name_prefix" && Targets.FillName == "TargetLocation");
+    {
+        Context BaseObj;
+        BaseObj.ActorChain = Trampoline.ActorChain;
+        BaseObj.ComponentChain = {"ObjectAIComponent", "CarrotAIComponent", "ActorComponent", "Object"};
+        Blob BaseBlob, OldB, B, Back;
+        std::vector<std::uint8_t> BaseBytes, Bytes, Again;
+        std::string Error;
+        CHECK(Fresh(Slot::AIStatic, BaseObj, RowVersion, BaseBlob) &&
+            Encode(Slot::AIStatic, BaseObj, BaseBlob, RowVersion, BaseBytes, Error));
+        // Version gate: bHiddenTsubo is absent at or below 0x202208179.
+        CHECK(Fresh(Slot::AIStatic, Trampoline, UINT64_C(0x202208179), OldB));
+        CHECK(Path(OldB, "TrampolineAIParameter.bHiddenTsubo") == nullptr);
+        // Round-trip 0, 1, 2, and 3 target locations in order.
+        for (int Count = 0; Count <= 3; ++Count)
+        {
+            CHECK(Fresh(Slot::AIStatic, Trampoline, RowVersion, B));
+            CHECK(Path(B, "TrampolineAIParameter.bHiddenTsubo") != nullptr);
+            Path(B, "TrampolineAIParameter.bHiddenTsubo")->Bits = Count & 1;
+            Value* Run = Path(B, "target_locations");
+            CHECK(Run != nullptr);
+            Run->Items.clear();
+            for (int I = 0; I < Count; ++I)
+            {
+                Value Vec;
+                Vec.Is = Kind::Vec;
+                Vec.Words[0] = Value::FloatBits(-275.f + float(I) * 10.f);
+                Vec.Words[1] = Value::FloatBits(-188.5f + float(I) * 100.f);
+                Vec.Words[2] = Value::FloatBits(100.f - float(I) * 2.f);
+                Run->Items.push_back(Vec);
+            }
+            CHECK(Encode(Slot::AIStatic, Trampoline, B, RowVersion, Bytes, Error) &&
+                Bytes.size() == BaseBytes.size() + 4 + size_t(Count) * 12);
+            CHECK(Decode(Slot::AIStatic, Trampoline, Bytes, RowVersion, Back, Error) && Back.Exact() &&
+                Lines(Back) == Lines(B));
+            CHECK(Encode(Slot::AIStatic, Trampoline, Back, RowVersion, Again, Error) && Again == Bytes);
+        }
+    }
+    // Nothing else holds these blobs back: each is written for a new placement. (Door and Route are held back here
+    // until switch-variant TriggerDoor and spline/hide-area RouteSpline layouts land.)
     CHECK(Writable(Slot::AIStatic, Floor, Floor.ComponentChain));
     CHECK(Writable(Slot::AIStatic, Push, Push.ComponentChain));
-    CHECK(Writable(Slot::AIStatic, Door, Door.ComponentChain));
+    CHECK(!Writable(Slot::AIStatic, Door, Door.ComponentChain));
     CHECK(Writable(Slot::AIDynamic, Crab, Crab.ComponentChain));
-    CHECK(Writable(Slot::ActorStatic, Route, Route.ActorChain));
+    CHECK(!Writable(Slot::ActorStatic, Route, Route.ActorChain));
     CHECK(Writable(Slot::ActorStatic, Pit, Pit.ActorChain));
     CHECK(Writable(Slot::PortalTriggerStatic, Placed, {"PortalTriggerComponent", "CarrotTriggerComponent"}));
     CHECK(Writable(Slot::NarrowSpaceBoxTriggerStatic, Placed, {"NarrowSpaceTriggerComponent", "CarrotTriggerComponent"}));
