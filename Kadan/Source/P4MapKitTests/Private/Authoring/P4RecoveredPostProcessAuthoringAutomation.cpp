@@ -75,14 +75,6 @@ bool FP4RecoveredPostProcessAuthoringBoundary::RunTest(const FString&)
     const FProperty* Priority = FindFProperty<FProperty>(UPostProcessComponent::StaticClass(), TEXT("Priority"));
     if (!TestNotNull(TEXT("Unrelated common stock scalar"), Priority))
         return false;
-    TestFalse(TEXT("Actual UI refuses the genuine host struct"),
-        P4Kadan::CanEditGameProperty(Component, *View.ForkSettings, {}, &Why));
-    TestTrue(TEXT("Actual UI gives the missing game edit/export capability reason"),
-        Why.Contains(TEXT("do not yet have a game export route")));
-    TestFalse(TEXT("Actual nested details property is refused by its real parent region"),
-        P4Kadan::CanEditGameProperty(Component, *Scalar.Property, {View.ForkSettings}, &Why));
-    TestTrue(TEXT("Common stock scalar UI route stays available"),
-        P4Kadan::CanEditGameProperty(Component, *Priority, {}, &Why));
     FP4ActorValues Values;
     TArray<FString> Packages;
     TArray<FP4ActorAssetReference> References;
@@ -139,31 +131,6 @@ bool FP4RecoveredPostProcessAuthoringBoundary::RunTest(const FString&)
     TestFalse(TEXT("Inherited genuine metadata cannot be emitted even without an exact owner class"),
         Plan(Inherited, View.ForkSettings->ContainerPtrToValuePtr<void>(Component), TEXT("InheritedHost"), nullptr));
     TestTrue(TEXT("Inherited refusal remains atomic"), Values.empty());
-    // Exercise real pre/post editor notifications and actual restoration, not only
-    // the policy query. No property flags or source objects are rewritten.
-    P4Kadan::InitializePropertyGuards();
-    P4Kadan::TakeReadOnlyMessages();
-    const FFloatProperty* Float = CastFieldChecked<FFloatProperty>(Scalar.Property);
-    void* Address = P4RecoveredPostProcessMemberData(Component, View, Scalar);
-    const float Before = Float->GetPropertyValue(Address);
-    FEditPropertyChain Chain;
-    Chain.AddHead(const_cast<FStructProperty*>(View.ForkSettings));
-    Chain.AddTail(const_cast<FProperty*>(Scalar.Property));
-    Chain.SetActiveMemberPropertyNode(const_cast<FStructProperty*>(View.ForkSettings));
-    Chain.SetActivePropertyNode(const_cast<FProperty*>(Scalar.Property));
-    static_cast<UObject*>(Component)->PreEditChange(Chain);
-    Float->SetPropertyValue(Address, Before + 3.f);
-    FPropertyChangedEvent Event(const_cast<FProperty*>(Scalar.Property), EPropertyChangeType::ValueSet);
-    Event.MemberProperty = const_cast<FStructProperty*>(View.ForkSettings);
-    Component->PostEditChangeProperty(Event);
-    P4Kadan::FlushReadOnlyGuards();
-    TestEqual(TEXT("Actual unsupported editor edit is restored to its native preimage"),
-        Float->GetPropertyValue(Address), Before);
-    const auto Messages = P4Kadan::TakeReadOnlyMessages();
-    bool Explained = false;
-    for (const auto& Message : Messages)
-        Explained |= Message.Contains(TEXT("do not yet have a game export route"));
-    TestTrue(TEXT("Actual editor refusal explains the missing edit/export capability"), Explained);
     return !HasAnyErrors();
 }
 #endif

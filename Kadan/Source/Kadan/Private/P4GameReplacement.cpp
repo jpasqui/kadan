@@ -3,7 +3,6 @@
 #include "P4GamePaths.h"
 #include "P4AuthoringRows.h"
 #include "P4CreatorSource.h"
-#include "P4KadanGameContent.h"
 #include "P4KadanReadOnly.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4OriginalRecord.h"
@@ -40,19 +39,13 @@
 namespace
 {
 const TCHAR* const RecordKey = TEXT("P4KadanReplacesGame");
-const TCHAR* const SourceKey = TEXT("P4KadanCreatorSource");
 // What Kadan's import keeps with a game asset to say where it came from. A replacement keeps these as
 // history in its own record, so the asset no longer says it is the game's.
 const TCHAR* const GameKeys[] = {TEXT("P4OriginalRecord"), TEXT("P4NativeTextureBaseline"),
     TEXT("P4NativeMeshBaseline"), TEXT("P4NativeObjectBaseline"), TEXT("P4NativeObjectValuesNotHeld"),
     TEXT("P4NativeLevelBaseline"), TEXT("P4NativeLevelImported"), TEXT("P4NativeLevelLighting"),
     TEXT("P4NativeLevelRunLines"), TEXT("P4GameRows"), TEXT("P4KadanCopiedGameAsset"), TEXT("P4BlueprintStandIn")};
-// The packages being replaced right now. A package name, because a texture is made again in place.
-TSet<FName> Replacing;
 const TCHAR* const BlueprintEditKey = TEXT("P4KadanEditedGameBlueprint");
-const TCHAR* const InstanceEditKey = TEXT("P4KadanEditedGameMaterialInstance");
-UMetaData* LoadedMetadata(const UObject* Asset);
-const TCHAR* const HeldEditKey = TEXT("P4KadanEditedGameAsset");
 const TCHAR* const HeldEditKind = TEXT("edited-game-asset");
 
 // A game asset the editor holds whole, of a class export cooks as it is.
@@ -68,15 +61,15 @@ bool HeldCandidate(const UObject* Asset, FP4OriginalRecord& Record)
         P4IsContentPackageIgnoringCase(Record.Package) && !P4IsModFolderPackage(Record.Package);
 }
 
-// An edited held asset ships the whole package at the game's path, as an edited actor Blueprint or material
-// instance does. The edit marker says the creator changed it; whether it ships is the comparison with the
-// import (P4GameReplacementShips), so an edit undone, saved or not, does not ship.
-bool HeldReplacement(const UObject* Asset, FP4GameReplacement* Out)
+// An edited held asset ships the whole package at the game's path when it differs from its import baseline.
+bool HeldReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     FP4OriginalRecord Record;
-    UMetaData* Meta = LoadedMetadata(Asset);
-    if (!Meta || FString(Meta->GetValue(Asset, HeldEditKey)) != Asset->GetOutermost()->GetName() ||
-        !HeldCandidate(Asset, Record))
+    if (!HeldCandidate(Asset, Record))
+        return false;
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison;
+    if (Comparison != EP4OriginalComparison::Different)
         return false;
     if (Out)
     {
@@ -87,20 +80,19 @@ bool HeldReplacement(const UObject* Asset, FP4GameReplacement* Out)
     return true;
 }
 
-bool InstanceReplacement(const UObject* Asset, FP4GameReplacement* Out)
+bool InstanceReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     using namespace P4Kadan;
     if (GameAssetShipping(EGameAssetFamily::MaterialInstance) != EGameAssetShipping::WholePackage ||
         !IsRecoveredGameMaterialInstance(Asset))
-    {
         return false;
-    }
     const FString Package = Asset->GetOutermost()->GetName();
-    if (!P4IsContentPackageIgnoringCase(Package) || P4IsModFolderPackage(Package) ||
-        FString(Asset->GetOutermost()->GetMetaData()->GetValue(Asset, InstanceEditKey)) != Package)
-    {
+    if (!P4IsContentPackageIgnoringCase(Package) || P4IsModFolderPackage(Package))
         return false;
-    }
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(const_cast<UObject*>(Asset)).Comparison;
+    if (Comparison != EP4OriginalComparison::Different)
+        return false;
     if (Out)
     {
         Out->Package = Package;
@@ -165,12 +157,6 @@ TSharedPtr<FJsonObject> ReadRecord(const UObject* Asset)
     return Json;
 }
 
-FString Compact(const TSharedRef<FJsonObject>& Json)
-{
-    FString Text = P4CondensedJson(Json);
-    return Text;
-}
-
 bool IsImage(const FString& Extension)
 {
     for (const TCHAR* One :
@@ -211,8 +197,7 @@ bool Decodes(const FString& File, const FString& Extension, FString& Error)
 
 // The record that the asset replaces the game's, with what Kadan kept of the game asset as history. The
 // keys that say it is the game's leave the asset.
-void WriteRecord(UObject* Asset, const FString& Package, const FString& File, const FString& GameDigest,
-    const TSharedRef<FJsonObject>& History)
+void WriteRecord(UObject* Asset, const FString& Package, const FString& File, const TSharedRef<FJsonObject>& History)
 {
     UMetaData* Meta = Asset->GetOutermost()->GetMetaData();
     for (const TCHAR* Key : GameKeys)
@@ -222,28 +207,11 @@ void WriteRecord(UObject* Asset, const FString& Package, const FString& File, co
     Json->SetStringField(TEXT("package"), Package);
     Json->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
     Json->SetStringField(TEXT("file"), File);
-    Json->SetStringField(TEXT("game_digest"), GameDigest);
+    Json->SetStringField(TEXT("game_digest"), TEXT(""));
     Json->SetObjectField(TEXT("history"), History);
-    Meta->SetValue(Asset, RecordKey, *Compact(Json));
-    // The same diagnostic of the import the creator-source hook writes, naming the asset where it is now.
-    TSharedRef<FJsonObject> Source = MakeShared<FJsonObject>();
-    Source->SetNumberField(TEXT("format"), 1);
-    Source->SetStringField(TEXT("package"), Asset->GetOutermost()->GetName());
-    Source->SetStringField(TEXT("asset"), Asset->GetPathName());
-    Source->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
-    Source->SetStringField(TEXT("kind"), TEXT("creator-file"));
-    Source->SetStringField(
-        TEXT("source_mode"), Asset->IsA<UStaticMesh>() ? TEXT("fbx-factory") : TEXT("texture-factory"));
-    Meta->SetValue(Asset, SourceKey, *Compact(Source));
+    Meta->SetValue(Asset, RecordKey, *P4CondensedJson(Json));
     Asset->MarkPackageDirty();
 }
-
-struct FReplacing
-{
-    FName Package;
-    explicit FReplacing(FName InPackage) : Package(InPackage) { Replacing.Add(Package); }
-    ~FReplacing() { Replacing.Remove(Package); }
-};
 
 UObject* ReplaceTexture(UTexture2D* Game, const FString& File, FString& Error)
 {
@@ -368,7 +336,7 @@ UObject* ReplaceMesh(UStaticMesh* Game, const FString& File, FString& Error)
 }
 } //namespace
 
-bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
+bool P4IsGameReplacement(const UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     if (Out)
         *Out = FP4GameReplacement();
@@ -376,19 +344,18 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
         return false;
     if (BlueprintReplacement(Asset, Out))
         return true;
-    if (InstanceReplacement(Asset, Out))
+    if (InstanceReplacement(Asset, Diagnostic, Out))
     {
         return true;
     }
-    if (HeldReplacement(Asset, Out))
+    if (HeldReplacement(Asset, Diagnostic, Out))
         return true;
     if (Asset->GetClass() != UTexture2D::StaticClass() && Asset->GetClass() != UStaticMesh::StaticClass())
         return false;
     const TSharedPtr<FJsonObject> Json = ReadRecord(Asset);
     FP4GameReplacement Value;
     if (!Json.IsValid() || !Json->TryGetStringField(TEXT("package"), Value.Package) ||
-        !Json->TryGetStringField(TEXT("class"), Value.Class) || !Json->TryGetStringField(TEXT("file"), Value.File) ||
-        !Json->TryGetStringField(TEXT("game_digest"), Value.GameDigest))
+        !Json->TryGetStringField(TEXT("class"), Value.Class) || !Json->TryGetStringField(TEXT("file"), Value.File))
         return false;
     // Only at the game asset's own path, made from the creator's file by the editor's factory.
     if (Value.Package != Asset->GetOutermost()->GetName() || Value.Class != Asset->GetClass()->GetPathName() ||
@@ -397,6 +364,11 @@ bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
     if (Out)
         *Out = MoveTemp(Value);
     return true;
+}
+
+bool P4IsGameReplacement(const UObject* Asset, FP4GameReplacement* Out)
+{
+    return P4IsGameReplacement(Asset, nullptr, Out);
 }
 
 void P4RecordGameBlueprintEdit(UObject* Object)
@@ -412,37 +384,6 @@ void P4RecordGameBlueprintEdit(UObject* Object)
     Package->GetMetaData()->SetValue(Blueprint, BlueprintEditKey, *Package->GetName());
 }
 
-void P4RecordGameMaterialInstanceEdit(UObject* Object)
-{
-    using namespace P4Kadan;
-    if (!IsInGameThread() || !IsValid(Object) ||
-        GameAssetShipping(EGameAssetFamily::MaterialInstance) != EGameAssetShipping::WholePackage)
-    {
-        return;
-    }
-    UPackage* Package = Object->GetOutermost();
-    auto* Instance = FindObject<UMaterialInstanceConstant>(
-        Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
-    if (IsRecoveredGameMaterialInstance(Instance))
-    {
-        Package->GetMetaData()->SetValue(Instance, InstanceEditKey, *Package->GetName());
-    }
-}
-
-void P4RecordGameAssetEdit(UObject* Object)
-{
-    if (!IsInGameThread() || !IsValid(Object))
-        return;
-    UPackage* Package = Object->GetOutermost();
-    UObject* Asset = FindObject<UObject>(Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
-    FP4OriginalRecord Record;
-    if (!Asset || !HeldCandidate(Asset, Record))
-        return;
-    UMetaData* Meta = Package->GetMetaData();
-    if (FString(Meta->GetValue(Asset, HeldEditKey)) != Package->GetName())
-        Meta->SetValue(Asset, HeldEditKey, *Package->GetName());
-}
-
 bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplacement* Out)
 {
     if (Out)
@@ -456,24 +397,23 @@ bool P4IsGameReplacementPackage(const FString& Package, FP4GameReplacement* Out)
     return Asset && P4GameReplacementShips(Asset, Out);
 }
 
-bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
+bool P4GameReplacementShips(UObject* Asset, const FP4OriginalDiagnostic* Diagnostic, FP4GameReplacement* Out)
 {
     FP4GameReplacement Replacement;
     if (!Out)
         Out = &Replacement;
-    if (!P4IsGameReplacement(Asset, Out))
+    if (!P4IsGameReplacement(Asset, Diagnostic, Out))
     {
         return false;
     }
-    if (!P4QueryOriginalAsset(Asset).IsOriginal())
+    if (!P4QueryOriginalAsset(Asset).IsOriginal() || Out->Kind == HeldEditKind ||
+        Out->Kind == TEXT("edited-game-material-instance"))
     {
         return true;
     }
-    const FP4OriginalDiagnostic Compared = P4DiagnoseOriginalAsset(Asset);
-    // A held asset can stay dirty after an edit is undone (a skeleton's socket), so only the comparison counts.
-    const bool Changed = Out->Kind == HeldEditKind ? Compared.Comparison == EP4OriginalComparison::Different
-        : Asset->GetOutermost()->IsDirty() || Compared.Comparison != EP4OriginalComparison::Equal;
-    if (Changed)
+    const EP4OriginalComparison Comparison =
+        Diagnostic ? Diagnostic->Comparison : P4DiagnoseOriginalAsset(Asset).Comparison;
+    if (Asset->GetOutermost()->IsDirty() || Comparison != EP4OriginalComparison::Equal)
     {
         return true;
     }
@@ -482,6 +422,11 @@ bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
         *Out = FP4GameReplacement();
     }
     return false;
+}
+
+bool P4GameReplacementShips(UObject* Asset, FP4GameReplacement* Out)
+{
+    return P4GameReplacementShips(Asset, nullptr, Out);
 }
 
 bool P4CanReplaceGameAsset(UObject* Asset, FString* Why)
@@ -506,11 +451,6 @@ bool P4CanReplaceGameAsset(UObject* Asset, FString* Why)
     if (P4IsCreatorAsset(Asset))
         return No(TEXT("This asset is already yours. Reimport your file into it instead."));
     return true;
-}
-
-bool P4IsReplacingGameAsset(const UObject* Asset)
-{
-    return IsValid(Asset) && Replacing.Contains(Asset->GetOutermost()->GetFName());
 }
 
 UObject* P4ReplaceGameAsset(UObject* Asset, const FString& InFile, FString& Error)
@@ -544,11 +484,9 @@ UObject* P4ReplaceGameAsset(UObject* Asset, const FString& InFile, FString& Erro
     const FString PackageName = Package->GetName();
     // A replacement made again keeps what its first replacement kept of the game asset.
     TSharedRef<FJsonObject> History = MakeShared<FJsonObject>();
-    FString GameDigest;
     FP4GameReplacement Previous;
-    if (P4IsGameReplacement(Asset, &Previous))
+    if (P4IsGameReplacement(Asset, &Previous) && Previous.Kind == TEXT("creator-file"))
     {
-        GameDigest = Previous.GameDigest;
         const TSharedPtr<FJsonObject> Record = ReadRecord(Asset);
         const TSharedPtr<FJsonObject>* Kept = nullptr;
         if (Record.IsValid() && Record->TryGetObjectField(TEXT("history"), Kept) && Kept && Kept->IsValid())
@@ -556,30 +494,16 @@ UObject* P4ReplaceGameAsset(UObject* Asset, const FString& InFile, FString& Erro
     }
     else
     {
-        GameDigest = P4GameContentDigest(Asset);
         if (UMetaData* Meta = LoadedMetadata(Asset))
             for (const TCHAR* Key : GameKeys)
                 if (Meta->HasValue(Asset, Key))
                     History->SetStringField(Key, Meta->GetValue(Asset, Key));
     }
-    UObject* Made = nullptr;
-    {
-        // Preserve the package identity while the factory replaces its contents.
-        FReplacing Scope(Package->GetFName());
-        P4Kadan::TrackAssetSource(Asset);
-        Made = Texture ? ReplaceTexture(CastChecked<UTexture2D>(Asset), File, Error)
-                       : ReplaceMesh(CastChecked<UStaticMesh>(Asset), File, Error);
-        if (Made)
-            WriteRecord(Made, PackageName, File, GameDigest, History);
-    }
+    UObject* Made = Texture ? ReplaceTexture(CastChecked<UTexture2D>(Asset), File, Error)
+                            : ReplaceMesh(CastChecked<UStaticMesh>(Asset), File, Error);
     if (!Made)
-    {
-        if (IsValid(Asset))
-            P4Kadan::TrackAssetSource(Asset);
         return nullptr;
-    }
-    // The asset registry keeps the package's entry: it is not a new package (AssetCreated would mark it as one
-    // that was never saved), and its tags are read again when it is saved.
+    WriteRecord(Made, PackageName, File, History);
     P4Kadan::TrackAssetSource(Made);
     if (!P4IsGameReplacement(Made))
     {

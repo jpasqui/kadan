@@ -59,11 +59,9 @@ Original imports retain recorded game identity. New content needs a supported au
 replacement route. Removing metadata does not turn copied game content into creator content.
 Kadan checks current content and its source before export.
 
-A supported editable copy can become creator content, but copying alone does not qualify it
-for export. Kadan refuses creator content that exactly matches a game asset and names that
-source. It compares texture pixels, a static mesh's first level of detail, and sound data.
-Use the supported authoring route for the content you change, or
-[replace the game's asset](#replacements) with a file of your own.
+A supported editable copy or an edited game asset that the editor holds whole ships at its path
+when changed, or you can [replace the game's asset](#replacements) with a file of your own.
+Unchanged game assets stay out of the mod and use the game's own package at runtime.
 
 ## Replacements
 
@@ -94,9 +92,7 @@ The replacement is your own asset, so you can edit it or replace it again with a
 Kadan exports it at the game's path, and Tsuchi loads it in place of the game's asset. If two
 mods replace the same asset, the mod that loads later wins.
 
-Kadan refuses a replacement that holds exactly the game's own content, such as the game's
-texture saved out and imported again. Sounds can't be replaced this way. Your own sounds go into
-your mod's sound bank instead.
+Sounds can't be replaced this way. Your own sounds go into your mod's sound bank instead.
 
 To change a mesh in one map only, delete the game's actor from that map's level and add your
 own in its place. That needs no replacement.

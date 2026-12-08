@@ -1,6 +1,5 @@
 #include "P4TableExport.h"
 #include "P4AuthoringRows.h"
-#include "P4KadanReadOnly.h"
 #include "P4MapKitCore/export_contract.h"
 #include "Engine/DataTable.h"
 #include "Serialization/JsonSerializer.h"
@@ -342,6 +341,24 @@ FString P4TableManifestJson(const TSharedPtr<FJsonObject>& Manifest)
     return Manifest ? ExactJson(MakeShared<FJsonValueObject>(Manifest)) : FString();
 }
 
+namespace
+{
+bool IsKindTable(const UDataTable* Table)
+{
+    if (!Table)
+        return false;
+    const FString Package = Table->GetOutermost()->GetName();
+    for (const TCHAR* Kind : {TEXT("/Game/Carrot4/Core/GActor/DT_OtakaraParameter"),
+             TEXT("/Game/Carrot4/Core/GActor/DT_TekiParameter"), TEXT("/Game/Carrot4/Core/GActor/DT_PikminProperty"),
+             TEXT("/Game/Carrot4/Placeables/Zukan/DT_ZukanOtakaraParameter"),
+             TEXT("/Game/Carrot4/Placeables/Zukan/DT_ZukanTekiParameter"),
+             TEXT("/Game/Carrot4/Placeables/Zukan/DT_ZukanBP"), TEXT("/Game/Carrot4/Core/UI/DT_ActorTexture")})
+        if (Package.Equals(Kind, ESearchCase::IgnoreCase))
+            return true;
+    return false;
+}
+} //namespace
+
 bool P4ExportTableChanges(UDataTable* Table, const FString& ModId, TSharedPtr<FJsonObject>& Out, FString& Error)
 {
     if (!IsInGameThread() || !IsValid(Table))
@@ -351,7 +368,7 @@ bool P4ExportTableChanges(UDataTable* Table, const FString& ModId, TSharedPtr<FJ
     }
     const FString Baseline = Table->GetOutermost()->GetMetaData()->GetValue(Table, TEXT("P4ImportedTableValues"));
     const FString Current = UP4AuthoringTools::NativeTableRowsJson(Table);
-    if (P4Kadan::IsKindTable(Table))
+    if (IsKindTable(Table))
     {
         TArray<TSharedPtr<FJsonValue>> Source, Edited;
         if (!Rows(Baseline, Source, Error) || !Rows(Current, Edited, Error))

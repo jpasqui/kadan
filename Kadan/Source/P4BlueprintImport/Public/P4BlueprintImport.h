@@ -62,7 +62,8 @@ public:
 	static FP4BlueprintImportRunResult RunSelectedNative(const FString& PlansDirectory, const FString& ResultFile,
 		const TArray<FString>& Packages, bool Reimport = false,
 		const TFunction<bool(const TMap<FName, UClass*>&, FString&)>& AfterDeclaration = {}, bool KeepAbsentAsTheGames = false,
-		const TFunction<bool(const FString&,const TSharedPtr<FJsonObject>&,FString&)>& ValidateWidgetSource = {});
+		const TFunction<bool(const FString&,const TSharedPtr<FJsonObject>&,FString&)>& ValidateWidgetSource = {},
+		bool ForceReimportEdited = false);
 
 	// The asset with its parent class, variables and component tree, compiled. The parent class and
 	// the classes the variables name must be in the project already.

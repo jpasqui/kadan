@@ -250,8 +250,7 @@ bool FP4EditGameMaterialInstance::RunTest(const FString&)
     auto* Instance = LoadObject<UMaterialInstanceConstant>(
         nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)));
     if (!TestNotNull(TEXT("Normal imported instance"), Instance) ||
-        !TestTrue(TEXT("Recovered native original"), P4Kadan::IsRecoveredGameMaterialInstance(Instance)) ||
-        !TestTrue(TEXT("Disposable build has enabled only this family"), P4Kadan::GetAssetPolicy(Instance).AllowEdit))
+        !TestTrue(TEXT("Recovered native original"), P4Kadan::IsRecoveredGameMaterialInstance(Instance)))
     {
         return false;
     }
@@ -281,7 +280,6 @@ bool FP4EditGameMaterialInstance::RunTest(const FString&)
     };
     Report->SetObjectField(TEXT("effective_c4_before"), EffectiveC4());
     Instance->Modify();
-    P4RecordGameMaterialInstanceEdit(Instance);
     if (Mode == TEXT("value") || Mode == TEXT("all"))
     {
         Instance->GetAllVectorParameterInfo(Infos, Ids);

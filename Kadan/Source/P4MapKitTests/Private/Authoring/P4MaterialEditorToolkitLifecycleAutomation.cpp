@@ -78,8 +78,7 @@ struct FMaterialToolkitLifecycle
                 P4CreatorMaterialEditorGraphIssue(Preview()).IsEmpty()))
             return false;
         const auto Policy = P4Kadan::GetAssetPolicy(Original());
-        if (!Test.TestTrue(Prefix + TEXT("real asset policy remains editable"),
-                Policy.AllowEdit && Policy.Reason.IsEmpty() && Policy.Issues.Num() == 0) ||
+        if (!Test.TestTrue(Prefix + TEXT("real asset policy has no warning"), Policy.Reason.IsEmpty()) ||
             !Test.TestTrue(Prefix + TEXT("guarded stock Save remains executable"),
                 Save.IsValid() && Editor->GetToolkitCommands()->CanExecuteAction(Save.ToSharedRef())))
             return false;

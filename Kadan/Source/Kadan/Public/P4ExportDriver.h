@@ -12,12 +12,10 @@ struct FP4ExportAvailability
     FString Reason;
     bool IsAvailable() const { return Route != EP4ExportAssetRoute::Unavailable; }
 };
-// Cheap UI capability check: no cook, digest, game-container process or diagnostic.
+// Availability check for the UI and export: no cook or game-container process; compares original game assets against
+// their import baseline once to decide whether an edited whole asset ships.
 // Export still independently validates the exact selection, edits and final bytes.
 KADAN_API FP4ExportAvailability P4ExportAssetAvailability(UObject* Asset,const FP4ModDescriptor& Mod);
-// The same without comparing the asset's content with the game's assets, for the panel's live status.
-// The first comparison reads every game asset of that kind once, so only Review and export make it.
-KADAN_API FP4ExportAvailability P4ExportAssetAvailabilityAtAGlance(UObject* Asset,const FP4ModDescriptor& Mod);
 // Why an edit of one of the game's levels cannot be exported, as a sentence naming the actor and the value.
 // Empty when it can: removals, moves, added actors and changed values of plain types.
 struct FP4LevelChangesResult;
@@ -48,7 +46,6 @@ struct FP4ExportModRequest
     // Optional source archive location. By default this is read beside the
     // extracted game content; only newly compiled creator programs are shipped.
     FString ShaderArchiveFile;
-    TMap<FName, FString> OtherPackageClaims;
     // Private connector preparation only. A generated preview world is cooked
     // as a new package; scene registration belongs to the runtime preview owner.
     bool PreviewOnly = false;

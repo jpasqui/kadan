@@ -255,11 +255,11 @@ bool FP4BlueprintTransactionDefaults::RunTest(const FString& Parameters)
  const FString SourceRecordText=Blueprint->GetOutermost()->GetMetaData()->GetValue(Blueprint,TEXT("P4OriginalRecord"));
  const FP4OriginalStatus SourceStatus=P4QueryOriginalAsset(Blueprint);
  const P4Kadan::FAssetPolicy SourcePolicy=P4Kadan::GetAssetPolicy(Blueprint);
- UE_LOG(LogTemp,Display,TEXT("Synthetic source annotation fixture %s: original=%d state=%d record-readonly=%d reference-only=%d edit-allowed=%d file-readonly=%d reason=%s record=%s"),
+ UE_LOG(LogTemp,Display,TEXT("Synthetic source annotation fixture %s: original=%d state=%d record-readonly=%d reference-only=%d file-readonly=%d reason=%s record=%s"),
   *Blueprint->GetPathName(),SourceStatus.IsOriginal(),int32(SourceStatus.State),SourceStatus.Record.ReadOnly,SourceStatus.Record.ReferenceOnly,
-  SourcePolicy.AllowEdit,IFileManager::Get().IsReadOnly(*File),*SourcePolicy.Reason,*SourceRecordText.Left(2048));
+  IFileManager::Get().IsReadOnly(*File),*SourcePolicy.Reason,*SourceRecordText.Left(2048));
  if(!TestTrue(TEXT("synthetic source has actual native original provenance"),SourceStatus.IsOriginal()&&SourceStatus.Error.IsEmpty()&&!SourceRecordText.IsEmpty()))return false;
- TestTrue(TEXT("native policy identifies an editable original"),SourcePolicy.Original&&SourcePolicy.AllowEdit);
+ TestTrue(TEXT("native policy identifies an original"),SourcePolicy.Original);
  TestTrue(TEXT("ordinary save starts outside native import publication"),!P4ImportPublication::IsImporting()&&!P4ImportPublication::IsSaving(Blueprint->GetOutermost()));
  TestTrue(TEXT("published imported-source file is writable"),IFileManager::Get().FileExists(*File)&&!IFileManager::Get().IsReadOnly(*File));
  if(!TestTrue(TEXT("source annotation setup owns the exact unique fixture"),Blueprint->GetPathName()==Fixture.ActorPath&&Fixture.ActorPackage.StartsWith(Fixture.Root+TEXT("/"))))return false;
@@ -272,7 +272,7 @@ bool FP4BlueprintTransactionDefaults::RunTest(const FString& Parameters)
  TestTrue(TEXT("source annotation retains the exact native origin record and flags"),
   FString(Blueprint->GetOutermost()->GetMetaData()->GetValue(Blueprint,TEXT("P4OriginalRecord")))==SourceRecordText&&
   AfterAnnotationStatus.IsOriginal()&&AfterAnnotationStatus.Record.ReadOnly==SourceStatus.Record.ReadOnly&&AfterAnnotationStatus.Record.ReferenceOnly==SourceStatus.Record.ReferenceOnly);
- TestTrue(TEXT("source annotation retains editable original identity"),AfterAnnotationPolicy.Original&&AfterAnnotationPolicy.AllowEdit);
+ TestTrue(TEXT("source annotation retains original identity"),AfterAnnotationPolicy.Original);
  if(!TestTrue(TEXT("changed recipe written"),Fixture.Write(true))||!TestTrue(TEXT("in-place reimport succeeds"),Ok(Fixture.Import(true,this))))return false;
  CheckState(*this,TEXT("reimport"),Fixture,Blueprint,true,Original);
  TestEqual(TEXT("source annotation retained"),Blueprint->BlueprintDescription,FString(TEXT("Synthetic source description")));

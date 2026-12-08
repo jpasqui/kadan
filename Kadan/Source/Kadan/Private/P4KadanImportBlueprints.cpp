@@ -554,6 +554,8 @@ bool FP4KadanImportRun::RunBlueprintBatch(const TArray<TSharedPtr<FP4KadanSource
     for (const auto& Pair : Seconds)
         if (Pair.Key.StartsWith(TEXT("import ")) || Pair.Key == TEXT("report"))
             InsideBefore += Pair.Value;
+    const bool bExplicitBlueprintReimport = !Resume && Selected.Num() == 1 && BlueprintPackages.Num() == 1 &&
+        Selected[0].IsValid() && Selected[0]->Package == BlueprintPackages[0];
     FP4BlueprintImportRunResult BlueprintResult;
     {
         FP4SuspendPlaceActorRefresh SuspendPlaceActors;
@@ -563,7 +565,7 @@ bool FP4KadanImportRun::RunBlueprintBatch(const TArray<TSharedPtr<FP4KadanSource
                                             [this](const TMap<FName, UClass*>& Declared, FString& Error)
                                             { return ImportDeclaredDependencies(Declared, Error); })
                                       : TFunction<bool(const TMap<FName, UClass*>&, FString&)>(),
-            true, BlueprintPlans.ValidateWidgetSource);
+            true, BlueprintPlans.ValidateWidgetSource, bExplicitBlueprintReimport);
     }
     double InsideAfter = 0;
     for (const auto& Pair : Seconds)

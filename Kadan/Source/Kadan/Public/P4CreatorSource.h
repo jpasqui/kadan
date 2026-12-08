@@ -27,10 +27,9 @@ private:
 // Reads owned instanced editor data only. It does not load, save or cook an asset.
 // Source facts do not imply support for every feature of the asset.
 KADAN_API bool P4HasCreatorSource(const UObject* Asset, FString* Reason = nullptr);
-// Whose asset this is, for export, Review and the editor's own features (decided 2026-10-16): an asset that
-// carries the game tag of its own package, given when Kadan imported it, is the game's. Every other asset is
-// the creator's, however it was made, copies of game assets included. Review separately refuses a creator
-// asset whose content is identical to a game asset's (P4FindGameContentMatch).
+// Whose asset this is, for export, Review and the editor's own features: an asset that carries the game
+// tag of its own package, given when Kadan imported it, is the game's. Every other asset is the creator's,
+// however it was made, copies of game assets included.
 KADAN_API bool P4IsCreatorAsset(const UObject* Asset, FString* Reason = nullptr);
 // Whether a class is one the game has: a native class of its script package, or a class a Blueprint makes
 // that is not the creator's (P4IsCreatorAsset).

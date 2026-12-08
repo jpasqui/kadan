@@ -386,9 +386,14 @@ bool CookObject(UObject* Asset, const FString& Stage, FString& Error)
         // The game's own post-process settings changed on a placed component: writing them takes the order the
         // game's file has them in, which only a level imported from the game has.
         if (Error == TEXT("postprocess-cook-original-tag-order-required"))
-            Error = Package->GetName() + TEXT(" changes the game's own post-process settings on a component placed in ") +
-                TEXT("it, which Kadan can only write into a level imported from the game. Set them back to the ") +
-                TEXT("Blueprint's values and choose the environment the controller uses instead.");
+            Error = Package->GetName() +
+                (UWorld::FindWorldInPackage(Package)
+                    ? TEXT(" changes the game's own post-process settings on a component placed in it, which Kadan can "
+                           "only write into a level imported from the game. Set them back to the Blueprint's values and "
+                           "choose the environment the controller uses instead.")
+                    : TEXT(" holds game-only post-process settings that Kadan cannot re-cook into a Blueprint. Reimport "
+                           "this Blueprint on its own to restore the game's original, and choose the environment on the "
+                           "actor placed in your level instead."));
         return false;
     }
     if (!P4TranslateStockEngineFieldCook(Package, Header, Body, Error))

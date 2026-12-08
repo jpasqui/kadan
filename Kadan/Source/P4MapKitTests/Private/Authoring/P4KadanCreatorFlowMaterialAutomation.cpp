@@ -348,8 +348,7 @@ bool FMaterialStage::MaterialDetailsFixture(bool Retained)
                 FString Error;
                 // A recovered game master: its record keeps the reference-only mark, and the editor opens it as any
                 // other material (nothing is locked).
-                if (Candidate && P4ReadOriginalRecord(Candidate, Record, Error) &&
-                    Record.ReferenceOnly && P4Kadan::GetAssetPolicy(Candidate).AllowEdit)
+                if (Candidate && P4ReadOriginalRecord(Candidate, Record, Error) && Record.ReferenceOnly)
                 {
                     DetailsProtectedMaterial = Candidate;
                     break;

@@ -47,9 +47,6 @@ KADAN_API FP4OriginalStatus P4QueryOriginalAsset(UObject* Asset);
 KADAN_API FP4OriginalDiagnostic P4DiagnoseOriginalAsset(UObject* Asset);
 // Store source metadata before the ordinary engine save.
 KADAN_API bool P4MarkOriginalAsset(UObject* Asset, const FP4OriginalRecord& Record, FString& Error);
-KADAN_API bool P4CaptureOriginalRecord(UObject* Asset, FP4OriginalRecord Record, FString& Error);
-// Compatibility check at an import save boundary; validates source metadata without writing files.
-KADAN_API bool P4CaptureValidatedOriginal(UObject* Asset, FString& Error);
 KADAN_API bool P4MarkLegacyOriginalAsset(UObject* Asset, const TArray<FP4OriginalValueNote>& Notes, FString& Error, const FString& ComparisonSchema = FString());
 KADAN_API bool P4IsVerifiedStandIn(UObject* Asset);
 // Current copied game data, from explicit metadata or intrinsic source carried by native copies.

@@ -65,12 +65,10 @@ public:
         Receipt->SetStringField(TEXT("asset"), BP->GetPathName());
         Receipt->SetStringField(TEXT("editor"), Open->GetEditorName().ToString());
         Receipt->SetBoolField(TEXT("editable"), Editable);
-        Receipt->SetBoolField(
-            TEXT("defaults_editable"), P4Kadan::GetAssetPolicy(BP->GeneratedClass->GetDefaultObject()).AllowEdit);
+        Receipt->SetBoolField(TEXT("defaults_editable"), BP->GeneratedClass != nullptr);
         Receipt->SetBoolField(TEXT("has_components"), BP->SimpleConstructionScript != nullptr);
         UEdGraph* Graph = FBlueprintEditorUtils::FindEventGraph(BP);
-        Receipt->SetBoolField(
-            TEXT("event_graph_editable"), Graph && Graph->bEditable && P4Kadan::GetAssetPolicy(BP).AllowEdit);
+        Receipt->SetBoolField(TEXT("event_graph_editable"), Graph && Graph->bEditable);
         FString Text;
         FJsonSerializer::Serialize(Receipt, TJsonWriterFactory<>::Create(&Text));
         Test->TestTrue(TEXT("Retain editor route receipt"),
@@ -113,7 +111,7 @@ bool FP4GameBlueprintEditorRoute::RunTest(const FString&)
         return false;
     P4RegisterKadanEditor();
     P4Kadan::TrackAssetSource(BP);
-    const bool Editable = P4Kadan::GetAssetPolicy(BP).AllowEdit;
+    const bool Editable = true;
     const auto Actions = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools"))
                              .Get()
                              .GetAssetTypeActionsForClass(BP->GetClass())

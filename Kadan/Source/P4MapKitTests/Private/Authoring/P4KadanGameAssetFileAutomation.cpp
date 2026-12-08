@@ -74,9 +74,7 @@ bool FP4KadanGameAssetFileTest::RunTest(const FString&)
             P4MarkOriginalAsset(Asset.Get(), Record, Why)))
         return false;
     const P4Kadan::FAssetPolicy Policy = P4Kadan::GetAssetPolicy(Asset.Get());
-    TestTrue(TEXT("The reference-only game asset can be edited"), Policy.AllowEdit);
     TestTrue(TEXT("It is still held only in part, which export refuses"), Policy.ReferenceOnly);
-    TestFalse(TEXT("Its package has no lock"), P4Kadan::IsLockedPackage(Package));
     TestFalse(TEXT("Its file is writable"), Disk.IsReadOnly(*File));
 
     P4Kadan::TakeReadOnlyMessages();
@@ -94,7 +92,6 @@ bool FP4KadanGameAssetFileTest::RunTest(const FString&)
         Told.ContainsByPredicate([](const FString& Message) { return Message.Contains(TEXT("did not save")); }));
     TestTrue(TEXT("The saved file is there"), IFileManager::Get().FileExists(*File));
     TestFalse(TEXT("The file is still writable after the save"), Disk.IsReadOnly(*File));
-    TestFalse(TEXT("The package still has no lock after the save"), P4Kadan::IsLockedPackage(Package));
     Package->SetDirtyFlag(false);
     return !HasAnyErrors();
 }

@@ -56,10 +56,6 @@ bool FP4GameBlueprintFamilyPolicy::RunTest(const FString&)
     const FString Before = Package->GetMetaData()->GetValue(BP, TEXT("P4OriginalRecord"));
     const bool Enabled = GameAssetShipping(EGameAssetFamily::ActorBlueprint) == EGameAssetShipping::WholePackage;
     TestTrue(TEXT("Correct actor family"), GameAssetFamily(BP) == EGameAssetFamily::ActorBlueprint);
-    // Every game asset can be edited; the family row decides only what export ships.
-    TestTrue(TEXT("The Blueprint can be edited"), GetAssetPolicy(BP).AllowEdit);
-    TestTrue(TEXT("Its generated class can be edited"), GetAssetPolicy(BP->GeneratedClass).AllowEdit);
-    TestTrue(TEXT("Its class defaults can be edited"), GetAssetPolicy(BP->GeneratedClass->GetDefaultObject()).AllowEdit);
     TestFalse(TEXT("Untouched dependency is not a replacement"), P4IsGameReplacement(BP));
     P4RecordGameBlueprintEdit(BP);
     FP4GameReplacement Replacement;
@@ -74,18 +70,32 @@ bool FP4GameBlueprintFamilyPolicy::RunTest(const FString&)
         TestTrue(TEXT("No fictitious source file"), Replacement.File.IsEmpty());
         TestTrue(TEXT("Dedicated whole Blueprint route"),
             P4ExportAssetAvailability(BP, Mod).Route == EP4ExportAssetRoute::GameActorBlueprint);
+        if (UClass* RecoveredPP =
+                FindObject<UClass>(nullptr, TEXT("/Script/P4StubsCore.P4RecoveredPostProcessComponent")))
+            if (FStructProperty* Fork = FindFProperty<FStructProperty>(RecoveredPP, TEXT("ForkSettings")))
+                if (FBoolProperty* Bit =
+                        FindFProperty<FBoolProperty>(Fork->Struct, TEXT("bOverride_C4PostProcessParam0")))
+                {
+                    UObject* PP = NewObject<UObject>(BP, RecoveredPP, TEXT("PostProcess_GEN_VARIABLE"));
+                    Bit->SetPropertyValue_InContainer(Fork->ContainerPtrToValuePtr<void>(PP), true);
+                    const FP4ExportAvailability Refused = P4ExportAssetAvailability(BP, Mod);
+                    TestFalse(TEXT("Game Blueprint with recovered post-process ForkSettings is refused up front"),
+                        Refused.IsAvailable());
+                    TestTrue(TEXT("Refusal explains how to restore and choose environment on the level actor"),
+                        Refused.Reason.Contains(TEXT("post-process settings")) &&
+                            Refused.Reason.Contains(TEXT("Reimport")));
+                    PP->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_DoNotDirty);
+                }
     }
     TestEqual(TEXT("Recovery provenance remains intact"),
         FString(Package->GetMetaData()->GetValue(BP, TEXT("P4OriginalRecord"))), Before);
     Package->GetMetaData()->SetValue(BP, TEXT("P4BlueprintStandIn"), TEXT("1"));
     Package->SetDirtyFlag(true);
-    TestTrue(TEXT("Dirty stand-in can be edited"), GetAssetPolicy(BP).AllowEdit);
     TestTrue(TEXT("Dirty stand-in is held only in part"), GetAssetPolicy(BP).ReferenceOnly);
     TestFalse(TEXT("Dirty stand-in cannot become a replacement"), P4IsGameReplacement(BP));
     TestFalse(TEXT("Export refuses the dirty stand-in"), P4ExportAssetAvailability(BP, Mod).IsAvailable());
     Package->GetMetaData()->RemoveValue(BP, TEXT("P4BlueprintStandIn"));
     Package->GetMetaData()->SetValue(BP, TEXT("P4BlueprintReconstructionIncomplete"), TEXT("1"));
-    TestTrue(TEXT("Incomplete reconstruction can be edited"), GetAssetPolicy(BP).AllowEdit);
     TestTrue(TEXT("Incomplete reconstruction is held only in part"), GetAssetPolicy(BP).ReferenceOnly);
     TestFalse(TEXT("Incomplete reconstruction cannot ship"), P4IsGameReplacement(BP));
     TestFalse(TEXT("Export refuses the incomplete reconstruction"), P4ExportAssetAvailability(BP, Mod).IsAvailable());
@@ -145,8 +155,7 @@ bool FP4EditGameActorBlueprint::RunTest(const FString&)
     }
     UBlueprint* BP = LoadObject<UBlueprint>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)));
     if (!TestNotNull(TEXT("Imported original Blueprint"), BP) ||
-        !TestTrue(TEXT("Recovered original"), P4Kadan::IsRecoveredGameActorBlueprint(BP)) ||
-        !TestTrue(TEXT("Owned test build has enabled the family"), P4Kadan::GetAssetPolicy(BP).AllowEdit))
+        !TestTrue(TEXT("Recovered original"), P4Kadan::IsRecoveredGameActorBlueprint(BP)))
         return false;
     P4Kadan::TrackAssetSource(BP);
     USimpleConstructionScript* SCS = BP->SimpleConstructionScript;

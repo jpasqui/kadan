@@ -203,7 +203,6 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
     }
     Package->SetDirtyFlag(false);
 
-    TestTrue(TEXT("A recovered game skeleton is editable"), P4Kadan::GetAssetPolicy(Skeleton.Get()).AllowEdit);
     TestFalse(TEXT("The editor holds all of it"), P4Kadan::GetAssetPolicy(Skeleton.Get()).ReferenceOnly);
     TestFalse(TEXT("An unedited game skeleton is not a game replacement"), P4IsGameReplacement(Skeleton.Get()));
     TestFalse(TEXT("An unchanged game skeleton does not ship"), P4GameReplacementShips(Skeleton.Get()));
@@ -232,7 +231,6 @@ bool FP4RecoveredSkeletonSocketExportTest::RunTest(const FString&)
         Skeleton->GetOutermost()->SetDirtyFlag(Dirty);
         IFileManager::Get().DeleteDirectory(*Stage, false, true);
     };
-    P4Kadan::FlushReadOnlyGuards();
     FP4GameReplacement Replacement;
     if (!TestTrue(TEXT("A socket edit is detected at the original game path"),
             P4GameReplacementShips(Skeleton.Get(), &Replacement)))

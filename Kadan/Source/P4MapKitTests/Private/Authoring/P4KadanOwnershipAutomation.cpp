@@ -1,7 +1,6 @@
 #include "P4CreatorSource.h"
 #include "P4ExportDriver.h"
 #include "P4ExportSelection.h"
-#include "P4KadanGameContent.h"
 #include "AssetRegistryModule.h"
 #include "Engine/Texture2D.h"
 #include "Misc/AutomationTest.h"
@@ -70,28 +69,11 @@ bool FP4KadanOwnershipTest::RunTest(const FString&)
     };
     Copy->SetFlags(RF_Public | RF_Standalone);
     TestTrue(TEXT("A copy of a game texture is the creator's"), P4IsCreatorAsset(Copy, &Why));
-    FString Same;
-    TestTrue(TEXT("An unchanged copy holds exactly the game's content"),
-        P4FindGameContentMatch(Copy, Same) && Same == Game->GetOutermost()->GetName());
-    const FP4ExportAvailability Unchanged = P4ExportAssetAvailability(Copy, Mod);
-    TestFalse(TEXT("Review refuses an unchanged copy"), Unchanged.IsAvailable());
-    TestTrue(TEXT("It names the game's texture"), Unchanged.Reason.Contains(Game->GetOutermost()->GetName()));
-    if (!Unchanged.Reason.Contains(Game->GetOutermost()->GetName()))
-        AddInfo(TEXT("Unchanged copy: ") + Unchanged.Reason);
-    TestTrue(TEXT("The panel's live status does not compare content"),
-        P4ExportAssetAvailabilityAtAGlance(Copy, Mod).Reason != Unchanged.Reason);
-
-    uint8* Pixels = Copy->Source.LockMip(0);
-    if (!TestNotNull(TEXT("The copy's pixels can be changed"), Pixels))
-        return false;
-    Pixels[0] ^= 0x5A;
-    Copy->Source.UnlockMip(0);
-    TestFalse(TEXT("A changed copy no longer matches the game"), P4FindGameContentMatch(Copy, Same));
-    const FP4ExportAvailability Changed = P4ExportAssetAvailability(Copy, Mod);
-    TestTrue(TEXT("A changed copy is exported as the creator's texture"),
-        Changed.Route == EP4ExportAssetRoute::CreatorTexture);
-    if (!Changed.IsAvailable())
-        AddInfo(TEXT("Changed copy: ") + Changed.Reason);
+    const FP4ExportAvailability Copied = P4ExportAssetAvailability(Copy, Mod);
+    TestTrue(TEXT("A copy of a game texture is exported as the creator's texture"),
+        Copied.Route == EP4ExportAssetRoute::CreatorTexture);
+    if (!Copied.IsAvailable())
+        AddInfo(TEXT("Copied texture: ") + Copied.Reason);
 
     UPackage* MadePackage = CreatePackage(*(Names.PackageRoot + TEXT("/T_Made")));
     UTexture2D* Made = NewObject<UTexture2D>(MadePackage, TEXT("T_Made"), RF_Public | RF_Standalone);
@@ -115,7 +97,6 @@ bool FP4KadanOwnershipTest::RunTest(const FString&)
     Made->Source.Init(4, 4, 1, 1, TSF_BGRA8, Red.GetData());
     TestFalse(TEXT("A texture made without a supported import has no creator source record"), P4HasCreatorSource(Made));
     TestTrue(TEXT("It is still the creator's"), P4IsCreatorAsset(Made, &Why));
-    TestFalse(TEXT("It matches no game texture"), P4FindGameContentMatch(Made, Same));
     TestTrue(TEXT("It is exported as the creator's texture"),
         P4ExportAssetAvailability(Made, Mod).Route == EP4ExportAssetRoute::CreatorTexture);
     return true;

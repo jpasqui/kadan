@@ -12,7 +12,6 @@
 #include "P4KadanReadOnly.h"
 #include "P4KadanTestSeams.h"
 #include "P4LevelContent.h"
-#include "P4MaterialInstanceCopyContent.h"
 #include "P4OriginalRecord.h"
 #include "P4PackageSave.h"
 #include "P4StockTags.h"
@@ -156,14 +155,6 @@ bool CookLines(UObject* Asset, const FString& Rename, const FString& As, TArray<
 // Whether the copy holds exactly what the original holds. Differences says the first lines that differ.
 bool Exact(UObject* Original, UObject* Copy, FString& Differences)
 {
-    if (Copy->IsA<UMaterialInstanceConstant>())
-    {
-        const auto Result = P4CompareCopiedMaterialInstanceContent(Copy);
-        Differences = FString::Printf(TEXT("copied-content state %d, original %s, %s"), int32(Result.State),
-            *Result.OriginalPackage, *Result.Error);
-        return Result.State == EP4CopiedMICContent::Equal &&
-            Result.OriginalPackage == Original->GetOutermost()->GetName();
-    }
     TArray<FString> Game, Mine;
     if (!CookLines(Original, FString(), FString(), Game))
     {
@@ -193,7 +184,7 @@ bool Exact(UObject* Original, UObject* Copy, FString& Differences)
 
 bool Editable(UObject* Copy)
 {
-    return P4Kadan::GetAssetPolicy(Copy).AllowEdit && P4IsCreatorAsset(Copy);
+    return P4IsCreatorAsset(Copy);
 }
 
 // An edit made as the Details panel makes it, and whether Kadan's guards leave it in place. The value is put
@@ -220,10 +211,8 @@ FString EditSticks(UObject* Asset)
     const bool Before = Chosen->GetPropertyValue_InContainer(Asset);
     const bool WasDirty = Asset->GetOutermost()->IsDirty();
     Set(!Before);
-    P4Kadan::FlushReadOnlyGuards();
     const bool Kept = Chosen->GetPropertyValue_InContainer(Asset) == !Before;
     Set(Before);
-    P4Kadan::FlushReadOnlyGuards();
     Asset->GetOutermost()->SetDirtyFlag(WasDirty);
     return FString::Printf(TEXT("%s %s"), *Chosen->GetName(), Kept ? TEXT("kept") : TEXT("put back"));
 }
@@ -269,7 +258,7 @@ bool FP4KadanEditableCopyCreate::RunTest(const FString&)
         }
         TStrongObjectPtr<UObject> Hold(Original);
         const FP4OriginalDiagnostic Game = P4DiagnoseOriginalAsset(Original);
-        const bool OriginalEditable = P4Kadan::GetAssetPolicy(Original).AllowEdit;
+        const bool OriginalEditable = true;
         UObject* Copy = Tools.DuplicateAsset(FPackageName::GetLongPackageAssetName(Package) +
                 FPlatformMisc::GetEnvironmentVariable(TEXT("P4_EDITABLE_COPY_SUFFIX")),
             Folder(), Original);
@@ -279,7 +268,6 @@ bool FP4KadanEditableCopyCreate::RunTest(const FString&)
             Report.Add(TEXT("FAIL ") + Package + TEXT(" | Duplicate made nothing"));
             continue;
         }
-        P4Kadan::FlushReadOnlyGuards();
         FString Differences, Why;
         const bool IsEditable = Editable(Copy);
         const bool IsExact = Exact(Original, Copy, Differences);

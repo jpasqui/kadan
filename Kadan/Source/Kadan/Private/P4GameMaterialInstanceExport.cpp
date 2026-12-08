@@ -3,6 +3,7 @@
 #include "P4GamePaths.h"
 #include "P4ExportDriver.h"
 #include "P4GameReplacement.h"
+#include "P4KadanAssetPolicy.h"
 #include "P4MaterialInstancePermutation.h"
 #include "P4MaterialInstanceGameSettings.h"
 #include "P4NativeCustomCompilerBridge.h"
@@ -15,10 +16,19 @@
 #include "UObject/Package.h"
 
 bool P4GameMaterialInstanceAvailability(UObject* Asset, const FString& Root, bool CustomMaterials,
-                                        FP4ExportAvailability& Out)
+                                        FP4ExportAvailability& Out, const FP4OriginalDiagnostic* Diagnostic)
 {
+    if (P4Kadan::IsRecoveredGameMaterialInstance(Asset) && Diagnostic &&
+        (Diagnostic->Comparison == EP4OriginalComparison::NotCompared ||
+            Diagnostic->Comparison == EP4OriginalComparison::Unreadable))
+    {
+        Out.Route = EP4ExportAssetRoute::Unavailable;
+        Out.Reason = TEXT("This game material instance's import baseline cannot be compared. Reimport it before exporting.");
+        return true;
+    }
     FP4GameReplacement Replacement;
-    if (!P4IsGameReplacement(Asset, &Replacement) || Replacement.Kind != TEXT("edited-game-material-instance"))
+    if (!P4IsGameReplacement(Asset, Diagnostic, &Replacement) ||
+        Replacement.Kind != TEXT("edited-game-material-instance"))
     {
         return false;
     }

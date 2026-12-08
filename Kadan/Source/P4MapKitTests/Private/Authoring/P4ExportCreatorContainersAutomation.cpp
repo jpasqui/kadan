@@ -60,11 +60,6 @@ bool FP4NativeTextureExportTest::RunTest(const FString&)
     const FString Manifest = Result.Directory / TEXT("romfs/tsuchi/mods") / Mod.Id / TEXT("mod.json");
     FString Before, After;
     TestTrue(TEXT("Published manifest readable"), FFileHelper::LoadFileToString(Before, *Manifest));
-    Request.OtherPackageClaims.Add(FName(*PackageName), TEXT("another.mod"));
-    TestFalse(TEXT("Conflicting claim refuses another export"), P4ExportMod(Request, Result, Error));
-    TestTrue(TEXT("Previous manifest still readable after refusal"), FFileHelper::LoadFileToString(After, *Manifest));
-    TestEqual(TEXT("Failed export preserved previous manifest"), After, Before);
-    Request.OtherPackageClaims.Reset();
     Request.Tools.Retoc = TEXT("missing-retoc.exe");
     TestFalse(TEXT("Missing packing/inspection tool cannot replace old export"), P4ExportMod(Request, Result, Error));
     TestTrue(TEXT("Old manifest survives unavailable tool"), FFileHelper::LoadFileToString(After, *Manifest));
@@ -114,8 +109,8 @@ bool FP4CreatorMeshExportTest::RunTest(const FString&)
     if (GameCopy.IsValid())
         Own.Made.Add(GameCopy.Get());
     if (TestNotNull(TEXT("ordinary duplicate of the actual game instance exists"), GameCopy.Get()))
-        TestFalse(TEXT("copied game instance cannot enter the creator cook route"),
-            P4ExportAssetAvailability(GameCopy.Get(), Mod).IsAvailable());
+        TestTrue(TEXT("copied game instance enters the creator material instance route"),
+            P4ExportAssetAvailability(GameCopy.Get(), Mod).Route == EP4ExportAssetRoute::CreatorMaterialInstance);
     TStrongObjectPtr<UMaterialInstanceConstant> Orphan(
         NewObject<UMaterialInstanceConstant>(Own.Texture->GetOutermost(), TEXT("MI_NoParent"), RF_Transient));
     TestFalse(TEXT("a material instance without a parent is refused"),
