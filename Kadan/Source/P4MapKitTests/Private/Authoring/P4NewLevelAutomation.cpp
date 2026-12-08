@@ -716,9 +716,16 @@ bool FP4NewLevelBattleTest::RunTest(const FString&)
         return false;
     const FString Problems = FString::Join(Made.Problems, TEXT(" | "));
     TestFalse(TEXT("The camps' numbers are set: ") + Problems, Problems.Contains(TEXT("BaseCampId")));
+    TestFalse(TEXT("Split screen is set: ") + Problems, Problems.Contains(TEXT("bSplitScreen")));
     UWorld* World = GEditor->GetEditorWorldContext().World();
     if (!TestTrue(TEXT("The new battle is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
         return false;
+    if (AWorldSettings* WS = World->GetWorldSettings())
+    {
+        if (FBoolProperty* SplitProp = FindFProperty<FBoolProperty>(WS->GetClass(), TEXT("bSplitScreen")))
+            TestTrue(TEXT("A new Dandori Battle turns on MyWorldSettings.bSplitScreen"),
+                SplitProp->GetPropertyValue_InContainer(WS));
+    }
     UClass* Camp = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kOnionCamp), nullptr, LOAD_NoWarn | LOAD_Quiet);
     TArray<AActor*> Camps;
     for (ULevel* Level : World->GetLevels())

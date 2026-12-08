@@ -35,11 +35,13 @@ int main() {
     CHECK(Rule0 && Rule0->Properties[0].first == "GameSettings" &&
           Rule0->Properties[0].second.find("GameRule=StoryCaveOtakaraCollection") != std::string::npos &&
           Rule0->Properties[0].second.find("Minutes=5") != std::string::npos);
-    CHECK(Challenge.WorldSettings[0].second == "Poko2");
+    CHECK(Challenge.WorldSettings == (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "Poko2"}}));
     const Recipe Battle = RecipeFor(Kind::HubBattle);
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
-    CHECK(Battle.WorldSettings[0].second == "YYB2");
+    CHECK(Battle.WorldSettings ==
+          (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "YYB2"}, {"bSplitScreen", "True"}}));
+    CHECK(RecipeFor(Kind::TitleBattle).WorldSettings == Battle.WorldSettings);
     // Each team's camp has its own number, as in the game's battles: the second team's is 1, the first keeps the
     // class's 0.
     for (const Actor& A : Battle.Actors)

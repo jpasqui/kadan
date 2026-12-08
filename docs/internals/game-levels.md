@@ -48,7 +48,7 @@ Kadan's recipes and generated scenes follow these examples:
 | --- | --- | --- | --- |
 | `Area001_P` | `BP_CarrotGameRuleStory` with `bSuckWasurena` | `EP_Area001_Day` and `_Night` | `CameraClassOverride` is `BP_CarrotPlayerCamera_Dither` |
 | `Cave003_F00_P` (challenge) | `BP_CarrotGameRuleStoryCaveOtakaraCollect`: `StoryCaveOtakaraCollection`, 5:00, `Blocks`, `Bright` | `EP_Cave_Blocks_Bright` | `Poko2`; captain 10 units above the ship and camp |
-| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`; each captain 10 units above that team's Onion and camp |
+| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`, `bSplitScreen = True`; each captain 10 units above that team's Onion and camp |
 | `Cave033_F00_P` (cave floor) | `BP_CarrotGameRuleStory` with no timer, `Soil` | `EP_Cave_Soil_Bright`, no night | Captain, ship and `GPodCampCave01` share one spot |
 
 Each captain is in the Player sublevel, and the ship, camps and Onions are in Objects.
