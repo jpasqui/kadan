@@ -564,10 +564,13 @@ bool FP4RowsAuthoredUnsupportedSetBoundary289::RunTest(const FString&)
         const bool Prepared = P4PrepareExactPrivateProperties(Scratch.Get(), Input, Canonical, Error);
         TestFalse(TEXT("Whole unsupported authored set refuses before any native scratch write"), Prepared);
         TestTrue(TEXT("Unsupported set publishes no canonical private transport"), Canonical.IsEmpty());
+        // The set's own shape check refuses a value that is not an array. The exact type check refuses an array.
+        const TCHAR* Refusal = Input.Contains(TEXT("items"))
+            ? TEXT("PrivateProperties.NativeSet: native set array required")
+            : TEXT("NativeSet: unsupported or invalid exact private value");
         TestTrue(TEXT("Exact type validation refuses unsupported set before scalar readback"),
-            Error.Equals(TEXT("NativeSet: unsupported or invalid exact private value"), ESearchCase::CaseSensitive));
-        if (Prepared || !Canonical.IsEmpty() ||
-            !Error.Equals(TEXT("NativeSet: unsupported or invalid exact private value"), ESearchCase::CaseSensitive))
+            Error.Equals(Refusal, ESearchCase::CaseSensitive));
+        if (Prepared || !Canonical.IsEmpty() || !Error.Equals(Refusal, ESearchCase::CaseSensitive))
             AddInfo(FString::Printf(TEXT("Actual unsupported-set contract: prepared=%d canonical-length=%d error=%s"),
                 Prepared ? 1 : 0, Canonical.Len(), *Error));
         TestTrue(TEXT("Complete independent native set/string bytes and identity remain exact"), Native.Same(*this));

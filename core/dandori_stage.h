@@ -189,6 +189,27 @@ inline bool Fail(Refusal& E, const char* Code, std::string Message) {
     return false;
 }
 
+// A key joins its prefix, the mod's ID and the item's own, with a dot or a hyphen as an underscore.
+inline std::string JoinKey(const char* Start, const std::string& ModId, const std::string& Own) {
+    std::string Key = Start;
+    for (const std::string& Part : {ModId, std::string("_"), Own})
+        for (char C : Part) Key += (C == '.' || C == '-') ? '_' : C;
+    return Key;
+}
+// The word the game reserves that a stage's key holds after its prefix, or null.
+inline const char* ReservedWord(Menu Kind, const std::string& Key) {
+    for (const char* Word : {"Transition", "CaveSP", "CaveVS", "CaveLVS"})
+        if (Contains(Key.substr(std::string(Prefix(Kind)).size()), Word)) return Word;
+    return nullptr;
+}
+// What a portal's ToLevelName names to lead to the stage: its first floor's key. Empty when Plan refuses the IDs, so
+// a list of destinations offers the stages an export takes and no others.
+inline std::string PortalKey(Menu Kind, const std::string& ModId, const std::string& StageId) {
+    if (!Id(ModId) || !Id(StageId)) return {};
+    const std::string Key = JoinKey(Prefix(Kind), ModId, StageId);
+    return Key.size() > kKeyBytes || ReservedWord(Kind, Key) ? std::string() : Key + "_F00";
+}
+
 // The names of everything generated for one stage, or a refusal that says what to change.
 inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     E = {};
@@ -219,17 +240,14 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
         return Fail(E, "stage-folder", "The mod's content folder has no usable path.");
 
     // The key joins the mod's ID and the stage's ID, so stages of two mods do not share a scene name.
-    std::string Key = Prefix(In.Kind);
-    for (const std::string& Part : {In.ModId, std::string("_"), In.Id})
-        for (char C : Part) Key += (C == '.' || C == '-') ? '_' : C;
+    const std::string Key = JoinKey(Prefix(In.Kind), In.ModId, In.Id);
     if (Key.size() > kKeyBytes)
         return Fail(E, "stage-key-length",
             "The mod's ID and the stage's ID are too long together. Use a shorter stage ID.");
-    for (const char* Word : {"Transition", "CaveSP", "CaveVS", "CaveLVS"})
-        if (Contains(Key.substr(std::string(Prefix(In.Kind)).size()), Word))
-            return Fail(E, "stage-key-reserved",
-                std::string("The game reserves \"") + Word +
-                    "\" in stage names. Choose a mod ID and stage ID that do not contain it.");
+    if (const char* Word = ReservedWord(In.Kind, Key))
+        return Fail(E, "stage-key-reserved",
+            std::string("The game reserves \"") + Word +
+                "\" in stage names. Choose a mod ID and stage ID that do not contain it.");
 
     if (!Export::PackageName(In.World))
         return Fail(E, "stage-world", "Choose the stage's level.");

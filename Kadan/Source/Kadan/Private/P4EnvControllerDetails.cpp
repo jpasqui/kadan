@@ -276,7 +276,17 @@ public:
                     SNew(STextBlock)
                     .Font(IDetailLayoutBuilder::GetDetailFont())
                     .AutoWrapText(true)
-                    .Text_Lambda([WeakScene]() { return SceneStatusText(WeakScene.Get()); })
+                    .Text_Lambda([WeakScene, Status = MakeShared<TPair<double, FText>>(-10.0, FText())]()
+                    {
+                        // The status walks the scene's sections: once a second, not on every frame.
+                        const double Now = FPlatformTime::Seconds();
+                        if ((Now - Status->Key) >= 1.0)
+                        {
+                            Status->Key = Now;
+                            Status->Value = SceneStatusText(WeakScene.Get());
+                        }
+                        return Status->Value;
+                    })
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 2)
                 [

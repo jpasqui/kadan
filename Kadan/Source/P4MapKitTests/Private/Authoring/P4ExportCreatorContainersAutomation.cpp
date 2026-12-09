@@ -1,5 +1,6 @@
 #if P4_MAPKIT_TESTS
 #include "P4ExportDriverTestShared.h"
+#include "Engine/CurveTable.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4NativeTextureExportTest, "P4MapKit.Export.CreatorTextureContainer",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -30,7 +31,8 @@ bool FP4NativeTextureExportTest::RunTest(const FString&)
     TStrongObjectPtr<UTexture2D> Unqualified(NewObject<UTexture2D>(Package.Get(), TEXT("Unqualified"), RF_Transient));
     TestFalse(TEXT("an object without actual creator source is refused before cook"),
         P4ExportAssetAvailability(Unqualified.Get(), Mod).IsAvailable());
-    TStrongObjectPtr<UCurveFloat> Unsupported(NewObject<UCurveFloat>(Package.Get(), TEXT("Unsupported"), RF_Transient));
+    // A curve table has no export. (A curve ships as it is.)
+    TStrongObjectPtr<UCurveTable> Unsupported(NewObject<UCurveTable>(Package.Get(), TEXT("Unsupported"), RF_Transient));
     TestFalse(TEXT("Unsupported asset families have a named refusal before export"),
         P4ExportAssetAvailability(Unsupported.Get(), Mod).IsAvailable());
     FAssetRegistryModule::AssetCreated(Texture.Get());

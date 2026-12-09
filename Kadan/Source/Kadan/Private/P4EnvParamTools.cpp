@@ -136,8 +136,18 @@ void StripGameProvenance(UObject* Copy)
     }
 }
 
+// A soft reference's object when the project has it. A package that is not there is never asked for: the stock
+// section count runs from a details panel, and a failed load would repeat on every count.
+UObject* SoftRefInProject(const FSoftObjectPtr& Ptr)
+{
+    if (UObject* Loaded = Ptr.Get())
+        return Loaded;
+    const FString Package = Ptr.ToSoftObjectPath().GetLongPackageName();
+    return !Package.IsEmpty() && FPackageName::DoesPackageExist(Package) ? Ptr.LoadSynchronous() : nullptr;
+}
+
 void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArray<UObject*>& OutRefs, int32 Depth = 0,
-    bool bLoadSoftRefs = true, TArray<FString>* OutUnloadedSoftPackages = nullptr)
+    bool bOnlySoftRefsInProject = false)
 {
     if (!Struct || !Container || Depth > 12)
         return;
@@ -154,14 +164,8 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                 const FSoftObjectPtr& Ptr = Soft->GetPropertyValue(ValuePtr);
                 if (!Ptr.IsNull())
                 {
-                    if (UObject* Obj = bLoadSoftRefs ? Ptr.LoadSynchronous() : Ptr.Get())
+                    if (UObject* Obj = bOnlySoftRefsInProject ? SoftRefInProject(Ptr) : Ptr.LoadSynchronous())
                         OutRefs.Add(Obj);
-                    else if (!bLoadSoftRefs && OutUnloadedSoftPackages)
-                    {
-                        const FString Pkg = Ptr.ToSoftObjectPath().GetLongPackageName();
-                        if (!Pkg.IsEmpty())
-                            OutUnloadedSoftPackages->Add(Pkg);
-                    }
                 }
             }
             else if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Prop))
@@ -180,14 +184,8 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                         const FSoftObjectPtr& Ptr = InnerSoft->GetPropertyValue(Elem);
                         if (!Ptr.IsNull())
                         {
-                            if (UObject* Obj = bLoadSoftRefs ? Ptr.LoadSynchronous() : Ptr.Get())
+                            if (UObject* Obj = bOnlySoftRefsInProject ? SoftRefInProject(Ptr) : Ptr.LoadSynchronous())
                                 OutRefs.Add(Obj);
-                            else if (!bLoadSoftRefs && OutUnloadedSoftPackages)
-                            {
-                                const FString Pkg = Ptr.ToSoftObjectPath().GetLongPackageName();
-                                if (!Pkg.IsEmpty())
-                                    OutUnloadedSoftPackages->Add(Pkg);
-                            }
                         }
                     }
                     else if (const FObjectPropertyBase* InnerObj = CastField<FObjectPropertyBase>(ArrayProp->Inner))
@@ -197,15 +195,13 @@ void CollectStructObjectRefs(const UStruct* Struct, const void* Container, TArra
                     }
                     else if (const FStructProperty* InnerStruct = CastField<FStructProperty>(ArrayProp->Inner))
                     {
-                        CollectStructObjectRefs(
-                            InnerStruct->Struct, Elem, OutRefs, Depth + 1, bLoadSoftRefs, OutUnloadedSoftPackages);
+                        CollectStructObjectRefs(InnerStruct->Struct, Elem, OutRefs, Depth + 1, bOnlySoftRefsInProject);
                     }
                 }
             }
             else if (const FStructProperty* StructProp = CastField<FStructProperty>(Prop))
             {
-                CollectStructObjectRefs(
-                    StructProp->Struct, ValuePtr, OutRefs, Depth + 1, bLoadSoftRefs, OutUnloadedSoftPackages);
+                CollectStructObjectRefs(StructProp->Struct, ValuePtr, OutRefs, Depth + 1, bOnlySoftRefsInProject);
             }
         }
     }
@@ -721,12 +717,11 @@ int32 P4CountStockEnvParamSections(UObject* SceneAsset)
         if (!P4IsEnvParamAsset(Node) || Visited.Contains(Node))
             return;
         Visited.Add(Node);
+        // A section that is not loaded yet is loaded here, once: only then is its class known, and only then can
+        // the sections below it be read. Counting an unloaded reference by its path alone would count a texture or
+        // a curve as a section, and miss a stock section below a custom one.
         TArray<UObject*> Refs;
-        TArray<FString> UnloadedSoftPackages;
-        CollectStructObjectRefs(Node->GetClass(), Node, Refs, 0, false, &UnloadedSoftPackages);
-        for (const FString& Pkg : UnloadedSoftPackages)
-            if (Pkg.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"), ESearchCase::IgnoreCase))
-                StockPackages.Add(Pkg.ToLower());
+        CollectStructObjectRefs(Node->GetClass(), Node, Refs, 0, true);
         for (UObject* Ref : Refs)
         {
             if (!P4IsEnvParamAsset(Ref))

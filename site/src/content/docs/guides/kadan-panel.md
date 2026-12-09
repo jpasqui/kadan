@@ -30,7 +30,7 @@ Follow [Import from the game](/guides/import/) for the steps.
 | **Choose retoc**, **Choose repak** | Shown only when one of the tools is missing from Kadan's Tools folder. |
 | Search, kind and folder tree | Narrow the list. The list starts on Maps. **In this project** shows what's already imported. Ticked items stay ticked when you change the filters. |
 | **N shown** | Ticks or unticks everything the list shows. |
-| **Import** | Imports the ticked items and what they need. When some are already in the project, it says **Reimport**, and Kadan lists what it will replace before it does. |
+| **Import** | Imports the ticked items and what they need. When some are already in the project, it says **Reimport**, and Kadan lists what it will replace before it does. Tick **Overwrite local edits on selected assets** there to replace game assets you edited with the game's own. |
 
 The line beside **Import** counts what the ticked items need, what's already in the
 project, how much Kadan reads from the game, and the free space on the project's drive.
@@ -47,7 +47,7 @@ Follow [Export a mod](/guides/export/) and [Several mods](/guides/several-mods/)
 | **New mod** | Starts a mod: its name, ID and version. The ID names the mod's folder and files, and can't change after you save. |
 | **Add selected** | Adds the maps, assets or folders selected in the Content Browser. What they need comes along, but the levels you changed don't: add each one. |
 | **Remove** | Takes that item out of the mod. |
-| **Package contents** | What the mod exports, worked out by itself when the mod's content changes. Anything that can't ship comes first, with why and **Locate**. Generated export assets are grouped below your own files, and what the game already has is only counted. |
+| **Package contents** | What the mod exports, worked out by itself when the mod's content changes. Anything that can't ship comes first, with why and **Locate**, and **Reset to game** on a game asset you edited. Generated export assets are grouped below your own files, and what the game already has is only counted. |
 | **Export to** | Eden's mod folder when Eden is installed, or a folder you choose. |
 | **Cook for the game without Tsuchi** | See [Without Tsuchi](/guides/export/#without-tsuchi). |
 | **Export mod** | Checks the mod again and exports it. |

@@ -823,6 +823,14 @@ bool P4BuildPlacementList(const FString& ModId, const FString& PackageRoot, cons
             SetStruct(Row, TEXT("LastNavPos"), Actor->GetActorLocation()) &&
             SetStruct(Row, TEXT("LastNavRotator"), Actor->GetActorRotation()) &&
             SetName(Row, TEXT("SubLevelName"), FName(*LevelLeaf(Actor)));
+        // Stock Pikmin 4 treasures default to resetting their location after 3 days if moved/dropped.
+        if (Told.Kind == TEXT("Otakara"))
+        {
+            FIn Carried;
+            Set = Set && Inner(Row, TEXT("CarriedInfo"), Carried) &&
+                SetBool(Carried, TEXT("bEnableInitializeLocation"), true) &&
+                SetInt(Carried, TEXT("InitializeInterval"), 0, true, 3);
+        }
         // The actor's own generator settings, where the creator changed them.
         Set = Set && TakeChangedMember(Row, Actor, TEXT("GenerateInfo")) &&
             TakeChangedMember(Row, Actor, TEXT("RebirthInfo")) && TakeChangedMember(Row, Actor, TEXT("CarriedInfo"));

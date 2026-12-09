@@ -749,11 +749,18 @@ bool P4RemoveCreatorCollisionComponent(UStaticMeshComponent* Component, FString&
         NSLOCTEXT("Kadan", "RemoveCollisionComponent", "Remove Pikmin 4 collision component"));
     Owner->Modify();
     Component->Modify();
+    // Adding a physical collision component turned the visual meshes' collision off. A query-only one such as
+    // CP_DroneWall did not, so removing it has nothing to give back.
+    const auto* RemovedInfo = P4MapKit::TerrainTags::FindCollisionProfile(
+        TCHAR_TO_UTF8(*Component->GetCollisionProfileName().ToString()));
+    const bool bRemovedPhysical =
+        !RemovedInfo || RemovedInfo->Mode != P4MapKit::TerrainTags::CollisionMode::QueryOnly;
     Owner->RemoveInstanceComponent(Component);
     Component->DestroyComponent();
-    // If no physical StaticCollisionComponent remains on this actor, restore default BlockAll collision on
-    // visual StaticMeshComponents that were previously silenced to NoCollision (leaving CP_Dither intact).
-    bool bHasPhysicalCollision = false;
+    // When the last physical StaticCollisionComponent goes, the visual meshes block again. Only the meshes the
+    // add turned off: SetCollisionEnabled leaves the Custom profile, so a mesh on the NoCollision profile (the
+    // creator's choice, or camera dither switched off) and a CP_Dither mesh stay as they are.
+    bool bKeepMeshesOff = !bRemovedPhysical;
     TInlineComponentArray<UStaticMeshComponent*> Remaining(Owner);
     for (UStaticMeshComponent* Part : Remaining)
     {
@@ -763,16 +770,16 @@ bool P4RemoveCreatorCollisionComponent(UStaticMeshComponent* Component, FString&
             TCHAR_TO_UTF8(*Part->GetCollisionProfileName().ToString()));
         if (!Info || Info->Mode != P4MapKit::TerrainTags::CollisionMode::QueryOnly)
         {
-            bHasPhysicalCollision = true;
+            bKeepMeshesOff = true;
             break;
         }
     }
-    if (!bHasPhysicalCollision)
+    if (!bKeepMeshesOff)
     {
         for (UStaticMeshComponent* Part : Remaining)
         {
             if (IsValid(Part) && Part->GetClass() == UStaticMeshComponent::StaticClass() &&
-                Part->GetCollisionProfileName() != FName(TEXT("CP_Dither")) &&
+                Part->GetCollisionProfileName() == UCollisionProfile::CustomCollisionProfileName &&
                 Part->GetCollisionEnabled() == ECollisionEnabled::NoCollision)
             {
                 Part->Modify();

@@ -302,6 +302,10 @@ bool ValidatePropertyText(
     if (auto Number = CastField<FNumericProperty>(Property))
         if (!Number->GetIntPropertyEnum())
             return StrictNumber(Number, S);
+    // A set can be read (JsonValue) but not written as text. Its text would go whole to the engine's importer, which
+    // makes none of the checks arrays and maps get here: number ranges, missing references, repeated elements.
+    if (CastField<FSetProperty>(Property))
+        return false;
     if (auto Array = CastField<FArrayProperty>(Property))
     {
         if (!TextParts(S, Parts))

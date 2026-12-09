@@ -48,7 +48,7 @@ int32 BlueprintEditSuppressDepth = 0;
 FP4KadanCopyTestSeams CopyTestSeams;
 FString CopyCompletionFailurePackage;
 #endif
-FDelegateHandle Loaded, Saved, Added, Modified, PreModified, Ticking;
+FDelegateHandle Loaded, Saved, Added, Modified, PreModified, Changed, Ticking;
 TSet<FName> CheckedLegacyFiles;
 TArray<FString> Messages;
 bool Capturing = false;
@@ -584,31 +584,46 @@ bool RegeneratingBlueprintOnLoad(UObject* Object)
     return false;
 }
 
-void RecordEdit(UObject* Object)
+// The Blueprint whose package the object is in, when a change to the object now can be the creator's: not Kadan's
+// own work, and not loading, saving or compiling.
+UBlueprint* EditableBlueprintOf(UObject* Object)
 {
-    if (Capturing || !Installed || BlueprintEditSuppressDepth > 0 || !IsInGameThread() || !Object ||
+    if (Capturing || !Installed || BlueprintEditSuppressDepth > 0 || !IsInGameThread() || !Object || !GEditor ||
         P4ImportPublication::IsImporting())
-        return;
+        return nullptr;
     const auto& Context = FUObjectThreadContext::Get();
     if (GIsEditorLoadingPackage || Context.IsRoutingPostLoad || Context.IsInConstructor || IsGarbageCollecting() ||
         Object->HasAnyFlags(RF_NeedLoad | RF_NeedPostLoad | RF_NeedPostLoadSubobjects | RF_NeedInitialization))
-        return;
+        return nullptr;
     UPackage* Package = Object->GetOutermost();
     if (!Package || P4ImportPublication::IsSaving(Package))
-        return;
-    // Record a Blueprint edit when its asset editor is open, or during an active editor transaction
-    // (e.g. Apply Instance Changes to Blueprint). Ignore background/incidental Modify() calls while
-    // compiling or outside any editor/transaction, and rely on FSuppressBlueprintEditTracking for Kadan's own calls.
+        return nullptr;
     UBlueprint* Blueprint = FindObject<UBlueprint>(Package, *FPackageName::GetLongPackageAssetName(Package->GetName()));
-    if (!Blueprint || Blueprint->bBeingCompiled || !GEditor)
-        return;
-    UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-    const bool OpenInEditor = Editors && Editors->FindEditorForAsset(Blueprint, false) != nullptr;
-    if (!OpenInEditor && !GUndo)
+    return Blueprint && !Blueprint->bBeingCompiled && !RegeneratingBlueprintOnLoad(Object) ? Blueprint : nullptr;
+}
+
+// What is modified in a game Blueprint's package is the creator's edit while the Blueprint's editor is open. With
+// the editor closed it says nothing, not even inside a transaction: placing a GGeyser modifies a component of
+// BP_NavLinkProxyForObjTest's default object in the editor's Create Actor transaction, and the environment preview
+// touches BP_EnvController.
+void RecordEdit(UObject* Object)
+{
+    UBlueprint* Blueprint = EditableBlueprintOf(Object);
+    UAssetEditorSubsystem* Editors = Blueprint ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
+    if (!Editors || !Editors->FindEditorForAsset(Blueprint, false))
         return;
     TGuardValue<bool> CaptureGuard(Capturing, true);
-    if (!RegeneratingBlueprintOnLoad(Object))
-        P4RecordGameBlueprintEdit(Object);
+    P4RecordGameBlueprintEdit(Object);
+}
+
+// An edit made with the Blueprint's editor closed (Apply Instance Changes to Blueprint, a component added to it from
+// a placed actor) ends by marking the Blueprint modified, and that tells the Blueprint asset itself that it changed.
+void RecordBlueprintChange(UObject* Object, FPropertyChangedEvent&)
+{
+    if (!Object || !Object->IsA<UBlueprint>() || EditableBlueprintOf(Object) != Object)
+        return;
+    TGuardValue<bool> CaptureGuard(Capturing, true);
+    P4RecordGameBlueprintEdit(Object);
 }
 
 bool Tick(float)
@@ -710,6 +725,7 @@ void InitializeMutationGuards()
     Modified = FCoreUObjectDelegates::OnObjectModified.AddStatic(&RecordEdit);
     PreModified = FCoreUObjectDelegates::OnPreObjectPropertyChanged.AddLambda(
         [](UObject* Object, const FEditPropertyChain&) { RecordEdit(Object); });
+    Changed = FCoreUObjectDelegates::OnObjectPropertyChanged.AddStatic(&RecordBlueprintChange);
     Loaded = FCoreUObjectDelegates::OnAssetLoaded.AddStatic(&TrackAssetSource);
     Saved = FCoreUObjectDelegates::OnObjectSaved.AddStatic(&TrackAssetSource);
     auto& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
@@ -736,6 +752,7 @@ void ShutdownMutationGuards()
     FTicker::GetCoreTicker().RemoveTicker(Ticking);
     FCoreUObjectDelegates::OnObjectModified.Remove(Modified);
     FCoreUObjectDelegates::OnPreObjectPropertyChanged.Remove(PreModified);
+    FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(Changed);
     FCoreUObjectDelegates::OnAssetLoaded.Remove(Loaded);
     FCoreUObjectDelegates::OnObjectSaved.Remove(Saved);
     if (FModuleManager::Get().IsModuleLoaded("AssetRegistry"))

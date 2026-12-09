@@ -284,43 +284,40 @@ bool FP4ExportRun::ReadCaves(const TArray<const UP4NewCave*>& Caves)
                     TEXT("%s is the last floor of its cave, and its hole leads nowhere. Remove it, or add a floor."),
                     *FPackageName::GetShortName(Floor.World)));
         }
-        // Tell the creator when no placed portal in the mod leads into the cave's first floor.
+    }
+    // Tell the creator of each cave that no placed portal in the mod leads into. Looked for once every cave's floors
+    // are listed above: the way into one cave may be on a floor of another.
+    TSet<FName> FirstFloors;
+    for (const FP4NewCavePlan& Plan : CavePlans)
         if (Plan.Floors.Num())
+            FirstFloors.Add(FName(*Plan.Floors[0].Key));
+    TSet<FString> SearchLevels;
+    for (const FString& Level : DestinationLevels)
+        SearchLevels.Add(Level);
+    for (const FString& Level : Preview.GameEditCandidates)
+        SearchLevels.Add(Level);
+    TSet<FName> Entered;
+    for (const FString& Package : SearchLevels)
+    {
+        if (Entered.Num() == FirstFloors.Num())
+            break;
+        const UWorld* Level = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (!Level || !Level->PersistentLevel)
+            continue;
+        for (AActor* Actor : Level->PersistentLevel->Actors)
         {
-            const FName FirstKey(*Plan.Floors[0].Key);
-            bool HasEntrance = false;
-            TSet<FString> SearchLevels;
-            for (const FString& L : DestinationLevels)
-                SearchLevels.Add(L);
-            for (const FString& L : Preview.GameEditCandidates)
-                SearchLevels.Add(L);
-            for (const FString& Package : SearchLevels)
-            {
-                const UWorld* Level =
-                    LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
-                if (!Level || !Level->PersistentLevel)
-                    continue;
-                for (AActor* Actor : Level->PersistentLevel->Actors)
-                {
-                    UActorComponent* Trigger = IsValid(Actor) ? P4PortalTrigger(Actor) : nullptr;
-                    if (!Trigger)
-                        continue;
-                    if (const FNameProperty* To = FindFProperty<FNameProperty>(Trigger->GetClass(), TEXT("ToLevelName")))
-                        if (To->GetPropertyValue_InContainer(Trigger) == FirstKey)
-                        {
-                            HasEntrance = true;
-                            break;
-                        }
-                }
-                if (HasEntrance)
-                    break;
-            }
-            if (!HasEntrance)
-                Result.Told.Add(FString::Printf(
-                    TEXT("No portal in this mod leads to %s (first floor of cave %s). Set an entrance's PortalTrigger To Level Name to %s so players can enter it."),
-                    *Plan.Floors[0].Key, *Plan.Id, *Plan.Floors[0].Key));
+            UActorComponent* Trigger = IsValid(Actor) ? P4PortalTrigger(Actor) : nullptr;
+            const FNameProperty* To =
+                Trigger ? FindFProperty<FNameProperty>(Trigger->GetClass(), TEXT("ToLevelName")) : nullptr;
+            if (To && FirstFloors.Contains(To->GetPropertyValue_InContainer(Trigger)))
+                Entered.Add(To->GetPropertyValue_InContainer(Trigger));
         }
     }
+    for (const FP4NewCavePlan& Plan : CavePlans)
+        if (Plan.Floors.Num() && !Entered.Contains(FName(*Plan.Floors[0].Key)))
+            Result.Told.Add(FString::Printf(
+                TEXT("No portal in this mod leads to %s (first floor of cave %s). Set an entrance's PortalTrigger To Level Name to %s so players can enter it."),
+                *Plan.Floors[0].Key, *Plan.Id, *Plan.Floors[0].Key));
     return true;
 }
 

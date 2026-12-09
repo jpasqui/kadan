@@ -345,6 +345,35 @@ bool FP4MultiSlotCollisionAuthoringTest::RunTest(const FString&)
     TestTrue(TEXT("Visual mesh returns to NoCollision"),
         Actor->GetStaticMeshComponent()->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
 
+    // 8. Removing the last physical collision component gives back only what adding one took: a visual mesh the
+    // add turned off blocks again, and a mesh that was off for another reason stays off.
+    UStaticMeshComponent* VisualComp = Actor->GetStaticMeshComponent();
+    TestTrue(TEXT("Remove the last physical collision component"),
+        P4RemoveCreatorCollisionComponent(TerrainComp, Error));
+    TestEqual(TEXT("A visual mesh on the NoCollision profile stays off"), VisualComp->GetCollisionProfileName(),
+        UCollisionProfile::NoCollision_ProfileName);
+    VisualComp->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+    UStaticMeshComponent* PhysicalComp = nullptr;
+    UStaticMeshComponent* QueryComp = nullptr;
+    if (!TestTrue(TEXT("Attach CP_Terrain to a blocking visual mesh"),
+            P4AttachCreatorCollisionComponent(Actor, nullptr, FName(TEXT("CP_Terrain")), {}, PhysicalComp, Error)) ||
+        !TestTrue(TEXT("Attach CP_DroneWall beside it"),
+            P4AttachCreatorCollisionComponent(
+                Actor, SeparateCol.Get(), FName(TEXT("CP_DroneWall")), {}, QueryComp, Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestTrue(TEXT("Adding physical collision turns the visual mesh off"),
+        VisualComp->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+    TestTrue(TEXT("Remove the physical component"), P4RemoveCreatorCollisionComponent(PhysicalComp, Error));
+    TestEqual(TEXT("The visual mesh blocks again"), VisualComp->GetCollisionProfileName(),
+        UCollisionProfile::BlockAll_ProfileName);
+    VisualComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TestTrue(TEXT("Remove the query-only component"), P4RemoveCreatorCollisionComponent(QueryComp, Error));
+    TestTrue(TEXT("Removing a query-only component leaves the visual mesh off"),
+        VisualComp->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+
     return !HasAnyErrors();
 }
 #endif

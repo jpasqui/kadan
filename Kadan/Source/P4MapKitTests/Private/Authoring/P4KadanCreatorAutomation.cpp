@@ -5,7 +5,7 @@
 #include "AssetRegistryModule.h"
 #include "Factories/TextureFactory.h"
 #include "Engine/Texture2D.h"
-#include "Curves/CurveFloat.h"
+#include "Engine/CurveTable.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
@@ -121,8 +121,9 @@ bool FP4KadanCreatorReviewTest::RunTest(const FString&)
     TestEqual(TEXT("Game reference shown separately"), Allowed.UsesGame, 1);
     TestEqual(TEXT("Successful readiness check preserves dirty state"), Package->IsDirty(), Dirty);
     TStrongObjectPtr<UPackage> CurvePackage(CreatePackage(*(Names.PackageRoot + TEXT("/Curve"))));
-    TStrongObjectPtr<UCurveFloat> Curve(
-        NewObject<UCurveFloat>(CurvePackage.Get(), TEXT("Curve"), RF_Public | RF_Standalone));
+    // A curve table has no export. (A curve ships as it is.)
+    TStrongObjectPtr<UCurveTable> Curve(
+        NewObject<UCurveTable>(CurvePackage.Get(), TEXT("Curve"), RF_Public | RF_Standalone));
     FAssetRegistryModule::AssetCreated(Curve.Get());
     Own.Package = CurvePackage->GetName();
     Preview.Rows.Add(Own);

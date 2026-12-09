@@ -2,7 +2,7 @@
 #include "P4ModDescriptor.h"
 #include "P4NewCave.h"
 #include "P4NewLevel.h"
-#include "P4MapKitCore/dandori_stage.h"
+#include "P4MapKitCore/new_cave.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
 #include "DetailWidgetRow.h"
@@ -39,26 +39,16 @@ FString FindOwningModId(const UP4NewCave* Cave)
     return FString();
 }
 
-// Computes the cave's floor portal keys purely from ModId, ShortName, and floor count (matching core/new_cave.h)
-// without touching disk or loading any floor UWorld assets.
+// The cave's floor keys as the export plans them, from the mod's ID, the cave's and the number of floors alone:
+// nothing is read from disk and no floor's level is loaded.
 bool BuildCaveFloorKeys(const FString& ModId, const UP4NewCave* Cave, TArray<FString>& OutKeys)
 {
     OutKeys.Reset();
-    if (!IsValid(Cave) || ModId.IsEmpty() || Cave->Floors.Num() == 0)
+    if (!IsValid(Cave))
         return false;
-    const std::string ModStr(TCHAR_TO_UTF8(*ModId));
-    const std::string IdStr(TCHAR_TO_UTF8(*Cave->ShortName));
-    if (!P4MapKit::DandoriStage::Id(ModStr) || !P4MapKit::DandoriStage::Id(IdStr))
-        return false;
-    std::string Base = "Cave_";
-    for (const std::string& Part : {ModStr, std::string("_"), IdStr})
-        for (char C : Part)
-            Base += (C == '.' || C == '-') ? '_' : C;
-    if (3 + Base.size() + 4 > P4MapKit::DandoriStage::kKeyBytes)
-        return false;
-    const FString BaseKey = UTF8_TO_TCHAR(Base.c_str());
-    for (int32 i = 0; i < Cave->Floors.Num(); ++i)
-        OutKeys.Add(FString::Printf(TEXT("%s_F%02d"), *BaseKey, i));
+    for (const std::string& Key : P4MapKit::NewCave::FloorKeys(
+             TCHAR_TO_UTF8(*ModId), TCHAR_TO_UTF8(*Cave->ShortName), std::size_t(Cave->Floors.Num())))
+        OutKeys.Add(UTF8_TO_TCHAR(Key.c_str()));
     return OutKeys.Num() > 0;
 }
 

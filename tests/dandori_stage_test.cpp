@@ -162,7 +162,13 @@ int main() {
     In = Riverbank(); In.ModId = std::string(40, 'm'); In.Id = std::string(20, 's'); CHECK(Refused(In, "stage-key-length"));
     In = Riverbank(); In.ModId = std::string(31, 'm'); In.Id = std::string(24, 's');
     CHECK(Plan(In, N, E) && N.Key.size() == 63 && TsuchiKey(N.Scene, N.Floor, "CaveSP_"));
+    // A portal leads to the stage by its first floor's key, and only to a stage the plan takes: the longest key too.
+    CHECK(PortalKey(In.Kind, In.ModId, In.Id) == N.Key + "_F00");
     In.Id += "s"; CHECK(Refused(In, "stage-key-length"));
+    CHECK(PortalKey(In.Kind, In.ModId, In.Id).empty());
+    CHECK(PortalKey(Menu::HubBattle, "example.course", "river-bank") == "CaveVS_example_course_river_bank_F00");
+    CHECK(PortalKey(Menu::Challenge, "example.course", "cavesp-room").empty());
+    CHECK(PortalKey(Menu::Challenge, "", "riverbank").empty() && PortalKey(Menu::Challenge, "example", "River").empty());
     In = Riverbank(); In.Id = "cavesp-room"; CHECK(Refused(In, "stage-key-reserved"));
     In = Riverbank(); In.ModId = "my.transition"; CHECK(Refused(In, "stage-key-reserved"));
     In = Riverbank(); In.World = "/Game/Mods/other/Riverbank_P"; CHECK(Refused(In, "stage-world-folder"));

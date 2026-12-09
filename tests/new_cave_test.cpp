@@ -82,6 +82,14 @@ int main() {
     In = Hollow();
     In.Id = std::string(46, 'a');
     CHECK(!Plan(In, N, E) && E.Code == "cave-key-length");
+    // The floors' keys from the IDs alone are the plan's, and there are none for IDs the plan refuses.
+    CHECK(FloorKeys(In.ModId, In.Id, 2).empty() && FloorKeys("", "hollow", 2).empty());
+    CHECK(FloorKeys("example.course", "Hollow", 2).empty() && FloorKeys("example.course", "hollow", 0).empty());
+    In = Hollow();
+    CHECK(Plan(In, N, E));
+    const std::vector<std::string> Keys = FloorKeys(In.ModId, In.Id, In.Floors.size());
+    CHECK(Keys.size() == 2 && Keys[0] == N.Floors[0].Key && Keys[1] == N.Floors[1].Key);
+    CHECK(FloorKeys(In.ModId, In.Id, 40).size() == kMostFloors);
 
     // The section: two caves, an ID each, levels of their own, and seven at most to an area.
     std::vector<Input> Caves{Hollow(), Hollow()};

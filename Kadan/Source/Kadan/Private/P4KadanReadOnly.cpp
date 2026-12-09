@@ -1,4 +1,5 @@
 #include "P4KadanReadOnly.h"
+#include "P4GameNames.h"
 #include "P4GamePaths.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4KadanImport.h"
@@ -402,11 +403,13 @@ TSharedRef<FExtender> ReplaceMenu(const TArray<FAssetData>& Selected)
         if (Asset.AssetClass == FName(TEXT("World")) || !P4IsContentPackage(Package) ||
             P4IsModFolderPackage(Package))
             continue;
-        bool IsGame = Package.StartsWith(TEXT("/Game/Carrot4/"));
+        bool IsGame = Package.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"));
         if (!IsGame)
         {
+            // Outside the game's folder, only what came from the game: an asset Kadan imported, or the creator's
+            // file in a game asset's place. An asset of the creator's own has nothing in the game to go back to.
             if (UObject* Loaded = FindObject<UObject>(nullptr, *Asset.ObjectPath.ToString()))
-                IsGame = P4QueryOriginalAsset(Loaded).IsOriginal() || P4HasCreatorSource(Loaded);
+                IsGame = P4QueryOriginalAsset(Loaded).IsOriginal() || P4IsGameReplacement(Loaded);
         }
         if (IsGame)
             ResetPackages.AddUnique(Package);

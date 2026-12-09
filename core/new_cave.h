@@ -48,6 +48,23 @@ struct Names {
 inline std::string Object(const std::string& Package) { return Package + "." + Package.substr(Package.rfind('/') + 1); }
 inline std::string Two(std::size_t N) { return std::string(1, char('0' + N / 10)) + char('0' + N % 10); }
 
+// The cave's key, Cave_<mod>_<id>. It starts Cave_, so it is no stock cave's (CaveNNN), and joins the mod's ID and
+// the cave's, so caves of two mods do not share a scene name. Empty when a floor's scene name would not fit.
+inline std::string CaveKey(const std::string& ModId, const std::string& Id) {
+    const std::string Key = DandoriStage::JoinKey("Cave_", ModId, Id);
+    return 3 + Key.size() + 4 > DandoriStage::kKeyBytes ? std::string() : Key;
+}
+// A floor's key adds _F and two digits.
+inline std::string FloorKey(const std::string& Cave, std::size_t Index) { return Cave + "_F" + Two(Index); }
+// The floors' keys from the IDs alone, for a list of destinations: none when Plan refuses the IDs, and no more than
+// the floors a cave may have.
+inline std::vector<std::string> FloorKeys(const std::string& ModId, const std::string& Id, std::size_t Floors) {
+    std::vector<std::string> Keys;
+    const std::string Cave = DandoriStage::Id(ModId) && DandoriStage::Id(Id) ? CaveKey(ModId, Id) : std::string();
+    for (std::size_t I = 0; !Cave.empty() && I < Floors && I < kMostFloors; ++I) Keys.push_back(FloorKey(Cave, I));
+    return Keys;
+}
+
 // The names of everything generated for one cave, or a refusal that says what to change.
 inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     E = {};
@@ -77,12 +94,8 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     const std::string Here = In.PackageRoot + "/Caves/" + Plain;
     if (!Export::PackageName(In.PackageRoot) || !Export::PackageName(Here))
         return Fail(E, "cave-folder", "The mod's content folder has no usable path.");
-    // The key starts Cave_, so it is no stock cave's (CaveNNN), and joins the mod's ID and the cave's, so caves of two
-    // mods do not share a scene name. A floor's key adds _F and two digits.
-    std::string Key = "Cave_";
-    for (const std::string& Part : {In.ModId, std::string("_"), In.Id})
-        for (char C : Part) Key += (C == '.' || C == '-') ? '_' : C;
-    if (3 + Key.size() + 4 > DandoriStage::kKeyBytes)
+    const std::string Key = CaveKey(In.ModId, In.Id);
+    if (Key.empty())
         return Fail(E, "cave-key-length", "The mod's ID and the cave's ID are too long together. Use a shorter cave ID.");
 
     Names N;
@@ -92,7 +105,7 @@ inline bool Plan(const Input& In, Names& Out, Refusal& E) {
     for (std::size_t I = 0; I < In.Floors.size(); ++I) {
         Floor F;
         F.World = In.Floors[I];
-        F.Key = Key + "_F" + Two(I);
+        F.Key = FloorKey(Key, I);
         F.ScenePackage = Here + "/SD_" + F.Key;
         F.Scene = Object(F.ScenePackage);
         F.CountsPackage = Here + "/APN_" + F.Key;

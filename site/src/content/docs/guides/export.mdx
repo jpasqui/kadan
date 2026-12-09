@@ -175,8 +175,9 @@ everything in the game that uses it gets your version. If two mods ship the same
 mod that loads later wins.
 
 Kadan ships an edited asset only while it differs from what you imported. If you undo your
-edit, the game's own is used again. Edited game assets of these kinds haven't been tested in
-the game yet, so test yours there.
+edit, the game's own is used again. To discard your edits to a game asset, right-click it in the
+Content Browser and choose **Reset to game**, which imports the game's own again. Edited game
+assets of these kinds haven't been tested in the game yet, so test yours there.
 
 Export refuses an edited asset that Kadan holds only part of, and names it in **Package contents**:
 a stand-in, a Blueprint that Kadan didn't recover in full, or an asset whose import kept some of
@@ -463,8 +464,9 @@ After you install your mod, check the lighting and Pikmin's routes in the game.
 **Package contents** lists your mod's own assets and the game maps you changed, with a count of the
 game assets it uses, which stay the game's. Anything that can't ship comes first, with the
 reason, **Locate** to find it in the Content Browser, and **Remove** for the item you added that
-brought it in. **Export mod** stops while anything is listed that way. The Output Log has the full
-reasons.
+brought it in. A game asset listed that way also has **Reset to game**, which imports the game's
+own again and discards your edits to it. **Export mod** stops while anything is listed that way.
+The Output Log has the full reasons.
 
 ## Output
 
