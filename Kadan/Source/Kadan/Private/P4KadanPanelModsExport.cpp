@@ -9,6 +9,9 @@
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 
+bool P4KadanExportReviewedMod(FP4ExportModRequest Request, UWorld* OpenMap,
+    const FP4KadanModReview* PrecomputedReview, FP4ExportModResult& Out, FString& Error);
+
 namespace P4KadanEditorPrivate
 {
 
@@ -541,7 +544,11 @@ void FKadanModsPage::ExportMod()
             return;
         }
     }
-    const bool Finished = P4KadanExportMod(ExportRequest(), World, Result, Why);
+    FP4KadanModReview FreshReview;
+    FreshReview.Inventory = Inventory;
+    FreshReview.Selection = ExportPreview;
+    FreshReview.Creator = CreatorReview;
+    const bool Finished = P4KadanExportReviewedMod(ExportRequest(), World, &FreshReview, Result, Why);
     if (Finished && Result.Published)
     {
         ExportReceipt->Published(*ActiveMod, Result);

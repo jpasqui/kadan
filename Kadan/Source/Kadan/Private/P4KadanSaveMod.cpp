@@ -5,6 +5,44 @@
 #include "Misc/ScopedSlowTask.h"
 #include "UObject/Package.h"
 
+bool P4ExportModWithReview(const FP4ExportModRequest& Request, const FP4ExportGameInventory* ReviewedInventory,
+    const FP4ExportSelectionPreview* ReviewedSelection, FP4ExportModResult& Out, FString& Error);
+
+namespace
+{
+bool ResolveExportMapPackage(
+    FP4ExportModRequest& Request, UWorld* OpenMap, const FP4KadanModReview& Review, FString& Error)
+{
+    const bool CreatorLevel = Review.Creator.Rows.ContainsByPredicate([](const FP4ExportSelectionRow& Row)
+        { return Row.Disposition == EP4ExportDisposition::CreatorPackage && Row.AssetClass == TEXT("World"); });
+    if (Review.Selection.GameEditCandidates.Num() || Review.Creator.ManifestOnly || CreatorLevel)
+    {
+        // Edited levels resolve to their own maps through streaming references, so the open map is
+        // only a hint for them. Creator levels and manifest-only exports name the open game map.
+        const bool OpenGameMap = OpenMap && Review.Inventory.Contains(FName(*OpenMap->GetOutermost()->GetName()));
+        if (!OpenGameMap && !Review.Creator.ManifestOnly)
+        {
+            Error.Reset();
+            return true;
+        }
+        if (!OpenGameMap)
+        {
+            Error = TEXT("Open the original game's persistent map before exporting its changes.");
+            return false;
+        }
+        const FString Package = OpenMap->GetOutermost()->GetName();
+        if (!Request.MapPackage.IsEmpty() && Request.MapPackage != Package)
+        {
+            Error = TEXT("Open the selected game's persistent map before exporting its changes.");
+            return false;
+        }
+        Request.MapPackage = Package;
+    }
+    Error.Reset();
+    return true;
+}
+} // namespace
+
 bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanModReview& Out, FString& Error,
     FP4CleanOriginalCache* CleanOriginalCache)
 {
@@ -46,49 +84,40 @@ bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanMod
             else if (Row.AssetClass == TEXT("P4DandoriStage"))
                 Out.Creator.NeedsTsuchi.Add(Row.Package + TEXT(": new stages require Tsuchi to appear in-game (to replace a stock stage, edit its imported map)."));
         }
-    const bool CreatorLevel = Out.Creator.Rows.ContainsByPredicate([](const FP4ExportSelectionRow& Row)
-        { return Row.Disposition == EP4ExportDisposition::CreatorPackage && Row.AssetClass == TEXT("World"); });
-    if (Out.Selection.GameEditCandidates.Num() || Out.Creator.ManifestOnly || CreatorLevel)
+    return ResolveExportMapPackage(Request, OpenMap, Out, Error);
+}
+
+bool P4KadanExportReviewedMod(FP4ExportModRequest Request, UWorld* OpenMap,
+    const FP4KadanModReview* PrecomputedReview, FP4ExportModResult& Out, FString& Error)
+{
+    Out = FP4ExportModResult();
+    FP4KadanModReview LocalReview;
+    const FP4KadanModReview* ActiveReview = PrecomputedReview;
+    if (ActiveReview)
     {
-        // Edited levels resolve to their own maps through streaming references, so the open map is
-        // only a hint for them. Creator levels and manifest-only exports name the open game map.
-        const bool OpenGameMap = OpenMap && Out.Inventory.Contains(FName(*OpenMap->GetOutermost()->GetName()));
-        if (!OpenGameMap && !Out.Creator.ManifestOnly)
-        {
-            Error.Reset();
-            return true;
-        }
-        if (!OpenGameMap)
-        {
-            Error = TEXT("Open the original game's persistent map before exporting its changes.");
+        if (!ResolveExportMapPackage(Request, OpenMap, *ActiveReview, Error))
             return false;
-        }
-        const FString Package = OpenMap->GetOutermost()->GetName();
-        if (!Request.MapPackage.IsEmpty() && Request.MapPackage != Package)
-        {
-            Error = TEXT("Open the selected game's persistent map before exporting its changes.");
-            return false;
-        }
-        Request.MapPackage = Package;
     }
-    Error.Reset();
-    return true;
+    else
+    {
+        if (!P4KadanReviewMod(Request, OpenMap, LocalReview, Error))
+            return false;
+        ActiveReview = &LocalReview;
+    }
+    if (!ActiveReview->Creator.CanExport())
+    {
+        Out.Refused = ActiveReview->Creator.Blockers;
+        Error = ActiveReview->Creator.Blockers.Num() ? ActiveReview->Creator.Blockers[0]
+                                                     : TEXT("Resolve the export review before continuing.");
+        return false;
+    }
+    const bool Exported =
+        P4ExportModWithReview(Request, &ActiveReview->Inventory, &ActiveReview->Selection, Out, Error);
+    Out.Told.Insert(ActiveReview->Creator.NeedsTsuchi, 0);
+    return Exported;
 }
 
 bool P4KadanExportMod(FP4ExportModRequest Request, UWorld* OpenMap, FP4ExportModResult& Out, FString& Error)
 {
-    Out = FP4ExportModResult();
-    FP4KadanModReview Review;
-    if (!P4KadanReviewMod(Request, OpenMap, Review, Error))
-        return false;
-    if (!Review.Creator.CanExport())
-    {
-        Out.Refused = Review.Creator.Blockers;
-        Error = Review.Creator.Blockers.Num() ? Review.Creator.Blockers[0]
-                                              : TEXT("Resolve the export review before continuing.");
-        return false;
-    }
-    const bool Exported = P4ExportMod(Request, Out, Error);
-    Out.Told.Insert(Review.Creator.NeedsTsuchi, 0);
-    return Exported;
+    return P4KadanExportReviewedMod(MoveTemp(Request), OpenMap, nullptr, Out, Error);
 }

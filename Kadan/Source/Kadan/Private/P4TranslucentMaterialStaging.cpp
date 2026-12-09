@@ -1,4 +1,5 @@
 #include "P4TranslucentMaterialStaging.h"
+#include "P4ExportProgress.h"
 #include "P4MapKitCore/material_engine_hashes.h"
 #include "P4GamePaths.h"
 #include "P4MapKitCore/own_export.h"
@@ -477,13 +478,26 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
                         for (uint64 Factory : Pair.Value)
                             Uses.FindOrAdd(Master).AddUnique(Factory);
     }
-    TOptional<FP4SwitchShadersInEditorProcess> CompileScope;
+    int32 TotalMaterials = 0;
+    for (UObject* Asset : Assets)
+    {
+        UMaterialInterface* Graph = Cast<UMaterialInterface>(Asset);
+        UMaterialInstanceConstant* Instance = Cast<UMaterialInstanceConstant>(Asset);
+        if (Graph && (!Instance || NeedsInstanceMap(Instance)))
+            ++TotalMaterials;
+    }
+    int32 MaterialIndex = 0;
     for (UObject* Asset : Assets)
     {
         UMaterialInterface* Graph = Cast<UMaterialInterface>(Asset);
         UMaterialInstanceConstant* Instance = Cast<UMaterialInstanceConstant>(Asset);
         if (!Graph || (Instance && !NeedsInstanceMap(Instance)))
             continue;
+        ++MaterialIndex;
+        if (!P4ReportExportStage(EP4ExportStage::Materials,
+                FString::Printf(TEXT("Preparing %s (%d / %d)"), *Graph->GetName(), MaterialIndex, TotalMaterials),
+                Error))
+            return false;
         const bool OriginalInstance = Instance && P4IsGameReplacement(Instance);
         if (!OriginalInstance && !P4IsTrustedGamePreviewEngineCopy(Graph) && !P4IsCreatorAsset(Graph, &Error))
         {
@@ -498,8 +512,6 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
             return false;
         }
         Paths.Add(Package);
-        if (P4UseSwitchShaderRoute() && !CompileScope.IsSet())
-            CompileScope.Emplace();
         FP4CreatorMaterialCompileRequest Request;
         Request.CreatorMaterial = Graph->GetMaterial();
         Request.CreatorInstance = Instance;

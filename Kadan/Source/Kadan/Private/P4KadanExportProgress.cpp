@@ -138,7 +138,7 @@ void P4KadanProgressOperation(TFunction<void()> Work)
         FSlateApplication::Get().AddWindow(Window);
     }
     auto Paint = [State]() {
-        if (State->Painting || FPlatformTime::Seconds() - State->LastPaint < 0.1)
+        if (State->Painting || FPlatformTime::Seconds() - State->LastPaint < 0.05)
             return;
         State->Painting = true;
         State->LastPaint = FPlatformTime::Seconds();
@@ -151,6 +151,7 @@ void P4KadanProgressOperation(TFunction<void()> Work)
             [State, Paint](EP4ExportStage Next, const FString& Asset, bool NextCanCancel) {
                 if (State->Canceled)
                     return false;
+                const bool StageChanged = !State->HasStage || Next != State->Stage;
                 if (State->HasStage && Next != State->Stage)
                 {
                     if (!State->Completed.IsEmpty())
@@ -161,7 +162,8 @@ void P4KadanProgressOperation(TFunction<void()> Work)
                 State->Stage = Next;
                 State->Subject = Asset;
                 State->CanCancel = NextCanCancel;
-                State->LastPaint = 0;
+                if (StageChanged)
+                    State->LastPaint = 0;
                 Paint();
                 return !State->Canceled;
             },

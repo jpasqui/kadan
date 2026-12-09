@@ -24,18 +24,26 @@
 
 using namespace P4Export;
 
-bool P4ExportMod(const FP4ExportModRequest& Request, FP4ExportModResult& Out, FString& Error)
+bool P4ExportModWithReview(const FP4ExportModRequest& Request, const FP4ExportGameInventory* ReviewedInventory,
+    const FP4ExportSelectionPreview* ReviewedSelection, FP4ExportModResult& Out, FString& Error)
 {
     // The export reads the map as it is, without what the editor previews of the game's native classes,
     // and without internal cook/preview bookkeeping falsely marking game Blueprints as edited.
     P4Kadan::FSuppressBlueprintEditTracking SuppressBpEdits;
     FP4SuspendNativePreviews Previews;
-    FP4ExportRun Run(Request, Out, Error);
+    FP4ExportRun Run(Request, Out, Error, ReviewedInventory, ReviewedSelection);
     return Run.Execute();
 }
 
-FP4ExportRun::FP4ExportRun(const FP4ExportModRequest& InRequest, FP4ExportModResult& InOut, FString& InError)
-    : Request(InRequest), Out(InOut), Error(InError)
+bool P4ExportMod(const FP4ExportModRequest& Request, FP4ExportModResult& Out, FString& Error)
+{
+    return P4ExportModWithReview(Request, nullptr, nullptr, Out, Error);
+}
+
+FP4ExportRun::FP4ExportRun(const FP4ExportModRequest& InRequest, FP4ExportModResult& InOut, FString& InError,
+    const FP4ExportGameInventory* InReviewedInventory, const FP4ExportSelectionPreview* InReviewedSelection)
+    : Request(InRequest), ReviewedInventory(InReviewedInventory), ReviewedSelection(InReviewedSelection), Out(InOut),
+      Error(InError)
 {}
 
 bool FP4ExportRun::Execute()
@@ -96,10 +104,18 @@ bool FP4ExportRun::Review()
     const FString Unsupported = P4GameBuildUnsupported(Request.GamePaksDirectory);
     if (!Unsupported.IsEmpty())
         return Fail(Unsupported);
-    if (!P4ReadExportGameInventory(Request.Tools, Request.GamePaksDirectory, Request.WorkDirectory, Inventory, Error))
-        return Fail(Error);
-    if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Inventory, {}, Preview, Error))
-        return Fail(Error);
+    if (ReviewedInventory && ReviewedInventory->IsValid() && ReviewedSelection)
+    {
+        Inventory = *ReviewedInventory;
+        Preview = *ReviewedSelection;
+    }
+    else
+    {
+        if (!P4ReadExportGameInventory(Request.Tools, Request.GamePaksDirectory, Request.WorkDirectory, Inventory, Error))
+            return Fail(Error);
+        if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Inventory, {}, Preview, Error))
+            return Fail(Error);
+    }
     if (Preview.Refused.Num())
     {
         Result.Refused = Preview.Refused;
@@ -827,20 +843,13 @@ bool FP4ExportRun::StageMaterials()
         Materials->SetShaderFormat(UTF8_TO_TCHAR(Build.Family->ShaderFormat));
     }
     TArray<UObject*> Assets;
-    bool bHasMaterialAsset = false;
     for (const FString& Package : Own)
     {
         UObject* Loaded = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
-        if (Cast<UMaterialInterface>(Loaded))
-            bHasMaterialAsset = true;
         Assets.Add(Loaded);
     }
-    if (P4UseSwitchShaderRoute() && bHasMaterialAsset)
-        SwitchInProcess.Emplace();
     if (!Materials->Prepare(Names.PackageRoot, Assets, Error))
         return Fail(Error);
-    if (P4UseSwitchShaderRoute() && !SwitchInProcess.IsSet() && Materials->HasMaterials())
-        SwitchInProcess.Emplace();
     Result.Told.Append(Materials->Told());
     for (UObject* Asset : Assets)
         if (Asset)
@@ -1592,7 +1601,9 @@ bool FP4ExportRun::CookOwnPackages()
     for (int32 Index = 0; Index < Own.Num(); ++Index)
     {
         const FString Package = Own[Index];
-        if (!P4ReportExportStage(EP4ExportStage::Cooking, Package, Error))
+        if (!P4ReportExportStage(EP4ExportStage::Cooking,
+                FString::Printf(TEXT("(%d / %d) %s"), Index + 1, Own.Num(), *FPackageName::GetShortName(Package)),
+                Error))
         {
             return Fail(Error);
         }

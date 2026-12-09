@@ -164,7 +164,9 @@ FP4ExportAvailability AssetAvailability(UObject* Asset, const FP4ModDescriptor& 
 class FP4ExportRun
 {
 public:
-    FP4ExportRun(const FP4ExportModRequest& InRequest, FP4ExportModResult& InOut, FString& InError);
+    FP4ExportRun(const FP4ExportModRequest& InRequest, FP4ExportModResult& InOut, FString& InError,
+        const FP4ExportGameInventory* InReviewedInventory = nullptr,
+        const FP4ExportSelectionPreview* InReviewedSelection = nullptr);
     FP4ExportRun(const FP4ExportRun&) = delete;
     FP4ExportRun& operator=(const FP4ExportRun&) = delete;
     bool Execute();
@@ -257,6 +259,8 @@ private:
     bool Publish();
 
     const FP4ExportModRequest& Request;
+    const FP4ExportGameInventory* ReviewedInventory = nullptr;
+    const FP4ExportSelectionPreview* ReviewedSelection = nullptr;
     FP4ExportModResult& Out;
     FString& Error;
     FP4ExportModResult Result;
@@ -335,7 +339,6 @@ private:
     // Without Tsuchi, an edited game table ships whole at its game path instead of as the manifest's changes.
     bool CookNativeTables();
     FString GameFiles;
-    TOptional<FP4SwitchShadersInEditorProcess> SwitchInProcess;
     TOptional<FP4TranslucentMaterialStaging> Materials;
     TSet<FString> SoundSources;
     TSet<FString> Known;
