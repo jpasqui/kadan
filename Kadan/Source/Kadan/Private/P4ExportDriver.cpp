@@ -1306,6 +1306,29 @@ bool FP4ExportRun::BuildDestinations()
         if (!CaveAssets.Last()->WriteScreenEntry(Plan, Treasures, Castaways, Error))
             return Fail(Plan.Id + TEXT(": ") + Error);
     }
+    // Keep temporary in-memory generated packages clean so closing Unreal or AutoSave mid-export never writes
+    // them into Content/ where a future export would see them as colliding creator assets.
+    auto MarkClean = [](const TArray<UObject*>& Objects)
+    {
+        for (UObject* Object : Objects)
+            if (Object && Object->GetOutermost())
+                Object->GetOutermost()->SetDirtyFlag(false);
+    };
+    for (const auto& Assets : StageAssets)
+        MarkClean(Assets->Objects());
+    for (const auto& Assets : AreaAssets)
+        MarkClean(Assets->Objects());
+    for (const auto& Assets : CaveAssets)
+        MarkClean(Assets->Objects());
+    for (const auto& List : PlacementLists)
+    {
+        if (UObject* Asset = List->Asset.Get())
+            if (Asset->GetOutermost())
+                Asset->GetOutermost()->SetDirtyFlag(false);
+        if (UObject* ListAsset = List->ListAsset.Get())
+            if (ListAsset->GetOutermost())
+                ListAsset->GetOutermost()->SetDirtyFlag(false);
+    }
     return true;
 }
 
