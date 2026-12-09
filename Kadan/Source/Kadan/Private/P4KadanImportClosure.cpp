@@ -465,6 +465,9 @@ bool FP4KadanImportRun::BringInKeptDependencies()
             }
         if (!Walk.Num())
             break;
+        if (Progress)
+            Progress->EnterProgressFrame(0.f,
+                FText::FromString(FString::Printf(TEXT("Reading dependencies (pass %d, %d files)..."), Round + 1, Walk.Num())));
         BringIn(Walk);
         if (Problems.Num())
             return false;
@@ -485,6 +488,9 @@ bool FP4KadanImportRun::DiscoverTableClassDeclarations()
     bool TableClosureComplete = false;
     for (int32 Round = 0; Round < 32 && !FatalFailure; ++Round)
     {
+        if (Progress)
+            Progress->EnterProgressFrame(
+                0.f, FText::FromString(FString::Printf(TEXT("Inspecting data tables (pass %d)..."), Round + 1)));
         TMap<FName, TSharedPtr<FP4KadanSourceAsset>> Tables;
         for (const auto& Asset : AssetsToImport)
             if (Asset->Kind == TEXT("DataTable"))

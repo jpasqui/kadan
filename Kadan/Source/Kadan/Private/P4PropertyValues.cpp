@@ -1,5 +1,7 @@
 #include "P4AuthoringRows.h"
+#include "P4EnvParamTools.h"
 #include "P4GamePaths.h"
+#include "UObject/UObjectIterator.h"
 #include "P4GameNames.h"
 #include "P4NativeHash.h"
 #include "Serialization/JsonSerializer.h"
@@ -193,6 +195,23 @@ bool JsonValue(FProperty* Property, const void* Value, FString& Out, bool Single
         Out = TEXT("[") + FString::Join(Pairs, TEXT(",")) + TEXT("]");
         return true;
     }
+    if (auto Set = CastField<FSetProperty>(Property))
+    {
+        FScriptSetHelper Helper(Set, Value);
+        TArray<FString> Items;
+        for (int32 Index = 0; Index < Helper.GetMaxIndex(); ++Index)
+        {
+            if (!Helper.IsValidIndex(Index))
+                continue;
+            FString Child;
+            if (!JsonValue(Set->ElementProp, Helper.GetElementPtr(Index), Child))
+                return false;
+            Items.Add(Child);
+        }
+        Items.Sort(); // Set hash/bucket order is not authored data.
+        Out = TEXT("[") + FString::Join(Items, TEXT(",")) + TEXT("]");
+        return true;
+    }
     // An unsupported type is an error, never silently dropped.
     return false;
 }
@@ -245,6 +264,13 @@ FString PropertySchema(FProperty* Property, int32 Depth = 0)
         if (Key.IsEmpty() || Value.IsEmpty())
             return FString();
         Part += TEXT(",\"key_schema\":") + Key + TEXT(",\"value_schema\":") + Value;
+    }
+    if (auto Set = CastField<FSetProperty>(Property))
+    {
+        const FString Inner = PropertySchema(Set->ElementProp, Depth + 1);
+        if (Inner.IsEmpty())
+            return FString();
+        Part += TEXT(",\"inner\":") + Quote(Set->ElementProp->GetClass()->GetName()) + TEXT(",\"inner_schema\":") + Inner;
     }
     UEnum* Enumeration = nullptr;
     if (auto Enum = CastField<FEnumProperty>(Property))
@@ -411,8 +437,48 @@ int32 UP4AuthoringTools::EnableOriginalAssetDetails()
             EnableOriginalFields(Class);
             ++Count;
         }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        if (P4IsEnvParamAssetClass(Class))
+        {
+            EnableOriginalFields(Class);
+            ++Count;
+        }
+    }
+    // ExcavationActor.EffectColor is VisibleAnywhere in P4Stubs, yet placement export writes it into AP_*.
+    if (UClass* Excavation = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".ExcavationActor")))
+    {
+        if (FProperty* EffectColor = Excavation->FindPropertyByName(TEXT("EffectColor")))
+        {
+            EffectColor->SetPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
+            EffectColor->ClearPropertyFlags(CPF_EditConst | CPF_BlueprintReadOnly | CPF_DisableEditOnInstance);
+            ++Count;
+        }
+    }
+    // CakAmbientSoundActor sound ID / attachment settings are BlueprintReadOnly in P4Stubs.
+    if (UClass* Ambient = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".CakAmbientSoundActor")))
+    {
+        for (const TCHAR* Name : {TEXT("AmbientSoundId"), TEXT("AmbientAttachmentRule"), TEXT("MessageMap")})
+            if (FProperty* Field = Ambient->FindPropertyByName(Name))
+            {
+                Field->SetPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
+                Field->ClearPropertyFlags(CPF_EditConst | CPF_BlueprintReadOnly | CPF_DisableEditOnInstance);
+            }
+        ++Count;
+    }
+    // Ensure DropParameter / DropItemParameter editable subfields are unlocked (keeping generated UniqueIds read-only).
+    for (const TCHAR* StructPath :
+        {TEXT(P4_GAME_SCRIPT_PACKAGE ".DropSpawnMiniInfo"), TEXT(P4_GAME_SCRIPT_PACKAGE ".DropConditionParameter"),
+            TEXT(P4_GAME_SCRIPT_PACKAGE ".DropActorParameter")})
+        if (UScriptStruct* Struct = FindObject<UScriptStruct>(nullptr, StructPath))
+        {
+            EnableOriginalFields(Struct);
+            ++Count;
+        }
     // Factory CDOs can precede optional recovered modules during editor startup.
     GetMutableDefault<UP4ActorCountsFactory>()->ResolveSupportedClass();
+    GetMutableDefault<UP4EnvParamSceneFactory>()->ResolveSupportedClass();
     return Count;
 }
 

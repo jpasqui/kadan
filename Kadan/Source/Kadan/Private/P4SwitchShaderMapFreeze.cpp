@@ -1,4 +1,5 @@
 #include "P4SwitchShaderMapFreeze.h"
+#include "P4ExportProgress.h"
 #include "P4MaterialInstancePermutation.h"
 #include "P4MaterialFactoryContext.h"
 #include "P4KadanMaterialExpressions.h"
@@ -6,7 +7,10 @@
 #include "P4MaterialInstanceGameSettings.h"
 #include "P4SwitchGpuFactoryParameters.h"
 #include "KadanSwitchShaderCompiler.h"
+#include "Async/Async.h"
+#include "Async/ParallelFor.h"
 #include "Features/IModularFeatures.h"
+#include "HAL/PlatformProcess.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialExpressionQualitySwitch.h"
 #include "Serialization/MemoryImage.h"
@@ -14,7 +18,7 @@
 #include "Serialization/MemoryLayout.h"
 #include "Serialization/MemoryWriter.h"
 #include "Shader.h"
-#include "Async/ParallelFor.h"
+#include "Templates/Atomic.h"
 #include "Interfaces/IShaderFormat.h"
 #include "Interfaces/ITargetPlatformManagerModule.h"
 #include "Materials/Material.h"
@@ -522,19 +526,111 @@ template struct TMemberGrant<FShaderMapJobsMember, &FShaderCompilingManager::Sha
 template struct TMemberGrant<FNumOutstandingJobsMember, &FShaderCompilingManager::NumOutstandingJobs>;
 template struct TMemberGrant<FCompileQueueSectionMember, &FShaderCompilingManager::CompileQueueSection>;
 
+void DetachSwitchJobEnvironment(FShaderCompileJob* SingleJob)
+{
+    if (!SingleJob)
+        return;
+    if (IsValidRef(SingleJob->Input.SharedEnvironment))
+    {
+        SingleJob->Input.Environment.Merge(*SingleJob->Input.SharedEnvironment);
+        SingleJob->Input.SharedEnvironment = nullptr;
+    }
+    for (const auto& Pair : SingleJob->Input.Environment.IncludeVirtualPathToExternalContentsMap)
+        if (Pair.Value.IsValid())
+            SingleJob->Input.Environment.IncludeVirtualPathToContentsMap.Add(Pair.Key, *Pair.Value);
+    SingleJob->Input.Environment.IncludeVirtualPathToExternalContentsMap.Empty();
+}
+
+void CompileOneSwitchJob(
+    const IShaderFormat* SwitchFormat, const FName NameSwitch, const FString& ShaderDir, FShaderCommonCompileJob& Job)
+{
+    if (FShaderCompileJob* SingleJob = Job.GetSingleShaderJob())
+    {
+        SwitchFormat->CompileShader(NameSwitch, SingleJob->Input, SingleJob->Output, ShaderDir);
+        SingleJob->bSucceeded = SingleJob->Output.bSucceeded;
+        if (SingleJob->Output.bSucceeded)
+            SingleJob->Output.GenerateOutputHash();
+        SingleJob->bFinalized = true;
+        return;
+    }
+    if (FShaderPipelineCompileJob* PipelineJob = Job.GetShaderPipelineJob())
+    {
+        if (PipelineJob->StageJobs.Num() == 0)
+        {
+            PipelineJob->bSucceeded = false;
+            PipelineJob->bFinalized = true;
+            return;
+        }
+        FShaderCompileJob* CurrentJob = PipelineJob->StageJobs[0]->GetSingleShaderJob();
+        CurrentJob->Input.bCompilingForShaderPipeline = true;
+        CurrentJob->Input.bIncludeUsedOutputs = false;
+        SwitchFormat->CompileShader(NameSwitch, CurrentJob->Input, CurrentJob->Output, ShaderDir);
+        CurrentJob->bSucceeded = CurrentJob->Output.bSucceeded;
+        if (!CurrentJob->Output.bSucceeded)
+        {
+            PipelineJob->bSucceeded = false;
+            PipelineJob->bFinalized = true;
+            return;
+        }
+        CurrentJob->Output.GenerateOutputHash();
+        bool bEnableRemovingUnused = true;
+        bool bJobFailedRemovingUnused = false;
+        for (int32 StageIndex = 0; StageIndex < PipelineJob->StageJobs.Num(); ++StageIndex)
+        {
+            const EShaderFrequency Stage =
+                EShaderFrequency(PipelineJob->StageJobs[StageIndex]->GetSingleShaderJob()->Input.Target.Frequency);
+            if (Stage != SF_Vertex && Stage != SF_Pixel)
+            {
+                bEnableRemovingUnused = false;
+                break;
+            }
+        }
+        for (int32 StageIndex = 1; StageIndex < PipelineJob->StageJobs.Num(); ++StageIndex)
+        {
+            FShaderCompileJob* PreviousJob = CurrentJob;
+            CurrentJob = PipelineJob->StageJobs[StageIndex]->GetSingleShaderJob();
+            bEnableRemovingUnused = bEnableRemovingUnused && PreviousJob->Output.bSupportsQueryingUsedAttributes;
+            if (bEnableRemovingUnused)
+            {
+                CurrentJob->Input.bIncludeUsedOutputs = true;
+                CurrentJob->Input.bCompilingForShaderPipeline = true;
+                CurrentJob->Input.UsedOutputs = PreviousJob->Output.UsedAttributes;
+            }
+            SwitchFormat->CompileShader(NameSwitch, CurrentJob->Input, CurrentJob->Output, ShaderDir);
+            CurrentJob->bSucceeded = CurrentJob->Output.bSucceeded;
+            if (!CurrentJob->Output.bSucceeded)
+            {
+                PipelineJob->bSucceeded = false;
+                PipelineJob->bFinalized = true;
+                return;
+            }
+            bJobFailedRemovingUnused = CurrentJob->Output.bFailedRemovingUnused || bJobFailedRemovingUnused;
+            CurrentJob->Output.GenerateOutputHash();
+        }
+        PipelineJob->bSucceeded = true;
+        PipelineJob->bFailedRemovingUnused = bJobFailedRemovingUnused;
+        PipelineJob->bFinalized = true;
+    }
+}
+
 // UE 4.26's local in-process fallback (FShaderCompileThreadRunnable::CompileDirectlyThroughDll) runs every
-// queued job serially on one thread. While CompileQueueSection is held around CacheShaders(), we extract our
-// single-shader GLSL_SWITCH jobs, execute them across all CPU cores with ParallelFor, and post the finished
-// jobs back into ShaderMapJobs so FinishAllCompilation() finalizes the map identically to UE's own loop.
-void CompileSwitchJobsInParallel(TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>>& Jobs)
+// queued job serially on one thread. While CompileQueueSection is held around CacheShaders(), we extract ALL
+// GLSL_SWITCH jobs (both single-shader and shader-pipeline jobs), execute them across background worker threads
+// while the game thread keeps the export progress window responsive and cancelable, and post the finished jobs
+// back into ShaderMapJobs so Resource->FinishCompilation() finalizes the map identically to UE's own loop
+// without touching unrelated background editor shader compilations or ever letting ShaderCompileWorker see a
+// GLSL_SWITCH job.
+bool CompileSwitchJobsInParallel(
+    TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>>& Jobs, const FString& MaterialName)
 {
     if (!Jobs.Num() || !GShaderCompilingManager || !TMemberOf<FShaderMapJobsMember>::Pointer ||
         !TMemberOf<FNumOutstandingJobsMember>::Pointer || !TMemberOf<FCompileQueueSectionMember>::Pointer)
-        return;
+        return true;
     static const FName NameSwitch(TEXT("GLSL_SWITCH"));
     ITargetPlatformManagerModule& TPM = GetTargetPlatformManagerRef();
     const IShaderFormat* SwitchFormat = TPM.FindShaderFormat(NameSwitch);
     const FString ShaderDir = FString(FPlatformProcess::ShaderDir());
+    TAtomic<bool> Cancelled{false};
     if (SwitchFormat)
     {
         // Merge SharedEnvironment and detach non-atomic refcounted handles on the game thread before
@@ -544,32 +640,57 @@ void CompileSwitchJobsInParallel(TArray<TSharedRef<FShaderCommonCompileJob, ESPM
         for (const auto& Job : Jobs)
         {
             if (FShaderCompileJob* SingleJob = Job->GetSingleShaderJob())
-            {
-                if (IsValidRef(SingleJob->Input.SharedEnvironment))
+                DetachSwitchJobEnvironment(SingleJob);
+            else if (FShaderPipelineCompileJob* PipelineJob = Job->GetShaderPipelineJob())
+                for (const auto& Stage : PipelineJob->StageJobs)
+                    DetachSwitchJobEnvironment(Stage->GetSingleShaderJob());
+        }
+        if (P4HasExportProgressObserver())
+        {
+            TAtomic<int32> Completed{0};
+            TAtomic<bool> Done{false};
+            Async(EAsyncExecution::ThreadPool,
+                [&Jobs, SwitchFormat, &ShaderDir, &Completed, &Cancelled, &Done]()
                 {
-                    SingleJob->Input.Environment.Merge(*SingleJob->Input.SharedEnvironment);
-                    SingleJob->Input.SharedEnvironment = nullptr;
+                    ParallelFor(Jobs.Num(),
+                        [&](int32 Index)
+                        {
+                            if (Cancelled.Load())
+                                return;
+                            CompileOneSwitchJob(SwitchFormat, NameSwitch, ShaderDir, *Jobs[Index]);
+                            ++Completed;
+                        },
+                        EParallelForFlags::Unbalanced);
+                    Done.Store(true);
+                });
+            while (!Done.Load())
+            {
+                FString CancelError;
+                const FString Subject = FString::Printf(
+                    TEXT("Compiling %s (%d / %d shaders)"), *MaterialName, Completed.Load(), Jobs.Num());
+                if (!P4ReportExportStage(EP4ExportStage::Materials, Subject, CancelError))
+                    Cancelled.Store(true);
+                if (!Done.Load())
+                    FPlatformProcess::Sleep(0.05f);
+            }
+            if (Cancelled.Load())
+            {
+                for (const auto& Job : Jobs)
+                {
+                    if (!Job->bFinalized)
+                    {
+                        Job->bSucceeded = false;
+                        Job->bFinalized = true;
+                    }
                 }
-                for (const auto& Pair : SingleJob->Input.Environment.IncludeVirtualPathToExternalContentsMap)
-                    if (Pair.Value.IsValid())
-                        SingleJob->Input.Environment.IncludeVirtualPathToContentsMap.Add(Pair.Key, *Pair.Value);
-                SingleJob->Input.Environment.IncludeVirtualPathToExternalContentsMap.Empty();
             }
         }
-        ParallelFor(Jobs.Num(),
-            [&](int32 Index)
-            {
-                FShaderCommonCompileJob& Job = *Jobs[Index];
-                if (FShaderCompileJob* SingleJob = Job.GetSingleShaderJob())
-                {
-                    SwitchFormat->CompileShader(NameSwitch, SingleJob->Input, SingleJob->Output, ShaderDir);
-                    SingleJob->bSucceeded = SingleJob->Output.bSucceeded;
-                    if (SingleJob->Output.bSucceeded)
-                        SingleJob->Output.GenerateOutputHash();
-                    SingleJob->bFinalized = true;
-                }
-            },
-            EParallelForFlags::Unbalanced);
+        else
+        {
+            ParallelFor(Jobs.Num(),
+                [&](int32 Index) { CompileOneSwitchJob(SwitchFormat, NameSwitch, ShaderDir, *Jobs[Index]); },
+                EParallelForFlags::Unbalanced);
+        }
     }
     FCriticalSection& QueueLock = GShaderCompilingManager->*TMemberOf<FCompileQueueSectionMember>::Pointer;
     auto& MapJobs = GShaderCompilingManager->*TMemberOf<FShaderMapJobsMember>::Pointer;
@@ -582,24 +703,39 @@ void CompileSwitchJobsInParallel(TArray<TSharedRef<FShaderCommonCompileJob, ESPM
         Results.bAllJobsSucceeded = Results.bAllJobsSucceeded && Job->bSucceeded;
     }
     FPlatformAtomics::InterlockedAdd(&Outstanding, -Jobs.Num());
+    return !Cancelled.Load();
 }
 
-TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> TakeQueuedSwitchSingleJobs()
+bool IsSwitchSingleJob(const FShaderCompileJob* Single)
+{
+    static const FName NameSwitch(TEXT("GLSL_SWITCH"));
+    return Single &&
+        (Single->Input.ShaderFormat == NameSwitch ||
+            (Single->Input.ShaderFormat == NAME_None && Single->Input.Target.Platform == SP_SWITCH));
+}
+
+bool IsSwitchJob(const FShaderCommonCompileJob& Job)
+{
+    if (IsSwitchSingleJob(Job.GetSingleShaderJob()))
+        return true;
+    if (const FShaderPipelineCompileJob* Pipeline = Job.GetShaderPipelineJob())
+        for (const auto& Stage : Pipeline->StageJobs)
+            if (IsSwitchSingleJob(Stage->GetSingleShaderJob()))
+                return true;
+    return false;
+}
+
+TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> TakeQueuedSwitchJobs()
 {
     TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> Taken;
     if (!GShaderCompilingManager || !TMemberOf<FCompileQueueMember>::Pointer)
         return Taken;
-    static const FName NameSwitch(TEXT("GLSL_SWITCH"));
     auto& Queue = GShaderCompilingManager->*TMemberOf<FCompileQueueMember>::Pointer;
     TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> Remaining;
     Remaining.Reserve(Queue.Num());
     for (const auto& Job : Queue)
     {
-        FShaderCompileJob* Single = Job->GetSingleShaderJob();
-        const bool IsSwitch = Single &&
-            (Single->Input.ShaderFormat == NameSwitch ||
-                (Single->Input.ShaderFormat == NAME_None && Single->Input.Target.Platform == SP_SWITCH));
-        if (IsSwitch)
+        if (IsSwitchJob(*Job))
             Taken.Add(Job);
         else
             Remaining.Add(Job);
@@ -607,6 +743,28 @@ TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> TakeQueuedSwitc
     if (Taken.Num())
         Queue = MoveTemp(Remaining);
     return Taken;
+}
+
+void DrainAllShadersWithProgress()
+{
+    if (!GShaderCompilingManager)
+        return;
+    if (P4HasExportProgressObserver())
+    {
+        while (GShaderCompilingManager->IsCompiling())
+        {
+            const int32 Remaining = GShaderCompilingManager->GetNumRemainingJobs();
+            FString Ignored;
+            const FString Subject = Remaining > 0
+                ? FString::Printf(TEXT("Waiting for editor shaders (%d remaining)"), Remaining)
+                : FString(TEXT("Waiting for editor shaders"));
+            P4ReportExportStage(EP4ExportStage::Materials, Subject, Ignored);
+            GShaderCompilingManager->ProcessAsyncResults(true, false);
+            if (GShaderCompilingManager->IsCompiling())
+                FPlatformProcess::Sleep(0.05f);
+        }
+    }
+    GShaderCompilingManager->FinishAllCompilation();
 }
 
 using FCompileInEditorProcess = FP4SwitchShadersInEditorProcess;
@@ -624,7 +782,7 @@ FP4SwitchShadersInEditorProcess::FP4SwitchShadersInEditorProcess()
     bHeld = true;
     if (++SwitchInEditorProcessDepth > 1)
         return;
-    GShaderCompilingManager->FinishAllCompilation(); // nothing queued before is left for a worker
+    DrainAllShadersWithProgress(); // nothing queued before is left for a worker
     bool& Allow = GShaderCompilingManager->*TMemberOf<FWorkersFlag>::Pointer;
     bWas = Allow;
     Allow = false;
@@ -636,7 +794,7 @@ FP4SwitchShadersInEditorProcess::~FP4SwitchShadersInEditorProcess()
         return;
     if (--SwitchInEditorProcessDepth > 0)
         return;
-    GShaderCompilingManager->FinishAllCompilation();
+    DrainAllShadersWithProgress();
     GShaderCompilingManager->*TMemberOf<FWorkersFlag>::Pointer = bWas;
 }
 
@@ -777,33 +935,44 @@ FP4CreatorMaterialCompileResult P4CompileCreatorMaterialSwitch(const FP4CreatorM
             P4MarkGameSceneColorRead(Copy.Get());
     }
     FMaterialResource* Resource = nullptr;
+    bool bCompileCanceled = false;
     {
-        FCompileInEditorProcess Local;
         TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> SwitchJobs;
-        if (GShaderCompilingManager && TMemberOf<FCompileQueueSectionMember>::Pointer)
+        bool bUsedFallbackLocal = false;
+        TOptional<FCompileInEditorProcess> FallbackLocal;
+        if (GShaderCompilingManager && TMemberOf<FCompileQueueSectionMember>::Pointer &&
+            TMemberOf<FCompileQueueMember>::Pointer)
         {
+            // Hold CompileQueueSection while queueing SP_SWITCH jobs and extract every GLSL_SWITCH job
+            // (both single and pipeline jobs) before releasing the lock so ShaderCompileWorker threads can
+            // never pull one, and we finalize only this resource's ShaderMapId without draining unrelated
+            // PC editor shader compiles.
             FCriticalSection& QueueLock = GShaderCompilingManager->*TMemberOf<FCompileQueueSectionMember>::Pointer;
             FScopeLock Hold(&QueueLock);
             Resource = P4CacheMaterialForPlatform(Copy.Get(), SP_SWITCH, Copies.Num() ? Copies.Last().Get() : nullptr);
             if (Resource)
-                SwitchJobs = TakeQueuedSwitchSingleJobs();
+                SwitchJobs = TakeQueuedSwitchJobs();
         }
         else
         {
+            FallbackLocal.Emplace();
+            bUsedFallbackLocal = true;
             Resource = P4CacheMaterialForPlatform(Copy.Get(), SP_SWITCH, Copies.Num() ? Copies.Last().Get() : nullptr);
         }
         if (!Resource)
             return Fail(TEXT("This material class uses an unsupported shader resource allocator."));
         if (SwitchJobs.Num())
-            CompileSwitchJobsInParallel(SwitchJobs);
-        if (GShaderCompilingManager)
-            GShaderCompilingManager->FinishAllCompilation();
+            bCompileCanceled = !CompileSwitchJobsInParallel(SwitchJobs, Parent->GetName());
+        if (bUsedFallbackLocal)
+            DrainAllShadersWithProgress();
         Resource->FinishCompilation();
     }
     ON_SCOPE_EXIT
     {
         P4ReleaseMaterialResource(Resource);
     };
+    if (bCompileCanceled)
+        return Fail(P4ExportCanceledMessage());
     FMaterialShaderMap* Map = Resource->GetGameThreadShaderMap();
     if (!Map || !Map->IsCompilationFinalized() || !Map->CompiledSuccessfully())
     {

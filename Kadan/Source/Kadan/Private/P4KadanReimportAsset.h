@@ -3,10 +3,32 @@
 #include "UObject/StrongObjectPtr.h"
 
 class UWorld;
+struct FP4KadanImportSettings;
+struct FP4KadanImportPlan;
+struct FP4KadanImportResult;
 
 // A normal native importer may construct at a saved path only while this scope owns the
 // previously imported package. Creator content is preserved, and failed imports restore identity.
 bool P4KadanOwnsReimportSlot(const FString& Package);
+bool P4KadanIsForceResetPackage(const FString& Package);
+// Explicitly allows one target game package to be overwritten by a fresh import even when
+// dirty, edited, or replaced, while keeping preservation intact for every other package.
+class FP4KadanForceResetPackageScope
+{
+public:
+    explicit FP4KadanForceResetPackageScope(const FString& InPackage);
+    ~FP4KadanForceResetPackageScope();
+private:
+    FString Package;
+    bool Added = false;
+};
+// Runs an already-planned import while forcing the given non-level game packages to overwrite
+// local edits (including full Blueprint resets), leaving edits in all other packages preserved.
+KADAN_API FP4KadanImportResult P4KadanRunImportResettingPackages(
+    const FP4KadanImportSettings& Settings, const FP4KadanImportPlan& Plan, const TSet<FString>& Packages);
+// Plans and resets one or more non-level game packages fresh from the game files in a single run.
+KADAN_API bool P4KadanResetGameAssets(
+    const FP4KadanImportSettings& Settings, const TArray<FString>& Packages, FString& Error);
 class FP4KadanReimportAsset
 {
 public:

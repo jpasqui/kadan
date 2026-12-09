@@ -52,8 +52,6 @@ FKadanImportPage::FKadanImportPage(SKadanPanel& InHost) : Host(InHost)
 void FKadanImportPage::Prepare()
 {
     RefreshProjectSetup();
-    Kinds.Add(MakeShared<FString>(TEXT("All kinds")));
-    SelectedKind = Kinds[0];
 }
 
 const FString& FKadanImportPage::Details() const
@@ -90,12 +88,12 @@ TSharedRef<SWidget> FKadanImportPage::Build()
                 .Tag(TEXT("KadanGameState"))
                 .AutoWrapText(true)
                 .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
+                .Visibility_Lambda([this]() { return Assets.Num() ? EVisibility::Visible : EVisibility::Collapsed; })
                 .Text_Lambda(
                     [this]()
                     {
                         return Label(Assets.Num() ? FString::Printf(TEXT("%d maps and assets in the game"), Assets.Num())
-                                : Host.GameLocation.IsEmpty() ? TEXT("Choose Pikmin 4's romfs or Paks folder.")
-                                                              : TEXT("Kadan hasn't read this folder."));
+                                                  : FString());
                     })] +
         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)[MissingTools()] +
         SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)[ProjectSetupStrip()] +
@@ -115,8 +113,7 @@ TSharedRef<SWidget> FKadanImportPage::MissingTools()
             [SNew(SVerticalBox) +
              SVerticalBox::Slot().AutoHeight()[SNew(STextBlock)
                      .AutoWrapText(true)
-                     .Text(Label(TEXT("Kadan reads and writes the game's files with retoc and repak, which come in its "
-                                      "Tools folder. Choose the one that's missing.")))] +
+                     .Text(Label(TEXT("Missing tools:")))] +
              SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
                  [SNew(SWrapBox).UseAllottedWidth(true) +
                   SWrapBox::Slot().Padding(0, 0, 8, 0)[SNew(SBox).Visibility_Lambda(
@@ -168,16 +165,11 @@ TSharedRef<SWidget> FKadanImportPage::ProjectSetupStrip()
                           {
                               // When setup cannot help (P4Stubs missing or not loaded), the reason is the message.
                               return Label(RestartRequired
-                                      ? TEXT("Setup is saved. Restart Unreal Editor to finish it. The first start after "
-                                             "setup may take a while: Unreal compiles thousands of shaders for the "
-                                             "game's renderer, and the loading screen stays near 39% until they're done.")
+                                      ? TEXT("Setup saved. Restart Unreal Editor to apply.")
                                       : !P4KadanSetupCanFinish() ? ProjectSetupReason
-                                      : TEXT("This project needs the game's settings before importing. Setup replaces "
-                                             "its collision, navigation and renderer settings and its world settings "
-                                             "class, keeps a copy of the earlier DefaultEngine.ini, and restarts "
-                                             "Unreal. The first "
-                                             "start after setup may take a while: Unreal compiles thousands of "
-                                             "shaders for the game's renderer."));
+                                      : TEXT("Project setup required before importing. Copies Pikmin 4 collision, "
+                                             "navigation, and renderer settings (backing up DefaultEngine.ini). First "
+                                             "restart will compile shaders."));
                           })] +
              SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                  [SNew(SBox).Visibility_Lambda([this]()
@@ -186,7 +178,7 @@ TSharedRef<SWidget> FKadanImportPage::ProjectSetupStrip()
                              TEXT("Set up project"),
                              [this]()
                              {
-                                 Host.QueueOperation(TEXT("Kadan is setting up the project from the game."),
+                                 Host.QueueOperation(TEXT("Setting up project from game settings..."),
                                                      [this]() { SetUpProject(); });
                              },
                              true,
@@ -198,14 +190,13 @@ TSharedRef<SWidget> FKadanImportPage::ProjectSetupStrip()
                              TEXT("Choose the game folder first."))]] +
              SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                  [SNew(SBox).Visibility_Lambda([this]() { return RestartRequired ? EVisibility::Visible : EVisibility::Collapsed; })
-                         [Host.Action(TEXT("Restart editor"), []() { FUnrealEdMisc::Get().RestartEditor(true); }, true, nullptr,
-                             TEXT("Unreal Editor asks you to save your work before it restarts."))]]];
+                         [Host.Action(TEXT("Restart editor"), []() { FUnrealEdMisc::Get().RestartEditor(false); }, true)]]];
 }
 
 TSharedRef<SWidget> FKadanImportPage::FilterRow()
 {
     return SNew(SHorizontalBox) +
-        SHorizontalBox::Slot().FillWidth(1)[SNew(SEditableTextBox)
+        SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[SNew(SEditableTextBox)
                 .Style(FEditorStyle::Get(), "SpecialEditableTextBox")
                 .Tag(TEXT("KadanSearch"))
                 .Text_Lambda([this]() { return Label(Search); })
@@ -216,19 +207,20 @@ TSharedRef<SWidget> FKadanImportPage::FilterRow()
                         Search = Text.ToString();
                         Filter();
                     })] +
-        SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)[SAssignNew(KindPicker, SComboBox<TSharedPtr<FString>>)
-                .Tag(TEXT("KadanKindPicker"))
-                .OptionsSource(&Kinds)
-                .OnGenerateWidget_Lambda(
-                    [](TSharedPtr<FString> Kind) { return SNew(STextBlock).Text(Label(KindLabel(*Kind))); })
-                .OnSelectionChanged_Lambda(
-                    [this](TSharedPtr<FString> Kind, ESelectInfo::Type)
+        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[SNew(SCheckBox)
+                .Tag(TEXT("KadanImportedOnly"))
+                .ToolTipText(Label(TEXT("Show only game assets already imported into this project.")))
+                .IsChecked_Lambda([this]() { return OnlyImported ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                .OnCheckStateChanged_Lambda(
+                    [this](ECheckBoxState State)
                     {
-                        SelectedKind = Kind;
+                        OnlyImported = State == ECheckBoxState::Checked;
                         Filter();
-                    })[SNew(STextBlock)
-                        .Text_Lambda([this]()
-                            { return Label(SelectedKind ? KindLabel(*SelectedKind) : TEXT("All content")); })]];
+                    })[SNew(STextBlock).Text(Label(TEXT("Imported only")))]] +
+        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Host.Action(
+            TEXT("Select imported"), [this]() { SelectAllImported(); }, false,
+            [this]() { return Assets.Num() > 0; },
+            TEXT("Select all game assets already imported into this project so you can reimport them."))];
 }
 
 TSharedRef<SWidget> FKadanImportPage::SourceBrowser()
@@ -259,7 +251,7 @@ TSharedRef<SWidget> FKadanImportPage::SourceBrowser()
         SSplitter::Slot().Value(0.72f)[SNew(SVerticalBox) +
             SVerticalBox::Slot().AutoHeight().Padding(2, 0, 0, 2)[SNew(SCheckBox)
                     .Tag(TEXT("KadanSelectShown"))
-                    .ToolTipText(Label(TEXT("Tick or untick everything the search and folder show.")))
+                    .ToolTipText(Label(TEXT("Select all shown")))
                     .IsChecked_Lambda(
                         [this]()
                         {
@@ -329,8 +321,8 @@ TSharedRef<SWidget> FKadanImportPage::SourceBrowser()
                                     .Padding(8, 0)[SNew(STextBlock)
                                             .ColorAndOpacity(FLinearColor(0.6f, 0.6f, 0.6f))
                                             .Text(Label(KindLabel(Asset->Kind) +
-                                                (Asset->Bytes >= 0 ? TEXT(" · ") + Size(Asset->Bytes) : FString()) +
-                                                (There ? TEXT(" · in project") : FString())))]];
+                                                (Asset->Bytes >= 0 ? TEXT(", ") + Size(Asset->Bytes) : FString()) +
+                                                (There ? TEXT(" (in project)") : FString())))]];
                     })]];
 }
 
@@ -344,9 +336,9 @@ TSharedRef<SWidget> FKadanImportPage::ImportActions()
                     [this]()
                     {
                         if (!SelectedPackages.Num())
-                            return Label(TEXT("Tick the maps and assets to bring into the project."));
+                            return FText::GetEmpty();
                         if (ImportSummary.IsEmpty())
-                            return Label(FString::Printf(TEXT("%d selected · counting what they need…"), SelectedPackages.Num()));
+                            return Label(FString::Printf(TEXT("%d selected"), SelectedPackages.Num()));
                         return Label(ImportSummary);
                     })] +
         SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SButton)
@@ -362,12 +354,10 @@ TSharedRef<SWidget> FKadanImportPage::ImportActions()
                     {
                         return Label(!ProjectReady ? TEXT("Set up the project first.")
                                 : ProjectDiskFull
-                                ? TEXT("The disk the project is on is almost full. Free some space: Import comes back "
-                                       "on by itself.")
+                                ? TEXT("Disk almost full. Free space to enable Import.")
                                 : ReimportSelected()
-                                    ? TEXT("Some of the selection is already in the project. Kadan imports it again, "
-                                           "with what it needs, and asks before it replaces anything.")
-                                    : TEXT("Import the selection and what it needs."));
+                                    ? TEXT("Reimport selected assets and dependencies (prompts before overwriting).")
+                                    : TEXT("Import selected assets and dependencies."));
                     })
                 .Text_Lambda([this]() { return Label(ReimportSelected() ? TEXT("Reimport") : TEXT("Import")); })
                 .OnClicked_Lambda(
@@ -446,21 +436,18 @@ void FKadanImportPage::RebuildFolders()
 void FKadanImportPage::Filter()
 {
     Visible.Empty();
+    if (OnlyImported)
+        PrimeInProjectCache();
     FString Folder = PackageFolder.TrimStartAndEnd();
     while (Folder.EndsWith(TEXT("/")))
         Folder.LeftChopInline(1, false);
     for (const auto& Asset : Assets)
     {
+        if (OnlyImported && !InProject(Asset->Package))
+            continue;
         if (!P4KadanSearchMatches(Asset->Package, Search))
             continue;
         if (!Folder.IsEmpty() && Asset->Package != Folder && !Asset->Package.StartsWith(Folder + TEXT("/")))
-            continue;
-        if (SelectedKind.IsValid() && *SelectedKind == TEXT("In project"))
-        {
-            if (!InProject(Asset->Package))
-                continue;
-        }
-        else if (SelectedKind.IsValid() && *SelectedKind != TEXT("All kinds") && Asset->Kind != *SelectedKind)
             continue;
         Visible.Add(Asset);
     }

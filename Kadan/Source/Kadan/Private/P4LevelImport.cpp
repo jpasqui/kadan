@@ -575,6 +575,14 @@ FP4OriginalLevelImportResult ImportNative(
             return Refuse(EP4OriginalLevelImportError::SaveFailed, TEXT("level-import-save-refused: ") + SaveError);
         }
         Result.Saved = true;
+        // Register the on-disk map and its streaming dependencies immediately so unloading this world in the
+        // same session (for example when importing another map) does not drop it from the AssetRegistry.
+        FString SavedFile;
+        if (FPackageName::TryConvertLongPackageNameToFilename(
+                World->GetOutermost()->GetName(), SavedFile, FPackageName::GetMapPackageExtension()))
+            FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
+                .Get()
+                .ScanFilesSynchronous({SavedFile}, true);
     }
     Result.Asset = World;
     return Result;

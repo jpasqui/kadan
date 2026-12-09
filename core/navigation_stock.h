@@ -230,6 +230,11 @@ inline bool ReadStockActor(const std::vector<std::uint8_t>& Body, const std::vec
         return Fail("navigation-empty-navmesh",EmptyNavmesh(Name));
     if (!DecodePayload(Body,Tail,End,Result.Mesh,Code)) return Fail(Code,"");
     Result.Mesh.AreaIds=std::move(Table);
+    if (Result.Mesh.Settings.MaxTiles>65536)
+        return Fail("navigation-export-parameters",
+            "The navmesh "+Name+" covers too large an area (max tiles "+
+                std::to_string(Result.Mesh.Settings.MaxTiles)+", limit 65536). "
+                "Shrink the map's NavMeshBoundsVolume around the playable ground and rebuild navigation.");
     std::vector<std::uint8_t> Again;
     if (!EncodePayload(Result.Mesh.Settings,Result.Mesh.Tiles,Again,Code)) return Fail(Code,"");
     if (Again.size()!=End-Tail || !std::equal(Again.begin(),Again.end(),Body.begin()+std::ptrdiff_t(Tail)))

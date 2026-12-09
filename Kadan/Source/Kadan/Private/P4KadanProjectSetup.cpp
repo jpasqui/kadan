@@ -5,6 +5,8 @@
 #include "P4ModDescriptor.h"
 #include "P4GroundTypes.h"
 #include "P4NewLevel.h"
+#include "P4MapKitCore/terrain_tags.h"
+#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/Engine.h"
@@ -371,7 +373,7 @@ bool P4KadanProjectReady(FString& Why)
     }
     if (!GEngine || !GEngine->WorldSettingsClass || !P4KadanDeclaredClass(GEngine->WorldSettingsClass))
     {
-        Why = TEXT("Choose Set up project on the Import page, then restart Unreal Editor before importing.");
+        Why = TEXT("Run Set up project in Kadan Import and restart Unreal Editor before importing.");
         return false;
     }
     TArray<FString> Channels;
@@ -382,7 +384,7 @@ bool P4KadanProjectReady(FString& Why)
         Channels.Num() != 18 || !UCollisionProfile::Get()->GetProfileTemplate(FName(TEXT("CP_Terrain")), Terrain))
     {
         Why = TEXT(
-            "Choose Set up project on the Import page to add the game collision channels, then restart Unreal Editor before importing.");
+            "Run Set up project in Kadan Import to add game collision channels, then restart Unreal Editor.");
         return false;
     }
     return true;
@@ -412,8 +414,9 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
     {
         Result.Ok = EnableDeclarations(Result.Message);
         Result.RestartRequired = Result.Ok;
+        Result.EnabledDeclarations = Result.Ok;
         if (Result.Ok)
-            Result.Message = TEXT("Turned on the P4Stubs plugin. Restart Unreal Editor, then Kadan finishes the setup.");
+            Result.Message = TEXT("Enabled Kadan's Pikmin 4 game types for this project. Restart Unreal Editor to continue setup.");
         return Result;
     }
     if (!DeclarationsReady(Result.Message))
@@ -472,17 +475,18 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
         // The setup replaces whole sections of the creator's file (the collision profiles among them), so the file as
         // it was before Kadan first changed it is kept beside it, byte for byte. A later setup keeps that first copy.
         const FString Backup = Config + TEXT(".before-kadan");
+        const FString DisplayBackup = FPaths::ConvertRelativePathToFull(Backup);
         const bool BackUp = StillSame && IFileManager::Get().FileExists(*Config) &&
             !IFileManager::Get().FileExists(*Backup);
         if (BackUp && IFileManager::Get().Copy(*Backup, *Config, false) != COPY_OK)
         {
             IFileManager::Get().Delete(*Temporary);
-            Result.Message = TEXT("Kadan could not keep a copy of the project configuration, ") + Backup +
-                TEXT(", so it left the configuration as it is.");
+            Result.Message = TEXT("Kadan could not back up the project configuration to ") + DisplayBackup +
+                TEXT(", so it left the configuration unchanged.");
             return Result;
         }
         if (BackUp)
-            Kept = TEXT(" Your earlier engine configuration is kept as ") + Backup + TEXT(".");
+            Kept = TEXT("\n\nA backup of your previous engine config was saved to:\n") + DisplayBackup;
         if (!StillSame || !IFileManager::Get().Move(*Config, *Temporary, true, false))
         {
             IFileManager::Get().Delete(*Temporary);
@@ -495,8 +499,8 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
     Result.Ok = true;
     Result.RestartRequired = ChangedThisSession || !P4KadanProjectReady(Why);
     Result.Message = (Result.RestartRequired
-        ? TEXT("Project setup is saved. Restart Unreal Editor before importing game content.")
-        : TEXT("This project already uses the game collision channels and world settings.")) + Kept;
+        ? TEXT("Updated your project's engine settings for Pikmin 4.")
+        : TEXT("This project is already set up for Pikmin 4.")) + Kept;
     return Result;
 }
 
@@ -589,6 +593,121 @@ FString UP4AuthoringTools::NativeSetGroundType(AActor* Actor, const FString& Typ
         return TEXT("No ground type is named ") + Type + TEXT(".");
     FString Error;
     return P4SetCreatorGroundType(Actor, Chosen, Error) ? FString() : Error;
+}
+
+namespace
+{
+bool ParseTagArgument(const FString& Raw, uint32& OutTag, FString& Error)
+{
+    const FString Trimmed = Raw.TrimStartAndEnd();
+    if (Trimmed.IsEmpty())
+    {
+        Error = TEXT("Tag argument cannot be empty.");
+        return false;
+    }
+    if (Trimmed.StartsWith(TEXT("0x"), ESearchCase::IgnoreCase))
+    {
+        const FString Hex = Trimmed.Mid(2);
+        bool bValidHex = !Hex.IsEmpty();
+        for (TCHAR C : Hex)
+            if (!FChar::IsHexDigit(C))
+                bValidHex = false;
+        TCHAR* End = nullptr;
+        const uint64 Value = bValidHex ? FCString::Strtoui64(*Hex, &End, 16) : 0ull;
+        if (!bValidHex || (End && *End != TEXT('\0')) || Value > 0xffffffffull || Value == 0ull)
+        {
+            Error = FString::Printf(TEXT("Invalid hex terrain tag '%s'."), *Trimmed);
+            return false;
+        }
+        OutTag = static_cast<uint32>(Value);
+        return true;
+    }
+    bool bAllDigits = true;
+    for (TCHAR C : Trimmed)
+        if (!FChar::IsDigit(C))
+            bAllDigits = false;
+    if (bAllDigits)
+    {
+        const uint64 Value = FCString::Strtoui64(*Trimmed, nullptr, 10);
+        if (Value > 0xffffffffull || Value == 0ull)
+        {
+            Error = FString::Printf(TEXT("Invalid numeric terrain tag '%s'."), *Trimmed);
+            return false;
+        }
+        OutTag = static_cast<uint32>(Value);
+        return true;
+    }
+    if (P4MapKit::TerrainTags::ParseSlotName(TCHAR_TO_UTF8(*Trimmed), OutTag))
+        return true;
+    Error = FString::Printf(TEXT("Unrecognized terrain tag or slot name '%s'."), *Trimmed);
+    return false;
+}
+} // namespace
+
+FString UP4AuthoringTools::NativeAttachCollisionComponent(
+    AActor* Actor, UStaticMesh* CollisionMesh, const FString& CollisionProfile, const TArray<FString>& SlotTags)
+{
+    auto MakeJson = [](bool bOk, const FString& CompPath, const FString& ErrorText)
+    {
+        TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+        Obj->SetBoolField(TEXT("ok"), bOk);
+        Obj->SetStringField(TEXT("component"), CompPath);
+        Obj->SetStringField(TEXT("error"), ErrorText);
+        FString Out;
+        const auto Writer = TJsonWriterFactory<>::Create(&Out);
+        FJsonSerializer::Serialize(Obj, Writer);
+        return Out;
+    };
+    TArray<uint32> ParsedTags;
+    FString Error;
+    for (const FString& Raw : SlotTags)
+    {
+        uint32 Tag = 0u;
+        if (!ParseTagArgument(Raw, Tag, Error))
+            return MakeJson(false, FString(), Error);
+        ParsedTags.Add(Tag);
+    }
+    const FName ProfileName = CollisionProfile.IsEmpty() ? FName(TEXT("CP_Terrain")) : FName(*CollisionProfile);
+    UStaticMeshComponent* Created = nullptr;
+    if (!P4AttachCreatorCollisionComponent(Actor, CollisionMesh, ProfileName, ParsedTags, Created, Error))
+        return MakeJson(false, FString(), Error);
+    return MakeJson(true, Created ? Created->GetPathName() : FString(), FString());
+}
+
+FString UP4AuthoringTools::NativeSetCollisionTags(
+    UStaticMeshComponent* Component, const TArray<FString>& SlotTags, const FString& CollisionProfile)
+{
+    TArray<uint32> ParsedTags;
+    FString Error;
+    for (const FString& Raw : SlotTags)
+    {
+        uint32 Tag = 0u;
+        if (!ParseTagArgument(Raw, Tag, Error))
+            return Error;
+        ParsedTags.Add(Tag);
+    }
+    const FName ProfileName = CollisionProfile.IsEmpty() ? NAME_None : FName(*CollisionProfile);
+    return P4SetComponentCollisionTags(Component, ParsedTags, ProfileName, Error) ? FString() : Error;
+}
+
+FString UP4AuthoringTools::NativeSetVisualDither(AActor* Actor, bool bEnableDither)
+{
+    if (!IsInGameThread() || !IsValid(Actor))
+        return TEXT("Choose an actor of the open level.");
+    TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
+    UStaticMeshComponent* Visual = nullptr;
+    for (UStaticMeshComponent* Part : Parts)
+    {
+        if (Part && Part->GetClass() == UStaticMeshComponent::StaticClass() && Part->GetStaticMesh())
+        {
+            Visual = Part;
+            break;
+        }
+    }
+    if (!Visual)
+        return TEXT("The selected actor has no visible StaticMeshComponent.");
+    FString Error;
+    return P4SetCreatorVisualDither(Visual, bEnableDither, Error) ? FString() : Error;
 }
 
 FString UP4AuthoringTools::NativeSetUpLevel(

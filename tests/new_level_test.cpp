@@ -35,11 +35,19 @@ int main() {
     CHECK(Rule0 && Rule0->Properties[0].first == "GameSettings" &&
           Rule0->Properties[0].second.find("GameRule=StoryCaveOtakaraCollection") != std::string::npos &&
           Rule0->Properties[0].second.find("Minutes=5") != std::string::npos);
-    CHECK(Challenge.WorldSettings[0].second == "Poko2");
+    CHECK(Challenge.WorldSettings ==
+          (std::vector<std::pair<std::string, std::string>>{{"PresetStartName", "Poko2"}, {"MaxUndilatedFrameTime", "0.03"}}));
     const Recipe Battle = RecipeFor(Kind::HubBattle);
     CHECK(Count(Battle, kCaptain) == 1 && Count(Battle, kOlimar) == 1 && Count(Battle, kOnion) == 2 &&
           Count(Battle, kOnionCamp) == 2 && Count(Battle, kShip) == 0);
-    CHECK(Battle.WorldSettings[0].second == "YYB2");
+    CHECK(Battle.WorldSettings ==
+          (std::vector<std::pair<std::string, std::string>>{
+              {"PresetStartName", "YYB2"},
+              {"bSplitScreen", "True"},
+              {"VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01"},
+              {"MaxUndilatedFrameTime", "0.03"},
+          }));
+    CHECK(RecipeFor(Kind::TitleBattle).WorldSettings == Battle.WorldSettings);
     // Each team's camp has its own number, as in the game's battles: the second team's is 1, the first keeps the
     // class's 0.
     for (const Actor& A : Battle.Actors)
@@ -55,10 +63,11 @@ int main() {
             if (A.Class == kCaptain || A.Class == kOlimar) CHECK(A.Z == kGround + 10);
         }
 
-    // An area with a night is an area with a Lumiknoll and glow there at night only. Its base is there at both.
+    // An area with a night is an area with Objects_Day (day-only objects) and Objects_Night (Lumiknoll and glow). Its base is in Objects (both).
     const Recipe Night = RecipeFor(Kind::NightArea);
-    CHECK(Night.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player", "Objects_Night"}));
-    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[3]) == P4MapKit::NewArea::Time::Night);
+    CHECK(Night.Sublevels == (std::vector<std::string>{"Ground", "Objects", "Player", "Objects_Day", "Objects_Night"}));
+    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[3]) == P4MapKit::NewArea::Time::Day);
+    CHECK(P4MapKit::NewArea::TimeOf("Area005_" + Night.Sublevels[4]) == P4MapKit::NewArea::Time::Night);
     CHECK(Count(Night, kLumiknoll) == 1 && Count(Night, kGlow) == 4 && Count(Area, kLumiknoll) == 0);
     for (const Actor& A : Night.Actors)
         CHECK((A.Sublevel == kNightPart) == (A.Class == kLumiknoll || A.Class == kGlow));
@@ -76,7 +85,8 @@ int main() {
               Find(R, kEnv)->Properties[1].second.find("TC_stg_Common_Panorama02_Small_HDR") != std::string::npos);
         CHECK(Count(R, kCaptain) == 1 && Count(R, kShip) == 1 && Count(R, kShipCamp) == 1 && Count(R, kNavBounds) == 1);
         CHECK(Count(R, kHole) == (K == Kind::CaveFloor) && Count(R, kExit) == (K == Kind::CaveLastFloor));
-        CHECK(R.WorldSettings.empty() && R.FloorSize > 0);
+        CHECK(R.WorldSettings == (std::vector<std::pair<std::string, std::string>>{{"MaxUndilatedFrameTime", "0.03"}}) &&
+              R.FloorSize > 0);
     }
     // Outdoor areas, challenges and battles save SkyLight.SourceType = SLS_CapturedScene so the game's
     // arrival sky-light cache fills instead of capturing an empty cubemap.
@@ -104,7 +114,9 @@ int main() {
               "/Game/Carrot4/Terrain/Cave/Type/Common/HDRI/Textures/TC_stg_Common_Panorama02_Small_HDR.TC_stg_Common_Panorama02_Small_HDR",
               "/Game/Carrot4/MasterMaterial/Unique/Black/M_Black_Master.M_Black_Master"}));
     CHECK(Assets(Challenge).size() == 2 && Assets(Challenge)[0] == Env + "Cave/Cave_Blocks/Base/EP_Cave_Blocks_Bright.EP_Cave_Blocks_Bright");
-    CHECK(Assets(Battle).size() == 2 && Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright");
+    CHECK(Assets(Battle).size() == 3 &&
+          Assets(Battle)[0] == Env + "Cave/Cave_Blocks/DDB/EP_Cave_VS_Blocks_Bright.EP_Cave_VS_Blocks_Bright" &&
+          Assets(Battle)[2] == "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01");
     CHECK(NamesObject("/Game/Carrot4/A.A") && !NamesObject("Poko2") && !NamesObject("(bSuckWasurena=True)"));
 
     // Names, in the game's folders for each kind: an area as Carrot4/Maps/Main/Area/Area001/Area001_P, with its
@@ -125,7 +137,8 @@ int main() {
     for (unsigned I = 13; I <= 31; ++I) All.push_back(I);
     CHECK(!Plan(Kind::Area, Root, "x", All, N, Number, E) && E.Code == "level-area-number");
     CHECK(Plan(Kind::NightArea, Root, "dusk", {5}, N, Number, E) && Number == 7);
-    CHECK(N.Sublevels[3] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Night" &&
+    CHECK(N.Sublevels[3] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Day" &&
+          N.Sublevels[4] == Root + "/Maps/Main/Area/Area007/Sublevels/Area007_Objects_Night" &&
           N.Form == Root + "/Maps/Main/Area/Area007/NA_Dusk");
     // The area numbers of levels already in the mod, by their names.
     CHECK(AreaOf("Area005_P") == 5 && AreaOf("Area031_P") == 31 && AreaOf("Area5_P") == 0 && AreaOf("Area005") == 0 &&
@@ -158,6 +171,15 @@ int main() {
     CHECK(Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 15));
     CHECK(N.World == Root + "/Maps/Madori/Cave/Grotto/Grotto_F15/Grotto_F15_P" &&
           N.Form == Root + "/Maps/Madori/Cave/Grotto/NC_Grotto");
+
+    // Stock sublevel streaming split: placement/script/demo/sound sublevels are LevelStreamingDynamic
+    // (never auto-loaded at runtime), while visual/structural/player sublevels are LevelStreamingAlwaysLoaded.
+    for (const char* Dynamic : {"Objects", "Objects_Day", "Objects_Night", "Teki", "Teki_Day", "Teki_Night", "NPC",
+             "Demo", "Sound", "LVS_Objects", "LVS_Demo", "Hero_Objects", "Hero_Teki"})
+        CHECK(IsDynamicSublevelPart(Dynamic));
+    for (const char* Always : {"Ground", "GameArea", "Background", "Foliage", "Plants", "Effects", "Player",
+             "SoundOption", ""})
+        CHECK(!IsDynamicSublevelPart(Always));
     CHECK(!Plan(Kind::CaveLastFloor, Root, "grotto", {}, N, Number, E, 16) && E.Code == "level-floors");
     // No two kinds share a level's package for one ID: a cave and a challenge named alike share only the cave's folder.
     Names Stage, Floor0;

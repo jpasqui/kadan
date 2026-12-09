@@ -217,8 +217,6 @@ class FFlow final : public IAutomationLatentCommand
 
     bool ArmCancellation();
 
-    bool ChooseKind(const FString &Kind);
-
     bool CheckSource(bool Value);
 
     bool Choose(const FP4ModDescriptor &Mod);
@@ -256,6 +254,7 @@ class FFlow final : public IAutomationLatentCommand
     double LastStepSeconds = 0;
     bool Finished = false;
     FString LastCompletedStep;
+    FName ActiveTabName = FName(TEXT("KadanImport"));
 
     void WriteProgress(const FString &State);
 

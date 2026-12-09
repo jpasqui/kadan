@@ -1,4 +1,5 @@
 #include "P4KadanAssetPolicy.h"
+#include "P4EnvParamTools.h"
 #include "P4GameNames.h"
 #include "Misc/App.h"
 #include "P4OriginalRecord.h"
@@ -296,7 +297,7 @@ bool HasWholeGameAssetRoute(const UObject* Asset)
     return Asset->IsA<USkeletalMesh>() || Asset->IsA<USkeleton>() || Asset->IsA<UAnimSequence>() ||
         Asset->IsA<UAnimMontage>() || Asset->IsA<UAnimComposite>() || Asset->IsA<UBlendSpaceBase>() ||
         Asset->IsA<UTexture2D>() || Asset->IsA<UTextureCube>() || Asset->IsA<UTexture2DArray>() ||
-        Asset->IsA<UVolumeTexture>() || Asset->IsA<UStaticMesh>();
+        Asset->IsA<UVolumeTexture>() || Asset->IsA<UStaticMesh>() || P4IsEnvParamAsset(Asset);
 }
 
 FAssetPolicy GetAssetPolicy(UObject* Asset)
@@ -354,15 +355,13 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
     else if (Out.StandIn || IncompleteBlueprint)
     {
         Out.Reason = Out.StandIn
-            ? TEXT("Kadan did not recover this asset's game data, so this is a stand-in. You can edit it, but "
-                   "export cannot ship it.")
-            : TEXT("Kadan did not recover all of this Blueprint. You can edit it, but export cannot ship it: the "
-                   "game would lose what Kadan did not recover.");
+            ? TEXT("Stand-in asset (incomplete game data). Editable for reference, but cannot be exported.")
+            : TEXT("Incomplete Blueprint recovery. Editable for reference, but cannot be exported.");
     }
     else if (CreatorReplacement && !Out.ReferenceOnly && (Out.Original || !Error.IsEmpty()))
     {
         Out.Reason = TEXT(
-            "Your file was imported over the game's asset. To ship it in the game asset's place, right-click it and choose Replace with my own file.");
+            "Imported over a game asset. Right-click and choose Replace with my own file to include it in exports.");
     }
     else if (!Out.Original && Error.IsEmpty() && P4HasIntrinsicGameSource(Source, &IntrinsicPackage) &&
         FName(*IntrinsicPackage) == Source->GetOutermost()->GetFName())
@@ -371,47 +370,42 @@ FAssetPolicy GetAssetPolicy(UObject* Asset)
         // comparison record is absent. This does not recreate a record or baseline.
         Out.Original = true;
         Out.Reason = TEXT(
-            "This is the game's own asset, but its original import record is missing. Reimport it from the game.");
+            "Missing original import record. Reimport this asset from the game.");
     }
     else if (P4HasCopiedGameData(Source))
     {
         Out.ReferenceOnly = false;
-        Out.Reason = TEXT("This is your copy of a game asset.");
+        Out.Reason = TEXT("Editable copy of a game asset.");
     }
     else if (!Error.IsEmpty())
     {
-        Out.Reason = TEXT("The asset's source information cannot be read. Reimport the asset.");
+        Out.Reason = TEXT("Asset source metadata could not be read. Reimport the asset.");
         UE_LOG(LogTemp, Warning, TEXT("Kadan source information %s: %s"), *Asset->GetPathName(), *Error);
     }
     else if (Out.Original && IsRecoveredGameActorBlueprint(Source))
     {
         Out.ReferenceOnly = false;
         Out.Reason = TEXT(
-            "Export ships this edited Blueprint whole at the game's path, including its defaults, components and graphs.");
+            "Exported whole at the game's path (defaults, components, and graphs).");
     }
     else if (Out.Original && IsRecoveredGameMaterialInstance(Source))
     {
         Out.ReferenceOnly = false;
-        Out.Reason = TEXT("Export ships this material instance whole at the game's path, including parameters, "
-                          "switches, base overrides and C4 settings.");
+        Out.Reason = TEXT("Exported whole at the game's path (parameters, switches, overrides, and C4 settings).");
     }
     else if (Out.Original && IsRecoveredGameMaster(Record))
     {
-        Out.Reason = TEXT("Kadan rebuilt this material's graph from the game's shaders. You can edit it, but export "
-                          "cannot ship an edited game material yet. To ship changes to its parameters, make a "
-                          "material instance of it.");
+        Out.Reason = TEXT("Reconstructed game master material. Cannot be exported directly; create a Material Instance to override parameters.");
     }
     else if (Out.Original && Record.ReferenceOnly)
     {
-        Out.Reason = TEXT("Kadan kept part of this asset's game data for reference only. You can edit it, but export "
-                          "cannot ship it: the game would load it without that data.");
+        Out.Reason = TEXT("Reference-only asset (incomplete game data). Cannot be exported.");
     }
     else if (Out.Original && HoldsWholeGameAsset(Record))
     {
         Out.Reason = HasWholeGameAssetRoute(Source)
-            ? TEXT("Export ships your edits to this game asset whole at the game's path, so everything that uses "
-                   "it gets your version.")
-            : TEXT("You can edit this game asset, but export has no route for its kind yet.");
+            ? TEXT("Exported whole at the game's path, replacing the base game asset.")
+            : TEXT("Editable in the editor, but export is not supported for this asset type yet.");
     }
     Out.PreviewDiffers = PreviewDiffersFromGame(Asset);
     if (Out.PreviewDiffers)

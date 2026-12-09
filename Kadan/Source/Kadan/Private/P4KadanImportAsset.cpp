@@ -106,7 +106,8 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::AdmitAsset(FAssetImport& It
         Checkpoint();
         return !ReportWriteFailed && !FatalFailure;
     }
-    if (!Resume)
+    const bool ForceReset = P4KadanIsForceResetPackage(Asset->Package);
+    if (!Resume && !ForceReset)
     {
         UObject* Retained = nullptr;
         FString RetentionError;
@@ -127,7 +128,8 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::AdmitAsset(FAssetImport& It
     // GUID projection. Creator content, newer source-built MICs, masters,
     // and every other class keep their existing admission order/policy.
     bool& DeferredMICAdmission = Item.DeferredMICAdmission;
-    if (!Resume && Asset->Kind == TEXT("MaterialInstanceConstant") && FPackageName::DoesPackageExist(Asset->Package))
+    if (!Resume && !ForceReset && Asset->Kind == TEXT("MaterialInstanceConstant") &&
+        FPackageName::DoesPackageExist(Asset->Package))
     {
         UObject* Existing = LoadObject<UObject>(
             nullptr, *P4ObjectPathOf(Asset->Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -141,7 +143,8 @@ FP4KadanImportRun::FImportOutcome FP4KadanImportRun::AdmitAsset(FAssetImport& It
             P4ExactNativeString(Earlier.SourceDigestKind, TEXT("header-body-sha256-v1"));
     }
     bool& DeferredMasterDependencyAdmission = Item.DeferredMasterDependencyAdmission;
-    if (!Resume && Plan.bMaterialExecutionDeferred && Plan.RequestedPackages.Num() && Asset->Kind == TEXT("Material") &&
+    if (!Resume && !ForceReset && Plan.bMaterialExecutionDeferred && Plan.RequestedPackages.Num() &&
+        Asset->Kind == TEXT("Material") &&
         !Plan.RequestedPackages.ContainsByPredicate(
             [&](const FString& Root) { return FName(*Root) == FName(*Asset->Package); }) &&
         FPackageName::DoesPackageExist(Asset->Package))

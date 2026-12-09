@@ -53,7 +53,7 @@ struct FP4KadanImportPlan
     int64 SourceBytes = 0, RemainingSourceBytes = 0;
 };
 // The start of an import note about game objects a level keeps in the game and the editor does not show.
-#define P4KadanNotInEditorPrefix TEXT("Not in the editor · ")
+#define P4KadanNotInEditorPrefix TEXT("Not in editor: ")
 
 struct FP4KadanImportResult
 {
@@ -92,6 +92,13 @@ KADAN_API FP4KadanImportResult P4KadanRunImport(const FP4KadanImportSettings& Se
 // Scan, plan and run for one map (or any one package) and everything it names.
 KADAN_API FP4KadanImportResult P4KadanImportMap(const FString& GameFolder, const FString& MapPackage, bool Resume = true);
 KADAN_API FP4KadanImportResult P4KadanImportMap(const FP4KadanImportSettings& Settings, const FString& MapPackage, bool Resume = true);
+// Loads the project's configured import settings (game files folder, retoc, repak, catalog cache)
+// using the same path discovery as the Kadan Import panel.
+KADAN_API bool P4KadanLoadConfiguredImportSettings(FP4KadanImportSettings& Out, FString& Error);
+// Reimports a single non-level game package fresh from the game files, discarding local edits or
+// creator replacements on that package while preserving edits in all other packages.
+KADAN_API bool P4KadanResetGameAsset(
+    const FP4KadanImportSettings& Settings, const FString& Package, FString& Error);
 
 // Seconds between the import report's writes while an import runs (the finished report is always written).
 extern KADAN_API double P4KadanReportInterval;

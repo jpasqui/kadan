@@ -51,6 +51,11 @@ need again, including anything an older version missed. Your own assets and save
 in the project, including actors you added, moved, or removed. The Output Log lists any assets
 Kadan refused to replace.
 
+Game assets you edited stay as you left them too. To replace them with the game's own, tick
+**Overwrite local edits on selected assets** in that list before you confirm. For one asset,
+right-click it in the Content Browser and choose **Reset to game**. Both discard your edits to
+those assets. Neither resets a level.
+
 ## Canceling
 
 Use **Cancel** when the import's progress window offers it. Completed items stay in your project,
@@ -80,7 +85,7 @@ Saving an edit doesn't mean that it ships:
 - Export doesn't ship edited game master materials yet, or kinds of assets it has no route
   for, such as curves and data assets.
 
-The Asset page and **What ships** say which applies to an asset.
+The Asset page and **Package contents** say which applies to an asset.
 
 Kadan gives every asset that it imports a game tag, and it keeps the game's asset identities when
 it exports supported changes. A copy of a game asset is yours, so you can edit it. Check
@@ -90,6 +95,6 @@ texture or static mesh, [use a file of your own](/guides/export/#replacements).
 You can inspect recovered game master-material graphs and use them as parents for material
 instances. To change a graph, make your own material from scratch. Check
 [Materials](/guides/export/#materials) for the authoring routes and
-[What ships](/guides/export/#what-ships) for what your mod includes.
+[Package contents](/guides/export/#package-contents) for what your mod includes.
 
 Now that you have a map in your project, you can [edit it](/guides/edit-a-map/).

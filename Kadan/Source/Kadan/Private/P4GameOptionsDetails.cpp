@@ -1,15 +1,26 @@
 // The Details panel's Game Options: the options a gameplay object's placement row holds, at the top.
 #include "P4GameOptionsDetails.h"
+#include "P4DandoriStage.h"
 #include "P4LevelContent.h"
+#include "P4ModDescriptor.h"
+#include "P4NewCave.h"
 #include "P4PlacementExport.h"
 #include "P4PlacementInternal.h"
+#include "P4MapKitCore/new_cave.h"
+#include "AssetRegistryModule.h"
 #include "DetailCategoryBuilder.h"
 #include "DetailLayoutBuilder.h"
+#include "DetailWidgetRow.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "IDetailCustomization.h"
 #include "IDetailPropertyRow.h"
+#include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PropertyEditorModule.h"
 #include "PropertyHandle.h"
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
 
 using namespace P4PlacementDetail;
 
@@ -19,11 +30,11 @@ const FName LayoutClass(TEXT("GActor"));
 bool bRegistered = false;
 
 const FText NotHeld = FText::FromString(TEXT(
-    "The game makes this object from its placement list, which does not hold this value, so a change here does not reach the game."));
+    "Not stored in the game's placement list (edits have no effect in-game)."));
 const FText NotWritten = FText::FromString(TEXT(
-    "Kadan cannot write this option into the game's placement list yet, so a change here does not reach the game."));
+    "Export for this property is not supported yet."));
 const FText NotWrittenForNewPlacement = FText::FromString(TEXT(
-    "Kadan cannot write this option for a new placement yet. The game uses the class's default value."));
+    "Export for this property on new placements is not supported yet (game uses class default)."));
 
 bool IsNewPlacement(const AActor* Actor)
 {
@@ -40,6 +51,147 @@ bool ReachesGame(AActor* Actor, UObject* Object, FProperty* Property, const P::C
         if (Held.Key == Property)
             return Held.Value;
     return false;
+}
+
+struct FPortalTargetEntry
+{
+    FString Label;
+    FString Key;
+    FString Category;
+};
+
+TArray<FPortalTargetEntry> GatherModPortalTargets()
+{
+    TArray<FPortalTargetEntry> Out;
+    TArray<FP4ModDescriptor> Mods;
+    FString Ignored;
+    P4ListModDescriptors(FPaths::ProjectDir(), Mods, Ignored);
+    struct FModRoot
+    {
+        FP4ModDescriptor Mod;
+        FString Root;
+    };
+    TArray<FModRoot> Roots;
+    for (const FP4ModDescriptor& Mod : Mods)
+    {
+        FP4ModNames Names;
+        if (P4ModDerivedNames(Mod, Names, Ignored))
+            Roots.Add({Mod, Names.PackageRoot});
+    }
+    if (!Roots.Num())
+        return Out;
+    const auto FindModFor = [&](const FString& Package) -> const FP4ModDescriptor*
+    {
+        for (const FModRoot& Entry : Roots)
+            if (Package.StartsWith(Entry.Root + TEXT("/"), ESearchCase::IgnoreCase))
+                return &Entry.Mod;
+        return nullptr;
+    };
+    IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    FARFilter Filter;
+    Filter.ClassNames.Add(UP4NewCave::StaticClass()->GetFName());
+    Filter.ClassNames.Add(UP4DandoriStage::StaticClass()->GetFName());
+    TArray<FAssetData> Found;
+    Registry.GetAssets(Filter, Found);
+    for (const FAssetData& Data : Found)
+    {
+        const FP4ModDescriptor* Mod = FindModFor(Data.PackageName.ToString());
+        if (!Mod)
+            continue;
+        // The keys are the export's own (core's planners), so the menu offers what an export takes and nothing else.
+        const std::string ModId(TCHAR_TO_UTF8(*Mod->Id));
+        if (const UP4NewCave* Cave = Cast<UP4NewCave>(Data.GetAsset()))
+        {
+            const FString Name = Cave->DisplayName.IsEmpty() ? Cave->ShortName : Cave->DisplayName;
+            int32 Floor = 0;
+            for (const std::string& Key : P4MapKit::NewCave::FloorKeys(
+                     ModId, TCHAR_TO_UTF8(*Cave->ShortName), std::size_t(Cave->Floors.Num())))
+            {
+                const FString FloorKey = UTF8_TO_TCHAR(Key.c_str());
+                Out.Add({FString::Printf(TEXT("%s — Floor %d (%s)"), *Name, ++Floor, *FloorKey), FloorKey,
+                    TEXT("Custom Caves")});
+            }
+        }
+        else if (const UP4DandoriStage* Stage = Cast<UP4DandoriStage>(Data.GetAsset()))
+        {
+            namespace Core = P4MapKit::DandoriStage;
+            const Core::Menu Kind = Stage->Menu == EP4DandoriMenu::TitleBattle ? Core::Menu::TitleBattle
+                : Stage->Menu == EP4DandoriMenu::HubBattle ? Core::Menu::HubBattle
+                                                           : Core::Menu::Challenge;
+            const std::string Key = Core::PortalKey(Kind, ModId, TCHAR_TO_UTF8(*Stage->ShortName));
+            if (!Stage->Level.IsNull() && !Key.empty())
+            {
+                const FString Name = Stage->DisplayName.IsEmpty() ? Stage->ShortName : Stage->DisplayName;
+                const FString FloorKey = UTF8_TO_TCHAR(Key.c_str());
+                Out.Add({FString::Printf(TEXT("%s (%s)"), *Name, *FloorKey), FloorKey, TEXT("Custom Dandori Stages")});
+            }
+        }
+    }
+    return Out;
+}
+
+void AttachPortalTargetPicker(IDetailPropertyRow* Row)
+{
+    if (!Row)
+        return;
+    TSharedPtr<IPropertyHandle> Handle = Row->GetPropertyHandle();
+    if (!Handle.IsValid())
+        return;
+    Row->CustomWidget()
+        .NameContent()[Handle->CreatePropertyNameWidget()]
+        .ValueContent()
+        .MinDesiredWidth(240.f)
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0, 0, 4, 0)
+            [
+                Handle->CreatePropertyValueWidget()
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+            [
+                SNew(SComboButton)
+                .ToolTipText(FText::FromString(
+                    TEXT("Pick a custom cave floor or Dandori stage from your project, or type any stock cave key in the box.")))
+                .ButtonContent()[SNew(STextBlock).Text(FText::FromString(TEXT("Pick"))).Font(IDetailLayoutBuilder::GetDetailFont())]
+                .OnGetMenuContent_Lambda([Handle]() -> TSharedRef<SWidget>
+                {
+                    FMenuBuilder Menu(true, nullptr);
+                    Menu.AddMenuEntry(FText::FromString(TEXT("None (Clear)")),
+                        FText::FromString(TEXT("Clear To Level Name (cave holes auto-chain to the next floor when empty).")),
+                        FSlateIcon(),
+                        FUIAction(FExecuteAction::CreateLambda([Handle]() { Handle->SetValue(FName(NAME_None)); })));
+                    const TArray<FPortalTargetEntry> Targets = GatherModPortalTargets();
+                    for (const TCHAR* Section : {TEXT("Custom Caves"), TEXT("Custom Dandori Stages")})
+                    {
+                        bool Started = false;
+                        for (const FPortalTargetEntry& Target : Targets)
+                        {
+                            if (Target.Category != Section)
+                                continue;
+                            if (!Started)
+                            {
+                                Menu.BeginSection(NAME_None, FText::FromString(Section));
+                                Started = true;
+                            }
+                            const FString Key = Target.Key;
+                            Menu.AddMenuEntry(FText::FromString(Target.Label), FText::FromString(Key), FSlateIcon(),
+                                FUIAction(FExecuteAction::CreateLambda([Handle, Key]() { Handle->SetValue(FName(*Key)); })));
+                        }
+                        if (Started)
+                            Menu.EndSection();
+                    }
+                    if (!Targets.Num())
+                    {
+                        Menu.AddMenuSeparator();
+                        Menu.AddMenuEntry(FText::FromString(TEXT("No custom caves or stages in this project")),
+                            FText::FromString(TEXT("Create one from Kadan > New level, or type a stock key such as Cave001_F00.")),
+                            FSlateIcon(),
+                            FUIAction(FExecuteAction(), FCanExecuteAction::CreateLambda([]() { return false; })));
+                    }
+                    return Menu.MakeWidget();
+                })
+            ]
+        ];
 }
 
 class FP4GameOptionsDetails final : public IDetailCustomization
@@ -70,17 +222,29 @@ public:
                 Category = &Builder.EditCategory(
                     TEXT("Game Options"), FText::FromString(TEXT("Game Options")), ECategoryPriority::Important);
             const bool Reaches = ReachesGame(Actor, Option.Key, Option.Value, Context, bNewPlacement);
+            const bool IsPortalToLevel =
+                Reaches && Option.Value->GetFName() == TEXT("ToLevelName") && Option.Value->IsA<FNameProperty>();
             // The actor's own option moves here from its other category; a component's is shown here as well.
             if (Option.Key == Actor)
             {
                 TSharedRef<IPropertyHandle> Handle =
                     Builder.GetProperty(Option.Value->GetFName(), Option.Value->GetOwnerClass());
                 if (Handle->IsValidHandle())
-                    Mark(&Category->AddProperty(Handle), Reaches, CannotWrite);
+                {
+                    IDetailPropertyRow& Row = Category->AddProperty(Handle);
+                    Mark(&Row, Reaches, CannotWrite);
+                    if (IsPortalToLevel)
+                        AttachPortalTargetPicker(&Row);
+                }
             }
             else
-                Mark(Category->AddExternalObjectProperty(TArray<UObject*>{Option.Key}, Option.Value->GetFName()), Reaches,
-                    CannotWrite);
+            {
+                IDetailPropertyRow* Row =
+                    Category->AddExternalObjectProperty(TArray<UObject*>{Option.Key}, Option.Value->GetFName());
+                Mark(Row, Reaches, CannotWrite);
+                if (IsPortalToLevel)
+                    AttachPortalTargetPicker(Row);
+            }
         }
         // The game's other values of the object do not reach the game: they are shown, not edited.
         const TArray<TPair<FProperty*, bool>> Held = HeldOptions(Actor, Actor, Context);

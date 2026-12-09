@@ -228,6 +228,18 @@ bool FFlow::Prepare(const TSharedPtr<SWidget>& Widget)
 
 bool FFlow::Click(const FString& Caption)
 {
+    if (Caption == TEXT("Import") && ActiveTabName != FName(TEXT("KadanImport")))
+    {
+        ActiveTabName = FName(TEXT("KadanImport"));
+        P4KadanShowPanel(0);
+        return Tab().IsValid();
+    }
+    if (Caption == TEXT("Mods"))
+    {
+        ActiveTabName = FName(TEXT("KadanMods"));
+        P4KadanShowPanel(1);
+        return Tab().IsValid();
+    }
     auto Panel = Tab();
     if (!Panel)
         return false;
@@ -483,32 +495,6 @@ bool FFlow::ArmCancellation()
             }
         });
     return true;
-}
-
-bool FFlow::ChooseKind(const FString& Kind)
-{
-    auto Widget = Tagged(TEXT("KadanKindPicker"));
-    if (!Prepare(Widget))
-        return false;
-    auto Picker = StaticCastSharedPtr<SComboBox<TSharedPtr<FString>>>(Widget);
-    if (Phase == 0)
-    {
-        if (!MouseClick(Picker))
-            return false;
-        Phase = 1;
-        ReadyFrame = Frame + 2;
-        return false;
-    }
-    if (Phase == 1)
-    {
-        if (!MouseClick(WindowText(Kind == TEXT("Texture2D") ? TEXT("Textures") : Kind)))
-            return false;
-        Phase = 2;
-        ReadyFrame = Frame + 2;
-        return false;
-    }
-    auto Selected = Picker->GetSelectedItem();
-    return Expect(Selected && *Selected == Kind, TEXT("Native kind-picker selection differs from chosen kind"));
 }
 
 bool FFlow::CheckSource(bool Value)

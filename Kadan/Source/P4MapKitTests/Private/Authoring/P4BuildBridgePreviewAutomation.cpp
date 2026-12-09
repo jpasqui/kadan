@@ -135,12 +135,30 @@ bool FP4BuildBridgePreviewTest::RunTest(const FString&)
         return false;
     };
     TestTrue(TEXT("the editor opens the cave with the whole seven-column deck"), CheckDeck(Saved));
+    FVector AuthoredBridgeTo = FVector::ZeroVector;
+    bool bHasBridgeTo = false;
     {
         FP4SuspendNativePreviews Suspended;
         TestEqual(TEXT("a save sees no added bridge pieces"), P4BuildObjectPreviewPieces(Bridge).Num(), 0);
         TestTrue(TEXT("a save still sees the authored column"), TemplateMeshes(FindColumn()).Num() >= 6);
+        TInlineComponentArray<UChildActorComponent*> Children(Bridge);
+        for (UChildActorComponent* Child : Children)
+            if (Child && Child->ComponentHasTag(TEXT("BridgeTo")))
+            {
+                AuthoredBridgeTo = Child->GetRelativeLocation();
+                bHasBridgeTo = true;
+            }
     }
     TestTrue(TEXT("the deck returns after suspension"), CheckDeck(Saved));
+    if (bHasBridgeTo)
+    {
+        FP4SuspendNativePreviews SuspendedAgain;
+        TInlineComponentArray<UChildActorComponent*> Children(Bridge);
+        for (UChildActorComponent* Child : Children)
+            if (Child && Child->ComponentHasTag(TEXT("BridgeTo")))
+                TestEqual(TEXT("suspending the bridge preview restores BridgeTo RelativeLocation bit-for-bit"),
+                    Child->GetRelativeLocation(), AuthoredBridgeTo);
+    }
 
     const auto SetOption = [](UActorComponent* CurrentAI, FIntProperty* Property, int32 Count)
     {

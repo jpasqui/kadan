@@ -1,8 +1,13 @@
 #include "P4KadanReadOnly.h"
+#include "P4GameNames.h"
 #include "P4GamePaths.h"
 #include "P4KadanAssetPolicy.h"
+#include "P4KadanImport.h"
+#include "P4KadanReimportAsset.h"
 #include "P4CreatorMaterialFactories.h"
 #include "P4GameReplacement.h"
+#include "P4OriginalRecord.h"
+#include "P4CreatorSource.h"
 #include "AssetToolsModule.h"
 #include "ContentBrowserModule.h"
 #include "DesktopPlatformModule.h"
@@ -16,6 +21,9 @@
 #include "IDesktopPlatform.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
+#include "Misc/MessageDialog.h"
+#include "Misc/PackageName.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Modules/ModuleManager.h"
 #include "ToolMenuEntry.h"
 #include "ToolMenuSection.h"
@@ -347,28 +355,92 @@ void ReplaceWithOwnFile(const FSoftObjectPath& Path)
                       " is now your own mesh at the game's path. Its shape and collision come from your file. Save it, and export ships it in place of the game's.")));
 }
 
+void ResetAssetsToGame(const TArray<FString>& Packages)
+{
+    if (!Packages.Num())
+        return;
+    const FString Subject = Packages.Num() == 1
+        ? FPackageName::GetShortName(Packages[0])
+        : FString::Printf(TEXT("%d game assets"), Packages.Num());
+    const EAppReturnType::Type Choice = FMessageDialog::Open(EAppMsgType::YesNo,
+        FText::FromString(FString::Printf(
+            TEXT("Reset %s to the stock game files?\n\nAny local edits to %s will be replaced by a fresh import "
+                 "from your Pikmin 4 game files."),
+            *Subject, Packages.Num() == 1 ? TEXT("this asset") : TEXT("these assets"))));
+    if (Choice != EAppReturnType::Yes)
+        return;
+
+    FScopedSlowTask Progress(1.f, FText::FromString(TEXT("Resetting ") + Subject + TEXT(" to game...")));
+    Progress.MakeDialog(false);
+    Progress.EnterProgressFrame(1.f);
+
+    FP4KadanImportSettings Settings;
+    FString Error;
+    if (!P4KadanLoadConfiguredImportSettings(Settings, Error) ||
+        !P4KadanResetGameAssets(Settings, Packages, Error))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Kadan reset to game failed: %s"), *Error);
+        Tell(Error);
+        return;
+    }
+    Tell(Subject + (Packages.Num() == 1 ? TEXT(" was reset to the stock game asset.")
+                                        : TEXT(" were reset to the stock game assets.")));
+}
+
 TSharedRef<FExtender> ReplaceMenu(const TArray<FAssetData>& Selected)
 {
     TSharedRef<FExtender> Extender = MakeShared<FExtender>();
-    if (Selected.Num() == 1 &&
-        (Selected[0].AssetClass == FName(TEXT("Texture2D")) || Selected[0].AssetClass == FName(TEXT("StaticMesh"))))
+    if (!Selected.Num())
+        return Extender;
+    const bool CanReplace = Selected.Num() == 1 &&
+        (Selected[0].AssetClass == FName(TEXT("Texture2D")) || Selected[0].AssetClass == FName(TEXT("StaticMesh"))) &&
+        P4IsContentPackage(Selected[0].PackageName.ToString()) &&
+        !P4IsModFolderPackage(Selected[0].PackageName.ToString());
+    TArray<FString> ResetPackages;
+    for (const FAssetData& Asset : Selected)
     {
-        const FString Package = Selected[0].PackageName.ToString();
-        if (P4IsContentPackage(Package) && !P4IsModFolderPackage(Package))
+        const FString Package = Asset.PackageName.ToString();
+        if (Asset.AssetClass == FName(TEXT("World")) || !P4IsContentPackage(Package) ||
+            P4IsModFolderPackage(Package))
+            continue;
+        bool IsGame = Package.StartsWith(TEXT(P4_GAME_ASSET_ROOT "/"));
+        if (!IsGame)
         {
-            const FSoftObjectPath Path = Selected[0].ToSoftObjectPath();
-            Extender->AddMenuExtension(TEXT("GetAssetActions"), EExtensionHook::First, nullptr,
-                FMenuExtensionDelegate::CreateLambda(
-                    [Path](FMenuBuilder& Menu)
-                    {
-                        Menu.AddMenuEntry(FText::FromString(TEXT("Replace with my own file")),
-                            FText::FromString(TEXT(
-                                "Imports your image or FBX file in place of this game asset. Everywhere the game uses it gets yours.")),
-                            FSlateIcon(),
-                            FUIAction(FExecuteAction::CreateLambda([Path]() { ReplaceWithOwnFile(Path); })));
-                    }));
+            // Outside the game's folder, only what came from the game: an asset Kadan imported, or the creator's
+            // file in a game asset's place. An asset of the creator's own has nothing in the game to go back to.
+            if (UObject* Loaded = FindObject<UObject>(nullptr, *Asset.ObjectPath.ToString()))
+                IsGame = P4QueryOriginalAsset(Loaded).IsOriginal() || P4IsGameReplacement(Loaded);
         }
+        if (IsGame)
+            ResetPackages.AddUnique(Package);
     }
+    if (!CanReplace && !ResetPackages.Num())
+        return Extender;
+    const FSoftObjectPath Path = CanReplace ? Selected[0].ToSoftObjectPath() : FSoftObjectPath();
+    Extender->AddMenuExtension(TEXT("GetAssetActions"), EExtensionHook::First, nullptr,
+        FMenuExtensionDelegate::CreateLambda(
+            [Path, ResetPackages, CanReplace](FMenuBuilder& Menu)
+            {
+                if (CanReplace)
+                {
+                    Menu.AddMenuEntry(FText::FromString(TEXT("Replace with my own file")),
+                        FText::FromString(TEXT(
+                            "Imports your image or FBX file in place of this game asset. Everywhere the game uses it gets yours.")),
+                        FSlateIcon(),
+                        FUIAction(FExecuteAction::CreateLambda([Path]() { ReplaceWithOwnFile(Path); })));
+                }
+                if (ResetPackages.Num())
+                {
+                    const FString Label = ResetPackages.Num() == 1
+                        ? TEXT("Reset to game")
+                        : FString::Printf(TEXT("Reset %d assets to game"), ResetPackages.Num());
+                    Menu.AddMenuEntry(FText::FromString(Label),
+                        FText::FromString(TEXT(
+                            "Reimports selected game assets fresh from your Pikmin 4 game files, discarding any local edits.")),
+                        FSlateIcon(),
+                        FUIAction(FExecuteAction::CreateLambda([ResetPackages]() { ResetAssetsToGame(ResetPackages); })));
+                }
+            }));
     return Extender;
 }
 } //namespace

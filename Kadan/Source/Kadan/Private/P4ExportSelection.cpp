@@ -3,6 +3,7 @@
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportContainer.h"
+#include "P4ExportProgress.h"
 #include "P4GameReplacement.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4OriginalRecord.h"
@@ -13,9 +14,11 @@
 #include "Materials/MaterialInstance.h"
 #include "AssetRegistryModule.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Modules/ModuleManager.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -181,7 +184,7 @@ bool P4WriteExportRoots(
 
 bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4ExportRoot>& Roots,
     const FP4ExportGameInventory& Inventory, const TMap<FName, FString>& Claims, FP4ExportSelectionPreview& Out,
-    FString& Error)
+    FString& Error, FP4CleanOriginalCache* CleanOriginalCache)
 {
     if (!IsInGameThread())
     {
@@ -197,6 +200,19 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         return false;
     }
     IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    auto AssetsForPackage = [&](const FName PackageName, TArray<FAssetData>& OutAssets)
+    {
+        Registry.GetAssetsByPackageName(PackageName, OutAssets);
+        if (!OutAssets.Num())
+        {
+            FString Filename;
+            if (FPackageName::DoesPackageExist(PackageName.ToString(), nullptr, &Filename))
+            {
+                Registry.ScanFilesSynchronous({Filename}, false);
+                Registry.GetAssetsByPackageName(PackageName, OutAssets);
+            }
+        }
+    };
     TSet<FName> Explicit, Seen;
     TArray<FName> Pending;
     TMap<FName, FName> UsedBy; // The first package that brought each dependency in.
@@ -205,9 +221,12 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
     {
         TArray<FAssetData> Assets;
         if (Root.Kind == EP4ExportRootKind::Folder)
+        {
+            Registry.ScanPathsSynchronous({Root.Path}, false);
             Registry.GetAssetsByPath(FName(*Root.Path), Assets, true);
+        }
         else
-            Registry.GetAssetsByPackageName(FName(*Root.Path), Assets);
+            AssetsForPackage(FName(*Root.Path), Assets);
         if (!Assets.Num())
         {
             Error = Root.Path + TEXT(" holds no project assets.");
@@ -224,6 +243,9 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         }
     }
     FP4ExportSelectionPreview Result;
+    FScopedSlowTask SelectionTask(
+        FMath::Max<float>(1.f, float(Pending.Num())), FText::FromString(TEXT("Checking mod assets...")));
+    double LastProgressAt = 0.0;
     for (int32 Index = 0; Index < Pending.Num(); ++Index)
     {
         if (Pending.Num() > 100000)
@@ -232,6 +254,20 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
             return false;
         }
         const FName Identity = Pending[Index];
+        SelectionTask.TotalAmountOfWork = FMath::Max<float>(1.f, float(Pending.Num()));
+        const double Now = FPlatformTime::Seconds();
+        const bool UpdateProgress = Index == 0 || Now - LastProgressAt >= 0.05;
+        if (UpdateProgress)
+        {
+            LastProgressAt = Now;
+            if (!P4ContinueExport(Error))
+                return false;
+        }
+        SelectionTask.EnterProgressFrame(1.f,
+            UpdateProgress
+                ? FText::FromString(FString::Printf(TEXT("Checking mod assets (%d / %d): %s"), Index + 1,
+                      Pending.Num(), *FPackageName::GetShortName(Identity.ToString())))
+                : FText::GetEmpty());
         if (Seen.Contains(Identity))
             continue;
         Seen.Add(Identity);
@@ -243,7 +279,7 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         Row.Explicit = Explicit.Contains(Identity);
         Row.SelectingRoot = SelectingRoots.FindRef(Identity);
         TArray<FAssetData> Assets;
-        Registry.GetAssetsByPackageName(Identity, Assets);
+        AssetsForPackage(Identity, Assets);
         const bool Game = Inventory.Contains(Identity);
         auto Refuse = [&](const FString& Why)
         {
@@ -285,10 +321,43 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
             const FP4OriginalStatus Status = P4QueryOriginalAsset(Object);
             TOptional<FP4OriginalDiagnostic> Compared;
             if (Status.IsOriginal())
-                Compared = P4DiagnoseOriginalAsset(Object);
+            {
+                UPackage* Pkg = Object->GetOutermost();
+                const bool CacheEligible = CleanOriginalCache && Pkg && !Pkg->IsDirty() && !Level && !Table &&
+                    !Status.Record.ComparisonDigest.IsEmpty();
+                if (CacheEligible)
+                {
+                    if (const FP4CleanOriginalCacheEntry* Cached = CleanOriginalCache->Find(Pkg->GetFName()))
+                    {
+                        if (Cached->Object.Get() == Object && Cached->PackageGuid == Pkg->GetGuid() &&
+                            Cached->ComparisonSchema == Status.Record.ComparisonSchema &&
+                            Cached->ComparisonDigest == Status.Record.ComparisonDigest &&
+                            Cached->Diagnostic.Comparison == EP4OriginalComparison::Equal)
+                        {
+                            Compared = Cached->Diagnostic;
+                        }
+                    }
+                }
+                if (!Compared.IsSet())
+                {
+                    Compared = P4DiagnoseOriginalAsset(Object);
+                    if (CacheEligible && !Pkg->IsDirty() && Compared->Comparison == EP4OriginalComparison::Equal)
+                    {
+                        FP4CleanOriginalCacheEntry Entry;
+                        Entry.Object = Object;
+                        Entry.PackageGuid = Pkg->GetGuid();
+                        Entry.ComparisonSchema = Status.Record.ComparisonSchema;
+                        Entry.ComparisonDigest = Status.Record.ComparisonDigest;
+                        Entry.Diagnostic = Compared.GetValue();
+                        CleanOriginalCache->Add(Pkg->GetFName(), MoveTemp(Entry));
+                    }
+                }
+            }
             const FP4OriginalDiagnostic* ComparedPtr = Compared.IsSet() ? &Compared.GetValue() : nullptr;
             // An edited game asset that is the same as its import again (after an undo) is unchanged.
             const bool WholeReplacement = P4GameReplacementShips(Object, ComparedPtr);
+            if (WholeReplacement && CleanOriginalCache)
+                CleanOriginalCache->Remove(Object->GetOutermost()->GetFName());
             Replacement |= WholeReplacement;
             if (P4IsVerifiedStandIn(Object))
             {
@@ -313,9 +382,10 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
                 {
                     const EP4OriginalComparison Cmp = Compared->Comparison;
                     const bool Equal = Cmp == EP4OriginalComparison::Equal;
-                    // A held asset can stay dirty after an edit is undone (a skeleton's socket).
-                    const bool Dirty =
-                        Object->GetOutermost()->IsDirty() && !(Equal && P4Kadan::HasWholeGameAssetRoute(Object));
+                    // Any non-level game asset whose live content comparison already matches its import
+                    // baseline is unchanged even if the editor left its package dirty (e.g. an undone edit,
+                    // Lightmass/shader cache, Cascade preview, or asset-editor bookkeeping).
+                    const bool Dirty = Object->GetOutermost()->IsDirty() && !(Equal && !Level);
                     AllUnchanged &= !Dirty && Equal;
                     Changed |= Dirty || Cmp == EP4OriginalComparison::Different;
                     NotCompared |= Cmp == EP4OriginalComparison::NotCompared;

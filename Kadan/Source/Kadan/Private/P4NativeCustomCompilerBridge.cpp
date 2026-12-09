@@ -1,5 +1,6 @@
 #include "P4NativeCustomCompilerBridge.h"
 #include "P4GamePaths.h"
+#include "P4ModDescriptor.h"
 #include "P4SwitchShaderMapFreeze.h"
 #include "P4AuthoringRows.h"
 #include "P4OriginalRecord.h"
@@ -30,6 +31,10 @@ std::string Utf8(const FString& Text)
 {
     FTCHARToUTF8 Value(*Text);
     return std::string(Value.Get(), Value.Length());
+}
+bool AllowedCreatorMaterialPath(const FString& Package)
+{
+    return P4IsModContentPath(FString(), Package);
 }
 FString Wide(const std::string& Text)
 {
@@ -69,7 +74,7 @@ FGraphCapture CaptureGraph(UMaterial* Material, bool RequireCreatorOrigin = true
                 "A game material or its copied graph cannot be compiled as a material made from scratch.");
     }
     const EBlendMode Blend = Material->GetBlendMode();
-    if ((CheckCreatorOrigin && !P4IsModFolderPackage(Material->GetOutermost()->GetName())) ||
+    if ((CheckCreatorOrigin && !AllowedCreatorMaterialPath(Material->GetOutermost()->GetName())) ||
         Material->MaterialDomain != MD_Surface ||
         (Blend != BLEND_Translucent && Blend != BLEND_Opaque && Blend != BLEND_Masked) ||
         !(Material->GetShadingModels().HasShadingModel(MSM_Unlit) ||
@@ -243,8 +248,8 @@ std::string CreatorOriginIssue(UMaterial* Material)
         Original.State == EP4OriginalState::NeedsMigration || Original.State == EP4OriginalState::Unreadable ||
         Original.State == EP4OriginalState::UnsupportedRecord)
         return "A game material or its copied graph cannot be compiled as a material made from scratch.";
-    if (!P4IsModFolderPackage(Material->GetOutermost()->GetName()))
-        return "Save this material in the mod's own folder.";
+    if (!AllowedCreatorMaterialPath(Material->GetOutermost()->GetName()))
+        return "Save this material under Content (outside /Game/KadanPreview).";
     return std::string();
 }
 } //namespace

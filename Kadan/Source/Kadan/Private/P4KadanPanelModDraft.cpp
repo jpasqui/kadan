@@ -103,7 +103,7 @@ FP4KadanDraftSaveResult FKadanModsPage::SaveModIdentity()
     P4KadanRememberModId(GEditorPerProjectIni, ActiveMod->Id);
     ExportReceipt->Select(ActiveMod->Id);
     ExportDetails.Empty();
-    Host.Message = TEXT("Saved the mod's identity.");
+    Host.Message = TEXT("Mod saved.");
     // A new mod's own folder is made and shown, so its assets start in the right place.
     if (New && FApp::CanEverRender() && !FApp::IsUnattended())
         OpenContentFolder();
@@ -120,8 +120,7 @@ void FKadanModsPage::StartModDraft()
     SelectionFolder.Empty();
     RestoreModPicker();
     Host.NoticeError = false;
-    Host.Message =
-        TEXT("Name the mod and check its suggested ID, then save it. Keep the ID the same when you update the mod.");
+    Host.Message = TEXT("Enter a name and ID for the mod.");
 }
 
 void FKadanModsPage::ContinueModChange(const FString &Id, bool NewDraft)
@@ -141,7 +140,7 @@ void FKadanModsPage::ContinueModChange(const FString &Id, bool NewDraft)
         }
     }
     Host.Message =
-        TEXT("The selected mod is no longer available. Close and reopen Kadan to load the project's mods again.");
+        TEXT("The selected mod is no longer available. Close and reopen Kadan Mods to reload project mods.");
     Host.NoticeError = true;
 }
 

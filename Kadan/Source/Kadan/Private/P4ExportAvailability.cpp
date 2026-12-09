@@ -1,6 +1,8 @@
 // Whether and how each asset of a selection can be exported.
 
 #include "P4ExportInternal.h"
+#include "P4EnvParamTools.h"
+#include "Curves/CurveBase.h"
 #include "Engine/Texture2DArray.h"
 #include "Engine/TextureCube.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -253,6 +255,12 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
                 Result.Reason = TEXT("Compile your level script and fix its errors before saving the mod.");
                 return Result;
             }
+        const FString CaptureIssue = P4UnbakedReflectionCaptureIssue(World);
+        if (!CaptureIssue.IsEmpty())
+        {
+            Result.Reason = CaptureIssue;
+            return Result;
+        }
         Result.Route = EP4ExportAssetRoute::CreatorLevel;
         Result.Reason = StageLevel
             ? TEXT("Your Dandori stage's level ships whole. Its gameplay objects go into the level's placement list, as in the game's own stages.")
@@ -310,12 +318,16 @@ FP4ExportAvailability RouteOf(UObject* Asset, const FP4ModDescriptor& Mod, bool 
                 : TEXT("Your texture can be exported with this mod.");
         }
     }
-    // Saved as they are: a render target's pixels are made by the game when it loads it (cleared to its clear colour,
-    // as in the editor until something draws into it); a parameter collection holds its parameters' defaults.
-    else if (Asset->IsA<UTextureRenderTarget2D>() || Asset->IsA<UMaterialParameterCollection>())
+    // Saved as they are: render targets, material parameter collections, curves, and Pikmin 4 EnvParam DataAssets.
+    else if (Asset->IsA<UTextureRenderTarget2D>() || Asset->IsA<UMaterialParameterCollection>() ||
+             Asset->IsA<UCurveBase>() || P4IsEnvParamAsset(Asset))
     {
         Result.Route = EP4ExportAssetRoute::CreatorData;
-        Result.Reason = Asset->IsA<UMaterialParameterCollection>()
+        Result.Reason = P4IsEnvParamAsset(Asset)
+            ? TEXT("Custom environment DataAsset included in the mod.")
+            : Asset->IsA<UCurveBase>()
+            ? TEXT("Custom curve asset included in the mod.")
+            : Asset->IsA<UMaterialParameterCollection>()
             ? TEXT("Your material parameter collection can be exported with this mod.")
             : TEXT("Your render target can be exported with this mod. The game clears it to its clear colour.");
     }

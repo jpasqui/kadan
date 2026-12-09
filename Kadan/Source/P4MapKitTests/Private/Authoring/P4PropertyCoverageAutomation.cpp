@@ -295,8 +295,11 @@ bool FP4PropertyNextSetDraft::RunTest(const FString& Parameters)
     Pkg->SetDirtyFlag(false);
     const TArray<uint8> Before = Bytes(Object.Get());
     const EObjectFlags ObjectFlags = Object->GetFlags();
-    TestTrue(TEXT("Unsupported set projection explicitly refuses"),
-        UP4AuthoringTools::PropertyJson(Object.Get(), TEXT("ConcurrencySet")).IsEmpty());
+    // A set is read as an array of its elements. Writing one as text stays refused, below.
+    const FString Projection = UP4AuthoringTools::PropertyJson(Object.Get(), TEXT("ConcurrencySet"));
+    TestTrue(TEXT("A set is read as an array of its two elements"),
+        Projection.StartsWith(TEXT("[\"")) && Projection.EndsWith(TEXT("\"]")) &&
+            Projection.Contains(First->GetName()) && Projection.Contains(Second->GetName()));
     // ExportText is used only for a native import acceptance control. Oracle is
     // the direct populated TSet, never the plugin JSON or another parser.
     FString NativeText;

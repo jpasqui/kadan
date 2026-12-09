@@ -14,6 +14,7 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -83,7 +84,7 @@ void P4KadanUpgradeGuide(const TSharedRef<SWidget>& Parent)
 }
 
 TSharedRef<SWindow> P4KadanImportRepair(const TSharedRef<SWidget>& Parent, const FP4KadanImportPlan& Plan,
-                                        const TSet<FString>& Selected, TFunction<void()> Reimport)
+                                        const TSet<FString>& Selected, TFunction<void(bool OverwriteLocalEdits)> Reimport)
 {
     auto Packages = SNew(SVerticalBox);
     TArray<FString> Sorted = Selected.Array();
@@ -156,6 +157,7 @@ TSharedRef<SWindow> P4KadanImportRepair(const TSharedRef<SWidget>& Parent, const
                       .SupportsMaximize(false)
                       .SupportsMinimize(false);
     const TWeakPtr<SWindow> Weak = Window;
+    const TSharedRef<bool> OverwriteLocalEdits = MakeShared<bool>(false);
     Window->SetContent(
         SNew(SBorder)
             .BorderImage(FEditorStyle::GetBrush("ToolPanel.GroupBorder"))
@@ -163,8 +165,9 @@ TSharedRef<SWindow> P4KadanImportRepair(const TSharedRef<SWidget>& Parent, const
                 16)[SNew(SVerticalBox) +
                     SVerticalBox::Slot().AutoHeight()[Paragraph(TEXT("Kadan ") + Version())] +
                     SVerticalBox::Slot().AutoHeight().Padding(0, 8)[Paragraph(TEXT(
-                        "Save your edits before reimporting. Kadan rediscovers required content and uses "
-                        "the ordinary import checks to preserve creator changes or report refusals."))] +
+                        "Save your edits before reimporting. By default, Kadan preserves edited assets so "
+                        "updates do not overwrite your mod. Check the option below to reset selected non-level "
+                        "assets back to the stock game files."))] +
                     SVerticalBox::Slot().AutoHeight()[Paragraph(FString::Printf(
                         TEXT("This review contains %d selected package%s and %d known required reference%s. "
                              "%d "
@@ -179,19 +182,31 @@ TSharedRef<SWindow> P4KadanImportRepair(const TSharedRef<SWidget>& Parent, const
                         TEXT("Required references come from the current source review. Reimport may discover "
                              "more. Completed assets stay "
                              "available if you cancel. Read Last import notes before retrying."))] +
+                    SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
+                        [SNew(SCheckBox)
+                             .IsChecked_Lambda([OverwriteLocalEdits]()
+                                 { return *OverwriteLocalEdits ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                             .OnCheckStateChanged_Lambda(
+                                 [OverwriteLocalEdits](ECheckBoxState State)
+                                 { *OverwriteLocalEdits = (State == ECheckBoxState::Checked); })
+                             [SNew(STextBlock)
+                                  .AutoWrapText(true)
+                                  .Text(FText::FromString(TEXT(
+                                      "Overwrite local edits on selected assets (reset to stock game files)")))]] +
                     SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
                         [SNew(SHorizontalBox) +
                          SHorizontalBox::Slot()
                              .AutoWidth()
                              .Padding(0, 0, 8, 0)[Button(
                                  TEXT("Reimport"),
-                                 [Weak, Reimport]()
+                                 [Weak, Reimport, OverwriteLocalEdits]()
                                  {
+                                     const bool Overwrite = *OverwriteLocalEdits;
                                      if (const auto Dialog = Weak.Pin())
                                      {
                                          Dialog->RequestDestroyWindow();
                                      }
-                                     Reimport();
+                                     Reimport(Overwrite);
                                  })] +
                          SHorizontalBox::Slot()
                              .AutoWidth()[Button(
@@ -239,7 +254,7 @@ TArray<FString> P4KadanImportOutcomes(const FP4KadanImportResult& Result)
                                 : Result.Imported.Contains(Pair.Key) ? TEXT("Imported")
                                 : Valid                              ? TEXT("Retained")
                                                                      : TEXT("Refused");
-        Rows.Add(Outcome + TEXT(" · ") + Pair.Key + (Error.IsEmpty() ? FString() : TEXT("\n") + Error));
+        Rows.Add(Outcome + TEXT(": ") + Pair.Key + (Error.IsEmpty() ? FString() : TEXT("\n") + Error));
     }
     Rows.Sort();
     return Rows;

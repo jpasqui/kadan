@@ -10,12 +10,8 @@ class UTexture2D;
 class UWorld;
 struct FP4ModDescriptor;
 
-// A creator's new story cave. The creator builds a level for each floor, places a hole (GDownPortal) on each floor but
-// the last and an entrance (GMadoriRuins) in an area, and fills in this form. Export makes the cave's scenes, each
-// floor's placement counts and the cave's menu row, points each floor's holes at the next floor and the entrance at
-// the first, and declares the cave under "new_caves" in mod.json. This asset itself is never cooked.
-// docs/internals/game-levels.md says what the game's own caves hold.
-UCLASS(BlueprintType, meta = (DisplayName = "New cave"))
+UCLASS(BlueprintType, meta = (DisplayName = "New cave",
+    ToolTip = "Settings for a custom story cave (floors, portal keys, and cave screen info)."))
 class KADAN_API UP4NewCave : public UDataAsset
 {
     GENERATED_BODY()
@@ -26,13 +22,11 @@ public:
     UPROPERTY(EditAnywhere, Category = "Cave", meta = (ToolTip = "The cave's name, as the cave screen and the results show it."))
     FString DisplayName;
     UPROPERTY(EditAnywhere, Category = "Cave",
-        meta = (ToolTip = "The cave's floors from the top down, one to sixteen, each a level of this mod's own. Export points the holes on each floor but the last at the next floor."))
+        meta = (ToolTip = "The cave's floors from the top down, one to sixteen, each a level of this mod's own. Export points any unset GDownPortal on each floor (except the last) at the next floor."))
     TArray<TSoftObjectPtr<UWorld>> Floors;
     UPROPERTY(EditAnywhere, Category = "Cave",
-        meta = (ToolTip = "The entrance that leads into the cave: a GMadoriRuins you placed in an area's Objects sublevel. Export points it at the first floor. Leave it empty to set its PortalTrigger's To Level Name yourself."))
-    TSoftObjectPtr<AActor> Entrance;
-    UPROPERTY(EditAnywhere, Category = "Cave",
-        meta = (ToolTip = "The new area of this mod whose story record holds the cave's, up to seven caves each. Leave it empty to keep the cave's record in the Rescue Command Post, which no list shows."))
+        meta = (NoCreate = "true",
+            ToolTip = "Optional custom area (created via New Level) whose story record holds this cave (up to 7 caves per area). Leave empty to keep its record in the Rescue Command Post."))
     TSoftObjectPtr<UP4NewArea> Area;
 
     UPROPERTY(EditAnywhere, Category = "Cave screen",
@@ -81,7 +75,6 @@ struct KADAN_API FP4NewCavePlan
     // The cave screen's settings (core/cave_info.h): the types shown and found, one bit each, and darkness.
     uint32 Shown = 0, Found = 0;
     bool bDark = false;
-    FSoftObjectPath Entrance;
     FString Entry; // the cave's entry under "new_caves", JSON
 };
 

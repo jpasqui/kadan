@@ -1135,10 +1135,129 @@ FString P4WhyNotLitByABuildOfTheMods(const AActor* Actor)
 
 bool P4CookWholeOriginalLevel(UWorld* World, const FString& Base, FString& Error)
 {
-    if (!IsInGameThread() || !IsValid(World))
+    if (!IsInGameThread() || !IsValid(World) || !World->PersistentLevel)
     {
         Error = TEXT("A whole level is cooked from a loaded world on the editor thread.");
         return false;
+    }
+    // Restore values dropped by UE4's construction-script rerun at import (recorded as "-" in
+    // P4NativeLevelRunLines, such as ChildActor PointLinks on GString/GPullNekko) for this cook only,
+    // reverting every touched property afterwards so the editor world stays untouched.
+    struct FSavedProperty
+    {
+        TWeakObjectPtr<UObject> Target;
+        const FProperty* Property = nullptr;
+        int32 Place = 0;
+        TArray<uint8> Bytes;
+        ~FSavedProperty()
+        {
+            if (Property && Bytes.Num())
+            {
+                if (UObject* Obj = Target.Get())
+                    Property->CopySingleValue(Property->ContainerPtrToValuePtr<void>(Obj, Place), Bytes.GetData());
+                Property->DestroyValue(Bytes.GetData());
+            }
+        }
+    };
+    TArray<TUniquePtr<FSavedProperty>> Restored;
+    const FString Level = World->GetName() + TEXT(".") + World->PersistentLevel->GetName();
+    TArray<FString> RunLines;
+    if (World->GetOutermost()->GetMetaData()->HasValue(World, P4LevelContent::RunLinesKey) &&
+        P4LevelContent::Unpack(World->GetOutermost()->GetMetaData()->GetValue(World, P4LevelContent::RunLinesKey), RunLines))
+    {
+        const bool WasDirty = World->GetOutermost()->IsDirty();
+        TMap<FString, FString> ImportAdded;
+        for (const FString& Marked : RunLines)
+        {
+            if (!Marked.StartsWith(TEXT("+"), ESearchCase::CaseSensitive))
+                continue;
+            const FString Line = Marked.Mid(1);
+            const int32 Bar = Line.Find(TEXT(" | "), ESearchCase::CaseSensitive);
+            const int32 Is = Bar == INDEX_NONE
+                ? INDEX_NONE
+                : Line.Find(TEXT(" = "), ESearchCase::CaseSensitive, ESearchDir::FromStart, Bar);
+            if (Is != INDEX_NONE)
+                ImportAdded.Add(Line.Left(Is), Line.Mid(Is + 3));
+        }
+        for (const FString& Marked : RunLines)
+        {
+            if (!Marked.StartsWith(TEXT("-"), ESearchCase::CaseSensitive))
+                continue;
+            const FString Line = Marked.Mid(1);
+            const FString ActorName = P4LevelContent::OwnerOf(Line, Level);
+            if (ActorName.IsEmpty())
+                continue;
+            AActor* Owner = FindObject<AActor>(World->PersistentLevel, *ActorName);
+            if (!IsValid(Owner) || Owner->HasAnyFlags(RF_Transient))
+                continue;
+            const int32 Bar = Line.Find(TEXT(" | "), ESearchCase::CaseSensitive);
+            const int32 Is = Bar == INDEX_NONE
+                ? INDEX_NONE
+                : Line.Find(TEXT(" = "), ESearchCase::CaseSensitive, ESearchDir::FromStart, Bar);
+            const FString Path = Bar == INDEX_NONE ? FString() : Line.Left(Bar);
+            const FString ActorBase = Level + TEXT(".") + ActorName;
+            if (Is == INDEX_NONE || !Path.StartsWith(ActorBase, ESearchCase::CaseSensitive))
+                continue;
+            FString Key = Line.Mid(Bar + 3, Is - Bar - 3);
+            int32 Place = 0, Bracket = INDEX_NONE;
+            if (Key.FindChar(TEXT('['), Bracket))
+            {
+                Place = FCString::Atoi(*Key.Mid(Bracket + 1));
+                Key.LeftInline(Bracket);
+            }
+            UObject* Target = Owner;
+            FString Below = Path.Mid(ActorBase.Len());
+            Below.RemoveFromStart(TEXT("."), ESearchCase::CaseSensitive);
+            for (int32 Guard = 0; Target && !Below.IsEmpty() && Guard < 8; ++Guard)
+            {
+                const int32 Mark = Below.Find(TEXT(">child"), ESearchCase::CaseSensitive);
+                if (Mark == INDEX_NONE)
+                {
+                    Target = StaticFindObject(UObject::StaticClass(), Target, *Below);
+                    Below.Reset();
+                    break;
+                }
+                UChildActorComponent* Parent = Cast<UChildActorComponent>(
+                    StaticFindObject(UObject::StaticClass(), Target, *Below.Left(Mark)));
+                Target = Parent ? Parent->GetChildActor() : nullptr;
+                Below = Below.Mid(Mark + 6);
+                Below.RemoveFromStart(TEXT("."), ESearchCase::CaseSensitive);
+            }
+            const FProperty* Property = Target ? Target->GetClass()->FindPropertyByName(FName(*Key)) : nullptr;
+            P4LevelContent::FDecodedValue Value;
+            if (!Property || Place < 0 || Place >= Property->ArrayDim ||
+                !P4MapKit::ReadDecodedJson(std::string(TCHAR_TO_UTF8(*Line.Mid(Is + 3))), Value))
+                continue;
+            const FString KeyPath = Line.Left(Is);
+            auto Saved = MakeUnique<FSavedProperty>();
+            Saved->Target = Target;
+            Saved->Property = Property;
+            Saved->Place = Place;
+            Saved->Bytes.SetNumZeroed(Property->ElementSize);
+            Property->InitializeValue(Saved->Bytes.GetData());
+            Property->CopySingleValue(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Target, Place));
+            // Only restore the pre-rerun import value if the creator has not changed this property since import.
+            if (const FString* LeftByImport = ImportAdded.Find(KeyPath))
+            {
+                P4LevelContent::FDecodedValue Expected;
+                FString ExpectedProblem;
+                if (!P4MapKit::ReadDecodedJson(std::string(TCHAR_TO_UTF8(**LeftByImport)), Expected) ||
+                    !P4LevelContent::PutValue(Target, Property, Place, Expected, KeyPath, ExpectedProblem) ||
+                    !Property->Identical(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Target, Place)))
+                    continue;
+            }
+            else
+            {
+                const UObject* Archetype = Target->GetArchetype();
+                if (!Archetype ||
+                    !Property->Identical(Saved->Bytes.GetData(), Property->ContainerPtrToValuePtr<void>(Archetype, Place)))
+                    continue;
+            }
+            FString Problem;
+            if (P4LevelContent::PutValue(Target, Property, Place, Value, KeyPath, Problem))
+                Restored.Add(MoveTemp(Saved));
+        }
+        World->GetOutermost()->SetDirtyFlag(WasDirty);
     }
     P4LevelContent::FFile Out;
     return P4LevelContent::Cooked(World, true, Out, Error, Base);

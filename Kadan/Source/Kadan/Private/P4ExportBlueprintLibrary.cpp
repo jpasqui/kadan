@@ -9,7 +9,7 @@
 
 FString UP4AuthoringTools::NativeExportMod(const FString& ModId, const FString& Roots, const FString& MapPackage,
     const FString& GamePaks, const FString& OutputDirectory, const FString& WorkDirectory, const FString& Retoc,
-    const FString& Repak, const FString& GameFiles)
+    const FString& Repak, const FString& GameFiles, bool Native, bool WholeLevels)
 {
     FP4ExportModRequest Request;
     FP4ExportModResult Result;
@@ -22,6 +22,8 @@ FString UP4AuthoringTools::NativeExportMod(const FString& ModId, const FString& 
     Request.ExtractedGameDirectory = GameFiles;
     Request.Tools.Retoc = Retoc;
     Request.Tools.Repak = Repak;
+    Request.Native = Native;
+    Request.WholeLevels = WholeLevels;
     bool Published = false;
     if (P4ReadModDescriptor(Request.ProjectDirectory, ModId, Request.Mod, Error))
     {

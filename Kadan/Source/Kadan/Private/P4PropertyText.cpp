@@ -11,6 +11,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/TextProperty.h"
 #include "Components/SceneComponent.h"
+#include "GameFramework/Actor.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/Blueprint.h"
 #include "Engine/DataAsset.h"
@@ -301,6 +302,10 @@ bool ValidatePropertyText(
     if (auto Number = CastField<FNumericProperty>(Property))
         if (!Number->GetIntPropertyEnum())
             return StrictNumber(Number, S);
+    // A set can be read (JsonValue) but not written as text. Its text would go whole to the engine's importer, which
+    // makes none of the checks arrays and maps get here: number ranges, missing references, repeated elements.
+    if (CastField<FSetProperty>(Property))
+        return false;
     if (auto Array = CastField<FArrayProperty>(Property))
     {
         if (!TextParts(S, Parts))
@@ -713,14 +718,28 @@ bool ApplyPropertyText(UObject* Object, FName Name, const FString& Text, bool Ed
             Root->CopyCompleteValue(PreviousRoot->Value, Root->ContainerPtrToValuePtr<void>(Object));
             Transaction = MakeUnique<FScopedTransaction>(FText::FromString(TEXT("Edit property")));
         }
+        UActorComponent* Component = Cast<UActorComponent>(Object);
+        TWeakObjectPtr<AActor> HoldOwner(Component ? Component->GetOwner() : nullptr);
+        const FName ComponentName = Component ? Component->GetFName() : NAME_None;
+        const auto CurrentTarget = [&]() -> UObject*
+        {
+            if (IsValid(Object))
+                return Object;
+            if (AActor* Owner = HoldOwner.Get(); IsValid(Owner) && !ComponentName.IsNone())
+                if (UActorComponent* Rebuilt = FindObjectFast<UActorComponent>(Owner, ComponentName))
+                    if (IsValid(Rebuilt) && Rebuilt->GetClass() == HoldClass.Get())
+                        return Rebuilt;
+            return nullptr;
+        };
         const auto RestoreEditedRoot = [&]()
         {
             // Restoration covers this property's root, not arbitrary effects
             // callbacks have on unrelated objects/fields or destroyed types.
-            if (PreviousRoot && IsValid(Object) && Object->GetClass() == HoldClass.Get() &&
-                Object->GetClass()->FindPropertyByName(Root->GetFName()) == Root)
+            UObject* Target = CurrentTarget();
+            if (PreviousRoot && IsValid(Target) && Target->GetClass() == HoldClass.Get() &&
+                Target->GetClass()->FindPropertyByName(Root->GetFName()) == Root)
             {
-                Root->CopyCompleteValue(Root->ContainerPtrToValuePtr<void>(Object), PreviousRoot->Value);
+                Root->CopyCompleteValue(Root->ContainerPtrToValuePtr<void>(Target), PreviousRoot->Value);
                 Package->SetDirtyFlag(WasDirty);
             }
             if (Transaction)
@@ -750,13 +769,16 @@ bool ApplyPropertyText(UObject* Object, FName Name, const FString& Text, bool Ed
         Event.SetArrayIndexPerObject(ArrayIndices);
         FPropertyChangedChainEvent ChainEvent(Destination.Chain, Event);
         Object->PostEditChangeChainProperty(ChainEvent);
+        // PostEditChangeChainProperty on a Blueprint SCS component can rerun construction scripts,
+        // replacing the component instance with a freshly constructed one of the same name and class.
+        UObject* FinalTarget = CurrentTarget();
         if (Editable)
         {
             // Native post-edit callbacks may normalize values or remove an
             // invalid array slot. Success must describe the final exact edit.
             FResolvedEditProperty Final;
-            bool Exact = IsValid(Object) && Object->GetClass() == HoldClass.Get() &&
-                ResolveProperty(Object, Name, true, Final) && Final.Property == Property &&
+            bool Exact = IsValid(FinalTarget) && FinalTarget->GetClass() == HoldClass.Get() &&
+                ResolveProperty(FinalTarget, Name, true, Final) && Final.Property == Property &&
                 Final.Single == Destination.Single;
             if (Exact)
                 Exact = P4ZeroIdentityCompare(Property, Final.Value, Parsed, Final.Single) == EP4ZeroIdentity::Same;
@@ -766,7 +788,8 @@ bool ApplyPropertyText(UObject* Object, FName Name, const FString& Text, bool Ed
                 return false;
             }
         }
-        Object->MarkPackageDirty();
+        if (IsValid(FinalTarget))
+            FinalTarget->MarkPackageDirty();
     }
     return true;
 }

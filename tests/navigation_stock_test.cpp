@@ -54,8 +54,49 @@ int main()
     CHECK(Read.Tiles[0].PointLinks.back().Height == 50 && Read.Tiles[0].PointLinks.back().Polygon == Links);
     CHECK(EncodePayload(Read.Settings, Read.Tiles, Again, Error) && Again == Bytes);
     // One byte short is still refused.
+    std::vector<std::uint8_t> Oversize = Bytes;
     Bytes.pop_back();
     CHECK(!DecodePayload(Bytes, Read, Error));
+
+    // A navmesh whose NavMeshBoundsVolume produces MaxTiles > 65536 gets an actionable message.
+    const std::uint32_t TooMany = 83232;
+    for (unsigned I = 0; I < 4; ++I)
+        Oversize[36 + I] = std::uint8_t(TooMany >> (I * 8));
+    const std::vector<std::string> Names = {"None", "SupportedAreas", "ArrayProperty", "StructProperty",
+        "SupportedAreaData", "AreaClassName", "NameProperty", "AreaID", "IntProperty",
+        "NavArea_Default", "NavArea_Null"};
+    std::vector<std::uint8_t> Body;
+    const auto PushU32 = [&](std::uint32_t V) { for (unsigned I = 0; I < 4; ++I) Body.push_back(std::uint8_t(V >> (I * 8))); };
+    const auto PushName = [&](std::uint32_t Idx) { PushU32(Idx); PushU32(0); };
+    // Build Inner SupportedAreaData rows (2 rows: Default=63, Null=0)
+    std::vector<std::uint8_t> Rows;
+    const auto AddRow = [&](std::uint32_t AreaNameIdx, std::uint32_t AreaId) {
+        auto Append = [&](std::uint32_t V) { for (unsigned I = 0; I < 4; ++I) Rows.push_back(std::uint8_t(V >> (I * 8))); };
+        auto AppendName = [&](std::uint32_t Idx) { Append(Idx); Append(0); };
+        AppendName(5); AppendName(6); Append(8); Append(0); Rows.push_back(0); AppendName(AreaNameIdx);
+        AppendName(7); AppendName(8); Append(4); Append(0); Rows.push_back(0); Append(AreaId);
+        AppendName(0);
+    };
+    AddRow(9, 63);
+    AddRow(10, 0);
+    // Build ArrayProperty payload: Count(4) + Inner StructProperty envelope + Rows
+    std::vector<std::uint8_t> ArrPayload;
+    const auto ArrU32 = [&](std::uint32_t V) { for (unsigned I = 0; I < 4; ++I) ArrPayload.push_back(std::uint8_t(V >> (I * 8))); };
+    const auto ArrName = [&](std::uint32_t Idx) { ArrU32(Idx); ArrU32(0); };
+    ArrU32(2);
+    ArrName(1); ArrName(3); ArrU32(std::uint32_t(Rows.size())); ArrU32(0); ArrName(4);
+    for (int I = 0; I < 17; ++I) ArrPayload.push_back(0); // 16-byte struct guid + 1-byte has-guid
+    ArrPayload.insert(ArrPayload.end(), Rows.begin(), Rows.end());
+    // Outer SupportedAreas ArrayProperty envelope + None + Oversize tail
+    PushName(1); PushName(2); PushU32(std::uint32_t(ArrPayload.size())); PushU32(0); PushName(3); Body.push_back(0);
+    Body.insert(Body.end(), ArrPayload.begin(), ArrPayload.end());
+    PushName(0);
+    Body.insert(Body.end(), Oversize.begin(), Oversize.end());
+    StockActor Actor; Problem Prob;
+    CHECK(!ReadStockActor(Body, Names, 0, Body.size(), "RecastNavMesh-Pikmin", "/Script/Carrot4.RecastNavMeshPikmin", Actor, Prob));
+    CHECK(Prob.Code == "navigation-export-parameters");
+    CHECK(Prob.Message.find("NavMeshBoundsVolume") != std::string::npos);
+    CHECK(Prob.Message.find("83232") != std::string::npos);
     std::cout << "navigation stock ok\n";
     return 0;
 }

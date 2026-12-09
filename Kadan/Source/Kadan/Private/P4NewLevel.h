@@ -45,6 +45,9 @@ struct FP4NewLevelOptions
     bool AskToSave = true;
     // How many floors a new cave has, 1 to 16.
     int32 Floors = 2;
+    // Area play modes (applied to UP4NewArea when creating an Area or NightArea).
+    bool bExplore = true;
+    bool bOlimar = false;
     // Optional stock persistent map package (e.g. /Game/Carrot4/Maps/Main/Area/Area002/Area002_P) to copy
     // lighting, sky and theme settings from. Empty uses the kind's built-in default recipe.
     FString BaseLevel;
@@ -103,7 +106,11 @@ KADAN_API AActor* P4PlaceNavigationBounds(ULevel* Level, const FVector& Size);
 class FMenuBuilder;
 void P4NewLevelMenu(FMenuBuilder& Menu);
 
+class UP4NewCave;
+// Adds one new floor level (with sublevels) to an existing cave form, appending it to Cave->Floors and saving.
+KADAN_API bool P4AddFloorToCave(UP4NewCave* Cave, FP4NewLevelResult& Out, FString& Error);
+
 // The New level and Set up level dialogs for a kind, in windows that are not shown yet. The menu shows them modal.
 class SWindow;
-KADAN_API TSharedRef<SWindow> P4NewLevelWindow(EP4LevelKind Kind);
-KADAN_API TSharedRef<SWindow> P4SetUpLevelWindow(EP4LevelKind Kind);
+KADAN_API TSharedRef<SWindow> P4NewLevelWindow(EP4LevelKind Kind = EP4LevelKind::Area);
+KADAN_API TSharedRef<SWindow> P4SetUpLevelWindow(EP4LevelKind Kind = EP4LevelKind::Area);

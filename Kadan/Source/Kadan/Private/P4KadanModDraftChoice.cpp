@@ -67,7 +67,7 @@ TSharedRef<SWindow> P4KadanModDraftChoice(const TSharedRef<SWidget>& Parent, con
             [SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock)
                     .AutoWrapText(true)
-                    .Text(FText::FromString(TEXT("Save the mod's name and version before changing mods, or discard the draft to continue.")))]
+                    .Text(FText::FromString(TEXT("Save changes to this mod before switching, or discard?")))]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)[SNew(STextBlock)
                     .Text(FText::FromString(TEXT("Name")))]
                 + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock)

@@ -8,13 +8,13 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
-FString P4KadanFindEdenOutput(const FString& RoamingDirectory)
+namespace
+{
+FString FindQtEmulatorOutput(const FString& RoamingDirectory, const TCHAR* ProfileName)
 {
     if (RoamingDirectory.IsEmpty() || FPaths::IsRelative(RoamingDirectory))
-    {
         return FString();
-    }
-    const FString Profile = RoamingDirectory / TEXT("eden");
+    const FString Profile = RoamingDirectory / ProfileName;
     const FString TitleId = TEXT("0100B7C00933A000");
     TArray<FString> Candidates;
     FConfigFile Config;
@@ -27,9 +27,7 @@ FString P4KadanFindEdenOutput(const FString& RoamingDirectory)
         {
             LoadDirectory.TrimStartAndEndInline();
             if (!LoadDirectory.IsEmpty() && !FPaths::IsRelative(LoadDirectory))
-            {
                 Candidates.Add(LoadDirectory / TitleId);
-            }
         }
     }
     Candidates.Add(Profile / TEXT("load") / TitleId);
@@ -43,6 +41,58 @@ FString P4KadanFindEdenOutput(const FString& RoamingDirectory)
         }
     }
     return FString();
+}
+
+FString FindRyujinxOutput(const FString& RoamingDirectory)
+{
+    if (RoamingDirectory.IsEmpty() || FPaths::IsRelative(RoamingDirectory))
+        return FString();
+    const TArray<FString> Candidates = {
+        RoamingDirectory / TEXT("Ryujinx/mods/contents/0100B7C00933A000"),
+        RoamingDirectory / TEXT("Ryujinx/mods/contents/0100b7c00933a000"),
+    };
+    for (const FString& Candidate : Candidates)
+    {
+        if (IFileManager::Get().DirectoryExists(*Candidate))
+        {
+            FString Full = FPaths::ConvertRelativePathToFull(Candidate);
+            FPaths::NormalizeDirectoryName(Full);
+            return Full;
+        }
+    }
+    return FString();
+}
+} // namespace
+
+FString P4KadanFindEdenOutput(const FString& RoamingDirectory)
+{
+    return FindQtEmulatorOutput(RoamingDirectory, TEXT("eden"));
+}
+
+TArray<FP4KadanEmulatorOutput> P4KadanFindEmulatorOutputs(const FString& RoamingDirectory)
+{
+    TArray<FP4KadanEmulatorOutput> Out;
+    if (RoamingDirectory.IsEmpty() || FPaths::IsRelative(RoamingDirectory))
+        return Out;
+    TSet<FString> Seen;
+    const auto AddIfFound = [&](const TCHAR* Name, const FString& Dir)
+    {
+        if (Dir.IsEmpty())
+            return;
+        const FString Key = Dir.ToLower();
+        if (Seen.Contains(Key))
+            return;
+        Seen.Add(Key);
+        Out.Add({Name, Dir});
+    };
+    AddIfFound(TEXT("Lichii"), FindQtEmulatorOutput(RoamingDirectory, TEXT("lichii")));
+    AddIfFound(TEXT("Eden"), FindQtEmulatorOutput(RoamingDirectory, TEXT("eden")));
+    AddIfFound(TEXT("Ryujinx"), FindRyujinxOutput(RoamingDirectory));
+    AddIfFound(TEXT("Citron"), FindQtEmulatorOutput(RoamingDirectory, TEXT("citron")));
+    AddIfFound(TEXT("Suyu"), FindQtEmulatorOutput(RoamingDirectory, TEXT("suyu")));
+    AddIfFound(TEXT("Sudachi"), FindQtEmulatorOutput(RoamingDirectory, TEXT("sudachi")));
+    AddIfFound(TEXT("Yuzu"), FindQtEmulatorOutput(RoamingDirectory, TEXT("yuzu")));
+    return Out;
 }
 
 TSharedRef<SWidget> P4KadanEdenOutputSuggestion(const FString& Directory, TFunction<void()> Choose)

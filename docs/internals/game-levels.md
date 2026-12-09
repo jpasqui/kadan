@@ -28,8 +28,13 @@ Kadan's recipes and generated scenes follow these examples:
   hub stages under their cave area, and title battles under `CaveLVS/`.
 - **Preset Pikmin.** `DT_PresetPikmin` holds story nights and stage presets. Stage presets have camp
   -1 and no points.
-- **Sublevels.** Stock levels share Background, Demo, Effects, Foliage, GameArea, NPC, Objects,
-  Player, Sound, SoundOption and Teki. Title battles add `LVS_Objects` and `LVS_Demo`.
+- **Sublevels.** Stock levels stream `GameArea`, `Background`, `Foliage`, `Plants`, `Effects`,
+  `Player` and `SoundOption` as `LevelStreamingAlwaysLoaded`, and `Objects`, `Teki`, `NPC`, `Demo`
+  and `Sound` (plus `*_Day`, `*_Night`, `Hero_*`, `LVS_Objects`, `LVS_Demo`) as
+  `LevelStreamingDynamic` with `bShouldBeLoaded=false, bShouldBeVisible=false` (read from 1.1.1
+  `Area001_P`, `Cave000_F00_P`, `Cave003_F00_P`, and confirmed live on 1.1.1). New level follows
+  the same split: `Ground` and `Player` are `LevelStreamingAlwaysLoaded`; `Objects` and
+  `Objects_Night` are `LevelStreamingDynamic` (visible in the editor, not auto-loaded at runtime).
 - **Folders.** From the container listing: each level has a folder named for it, with `Sublevels`
   inside. Areas are under `Carrot4/Maps/Main/Area` (`Area003/Area003_P`), cave floors under their
   cave's folder (`Maps/Madori/Cave/Cave003/Cave003_F00`, which also holds `ActorPlacementInfo` and
@@ -42,11 +47,11 @@ Kadan's recipes and generated scenes follow these examples:
 | Level | Game rule | Environment | Start |
 | --- | --- | --- | --- |
 | `Area001_P` | `BP_CarrotGameRuleStory` with `bSuckWasurena` | `EP_Area001_Day` and `_Night` | `CameraClassOverride` is `BP_CarrotPlayerCamera_Dither` |
-| `Cave003_F00_P` (challenge) | `BP_CarrotGameRuleStoryCaveOtakaraCollect`: `StoryCaveOtakaraCollection`, 5:00, `Blocks`, `Bright` | `EP_Cave_Blocks_Bright` | `Poko2`; captain 10 units above the ship and camp |
-| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`; each captain 10 units above that team's Onion and camp |
-| `Cave033_F00_P` (cave floor) | `BP_CarrotGameRuleStory` with no timer, `Soil` | `EP_Cave_Soil_Bright`, no night | Captain, ship and `GPodCampCave01` share one spot |
+| `Cave003_F00_P` (challenge) | `BP_CarrotGameRuleStoryCaveOtakaraCollect`: `StoryCaveOtakaraCollection`, 5:00, `Blocks`, `Bright` | `EP_Cave_Blocks_Bright` | `Poko2`, `MaxUndilatedFrameTime = 0.03`; captain 10 units above the ship and camp |
+| `DDB_AI001_P`, `DDB_AI002_P` (battles) | `BP_CarrotGameRuleVsYYB`: `Blocks`, `Bright`; AI002 is 5 minutes | `EP_Cave_VS_Blocks_Bright` | `YYB2`, `bSplitScreen = True`, `VsPopParameterAsset` (`VPP_AI01` on AI001, `VPP_06` on AI002; all 6 stock battles set a `VPP_*` table for Bonus Finds/roulette), `MaxUndilatedFrameTime = 0.03`; each captain 10 units above that team's Onion and camp |
+| `Cave033_F00_P` (cave floor) | `BP_CarrotGameRuleStory` with no timer, `Soil` | `EP_Cave_Soil_Bright`, no night | `MaxUndilatedFrameTime = 0.03`; captain, ship and `GPodCampCave01` share one spot |
 
-Each captain is in the Player sublevel, and the ship, camps and Onions are in Objects.
+Each captain is in the Player sublevel, and the ship, camps and Onions are in Objects. Every stock persistent map (134/134 in 1.1.1) wires `BP_EnvController.CarrotSkySphere` to its `BP_CarrotSkySphere` actor, and every stock cave, challenge and battle (110/110) sets `MyWorldSettings.MaxUndilatedFrameTime = 0.03`.
 
 ## Areas
 
@@ -158,11 +163,13 @@ the glow source from its name and number.
   stock row changed the goal, but clearing the actor's table after loading was too late to tell.
 - **Stages name their own placement lists.** `Cave029_F00_P` names `APL_Cave029_F00_P`, whose
   lists hold its creatures, objects and NPC, one per sublevel. The ship, camps and Onions have rows;
-  the captains don't. The stock cooked levels also hold every listed object as a level actor, but on
-  2.0.0 `CaveSP003_F00` (which opened `Cave003_F00_P`) didn't load its Objects, Teki or NPC
-  sublevels: everything came from the lists, seen in the game. Kadan gives a stage one list for all
-  its objects and leaves them out of the cooked level, as for areas. The list of lists is named
-  after the level, as above.
+  the captains don't. The stock cooked `LevelStreamingDynamic` sublevels (`Objects`, `Teki`, `NPC`)
+  also keep every listed object as a level actor, and because they aren't auto-loaded at runtime
+  everything spawns once from the lists (confirmed on 1.1.1 and 2.0.0). Kadan keeps gameplay actors
+  in cooked `LevelStreamingDynamic` sublevels to match stock, and still strips any gameplay actor
+  placed in an `AlwaysLoaded` level (`_P`, `Ground`, or legacy `AlwaysLoaded` `Objects` sublevels)
+  from the cooked `.umap` so it doesn't spawn twice. The list of lists is named after the level, as
+  above.
 - **Battle camps are numbered.** In `DDB_AI001_P` and `DDB_AI002_P` (1.1.1 files), the camp under
   team A's Onion has `AreaBaseCamp.BaseCampId` 0 and team B's has 1. The camp class
   (`GOnyonCampBase`) gives 0, and the component's own default isn't 0. On 2.0.0, a Kadan battle

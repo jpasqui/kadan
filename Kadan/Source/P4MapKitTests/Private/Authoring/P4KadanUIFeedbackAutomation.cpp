@@ -15,13 +15,13 @@ bool FP4KadanImportFeedbackTest::RunTest(const FString&)
     Result.Warnings.Add(TEXT("The Blueprint remains the game's original reference."));
     FString Message = P4KadanImportCompletionMessage(Result);
     TestTrue(TEXT("The map is reported imported even when its Blueprint stays in the game"), Message.StartsWith(TEXT("Kadan imported 1 package.")));
-    TestTrue(TEXT("Kept references are explicitly uneditable here"), Message.Contains(TEXT("stay in the game and cannot be edited here")));
-    TestTrue(TEXT("Successful imports with reference notes stay successful"), Message.Contains(TEXT("import finished with notes")));
+    TestTrue(TEXT("Kept references are explicitly uneditable here"), Message.Contains(TEXT("base game assets (read-only)")));
+    TestTrue(TEXT("Successful imports with reference notes stay successful"), Message.EndsWith(TEXT(" Finished with notes (see Output Log).")));
     TestFalse(TEXT("An unimported original reference is not counted as an imported asset"), Message.Contains(TEXT("imported asset")));
     TestFalse(TEXT("The UI never claims dependent maps were left out"), Message.Contains(TEXT("left out")));
     Result.KeptAsTheGames.Add(TEXT("/Game/Actors/UnsupportedBlueprint.UnsupportedBlueprint"));
     TestTrue(TEXT("One asset named by package and by object path counts once"),
-        P4KadanImportCompletionMessage(Result).Contains(TEXT(" 1 reference uses the game's original assets.")));
+        P4KadanImportCompletionMessage(Result).Contains(TEXT(" 1 reference uses base game assets (read-only).")));
     TestEqual(TEXT("An object path names the same package as its package path"),
         P4KadanNotePackage(TEXT("/Game/Actors/UnsupportedBlueprint.UnsupportedBlueprint")), FString(TEXT("/Game/Actors/UnsupportedBlueprint")));
 
@@ -31,7 +31,7 @@ bool FP4KadanImportFeedbackTest::RunTest(const FString&)
     TestTrue(TEXT("Imported reference-only content is counted separately"), Message.Contains(TEXT("1 imported asset is reference-only")));
     Result.Cancelled = true;
     TestTrue(TEXT("Cancellation takes precedence over otherwise successful partial work"),
-        P4KadanImportCompletionMessage(Result).StartsWith(TEXT("The import was canceled. Completed assets are kept. Click Import to continue.")));
+        P4KadanImportCompletionMessage(Result).StartsWith(TEXT("Import canceled. Completed assets were kept.")));
     Result = FP4KadanImportResult();
     Result.Problems.Add(TEXT("Source file could not be read."));
     TestTrue(TEXT("Fatal failure never claims an import succeeded"), P4KadanImportCompletionMessage(Result).StartsWith(TEXT("No new packages were imported.")));

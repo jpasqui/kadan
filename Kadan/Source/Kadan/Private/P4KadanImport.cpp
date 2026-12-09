@@ -1,14 +1,23 @@
 // One run of an import plan (P4KadanRunImport): the order of its steps.
 
 #include "P4KadanImportInternal.h"
+#include "P4BlueprintResetScope.h"
 #include "P4GameBuild.h"
+#include "P4GamePaths.h"
 #include "P4ExportContainer.h"
 #include "P4ExportProgress.h"
+#include "P4KadanPathDefaults.h"
+#include "P4KadanSettings.h"
+#include "P4KadanSourceCatalog.h"
+#include "Engine/Blueprint.h"
+#include "Interfaces/IPluginManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "MaterialShared.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/ScopeExit.h"
+#include "Subsystems/AssetEditorSubsystem.h"
+#include "UObject/MetaData.h"
 #include "UObject/UObjectGlobals.h"
 
 using namespace P4KadanImport;
@@ -104,6 +113,8 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
             }
             else
             {
+                if (Progress)
+                    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Updating materials for viewport...")));
                 FMaterialUpdateContext UpdateContext;
                 for (const TWeakObjectPtr<UMaterialInterface>& Weak : DeferredMaterials)
                 {
@@ -124,6 +135,13 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     Result->SetBoolField(TEXT("allow_game_backed_levels"), Settings.AllowGameBackedLevels);
     IFileManager::Get().MakeDirectory(*Folder, true);
     RunStarted = FPlatformTime::Seconds();
+    for (TObjectIterator<UPackage> It; It; ++It)
+    {
+        PackagesBeforeRun.Add(FObjectKey(*It));
+        if (It->IsDirty())
+            DirtyBeforeRun.Add(FObjectKey(*It));
+    }
+    CapturedDirtyBeforeRun = true;
     if (!IsInGameThread() || !GEditor)
         Problems.Add(MakeShared<FJsonValueString>(TEXT("Import must run in the editor on its main thread.")));
     const FString Unsupported = P4GameBuildUnsupported(Settings.GamePaks);
@@ -137,8 +155,6 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     Checkpoint();
     if (ReportWriteFailed)
         return Finish();
-    for (TObjectIterator<UPackage> It; It; ++It)
-        PackagesBeforeRun.Add(FObjectKey(*It));
     SetUpMaterialRecovery();
     if (!CheckRequestedSources())
         return Finish();
@@ -151,9 +167,13 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
     KeepNamedReady = true;
     CountProgress();
     ImportAssets();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Scanning imported assets...")));
     ScanSeededAssets();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Importing remaining dependencies...")));
     ImportRemainingDeclaredDependencies();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Checking imported levels...")));
     ReimportLevelsChangedWhenOpened();
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Verifying imported classes...")));
     ProveStrictClassDefaults();
     if (FP4MaterialRecovery* Recovery = ActiveMaterialRecovery())
     {
@@ -161,6 +181,7 @@ FP4KadanImportResult FP4KadanImportRun::Execute()
         if (!Preview.IsEmpty())
             Warnings.AddUnique(Preview);
     }
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Finalizing import...")));
     return Finish();
 }
 
@@ -259,7 +280,7 @@ bool FP4KadanImportRun::CheckRequestedSources()
 
 void FP4KadanImportRun::StartProgress()
 {
-    Progress = MakeUnique<FScopedSlowTask>(1.f, FText::FromString(TEXT("Reading and converting the game's files")));
+    Progress = MakeUnique<FScopedSlowTask>(100.f, FText::FromString(TEXT("Preparing game files...")));
     if (!IsRunningCommandlet())
         Progress->MakeDialog(true);
 }
@@ -282,15 +303,21 @@ bool FP4KadanImportRun::ReadGameFiles()
         Cancelled |= Progress->ShouldCancel();
         return Cancelled;
     };
-    return BringInSelected() && !Stopped() && BringInKeptDependencies() && !Stopped() &&
-        DiscoverTableClassDeclarations() && !Stopped();
+    Progress->EnterProgressFrame(10.f, FText::FromString(TEXT("Reading selected game files...")));
+    if (!BringInSelected() || Stopped())
+        return false;
+    Progress->EnterProgressFrame(10.f, FText::FromString(TEXT("Reading required dependencies...")));
+    if (!BringInKeptDependencies() || Stopped())
+        return false;
+    Progress->EnterProgressFrame(5.f, FText::FromString(TEXT("Inspecting data tables...")));
+    return DiscoverTableClassDeclarations() && !Stopped();
 }
 
-// From here each package of the import is one step of the progress window.
+// From here each package of the import is one step of the progress window, plus a fixed tail for post-import steps.
 void FP4KadanImportRun::CountProgress()
 {
-    Progress->TotalAmountOfWork = FMath::Max(1, AssetsToImport.Num());
-    Progress->DefaultMessage = FText::FromString(TEXT("Importing selected game content"));
+    Progress->TotalAmountOfWork = Progress->CompletedWork + float(FMath::Max(1, AssetsToImport.Num())) + 7.f;
+    Progress->DefaultMessage = FText::FromString(TEXT("Importing game content"));
     MaterialShouldCancel = [this]()
     {
         return MaterialCancelPoll.ShouldCancel(
@@ -300,19 +327,42 @@ void FP4KadanImportRun::CountProgress()
 
 void FP4KadanImportRun::ImportAssets()
 {
+    Progress->EnterProgressFrame(1.f, FText::FromString(TEXT("Preparing material families...")));
     PrestageMaterialFamilies(AssetsToImport);
+    int32 BlueprintBatchWeight = 0;
     for (const auto& Asset : AssetsToImport)
+        if (BlueprintKind(Asset->Kind) && !DeclarationDeferred.Contains(FName(*Asset->Package)) &&
+            !(Resume && ExistingOrFromLibrary(Asset->Package)))
+            ++BlueprintBatchWeight;
+    const int32 TotalAssets = AssetsToImport.Num();
+    for (int32 Index = 0; Index < TotalAssets; ++Index)
     {
-        Progress->EnterProgressFrame(1.f, FText::FromString(Asset->Package));
+        const auto& Asset = AssetsToImport[Index];
+        if (BlueprintKind(Asset->Kind) && BlueprintsRun)
+            continue;
         if (Progress->ShouldCancel())
         {
             Cancelled = true;
             break;
         }
-        if (BlueprintKind(Asset->Kind) && BlueprintsRun)
-            continue;
         if (DeclarationDeferred.Contains(FName(*Asset->Package)))
+        {
+            Progress->EnterProgressFrame(1.f);
             continue;
+        }
+        const bool WillRunBlueprintBatch =
+            BlueprintKind(Asset->Kind) && !(Resume && ExistingOrFromLibrary(Asset->Package));
+        if (WillRunBlueprintBatch)
+        {
+            const float Weight = float(FMath::Max(1, BlueprintBatchWeight));
+            Progress->EnterProgressFrame(Weight, FText::FromString(TEXT("Importing Blueprints...")));
+        }
+        else
+        {
+            const FString ShortName = FPackageName::GetShortName(Asset->Package);
+            Progress->EnterProgressFrame(1.f,
+                FText::FromString(FString::Printf(TEXT("Importing %s (%d / %d)"), *ShortName, Index + 1, TotalAssets)));
+        }
         ReleaseFinishedAssets();
         WaitForMemory();
         // Saved assets stay in the project, so the next run picks up from here once there is room.
@@ -462,4 +512,233 @@ FP4KadanImportResult P4KadanRunImport(
 {
     FP4KadanImportRun Run(Settings, Plan, Resume);
     return Run.Execute();
+}
+
+bool P4KadanLoadConfiguredImportSettings(FP4KadanImportSettings& Out, FString& Error)
+{
+    Out = FP4KadanImportSettings();
+    Error.Reset();
+    FString GameFolder, GamePaks, Retoc, Repak, ExportFolder, GameLocation, ShaderArchive;
+    bool UseExtractedPackages = false;
+    P4KadanSettings::Read(P4KadanSettings::GameFolder, GameFolder);
+    P4KadanSettings::Read(P4KadanSettings::GamePaks, GamePaks);
+    P4KadanSettings::Read(P4KadanSettings::Retoc, Retoc);
+    P4KadanSettings::Read(P4KadanSettings::Repak, Repak);
+    P4KadanSettings::Read(P4KadanSettings::ExportFolder, ExportFolder);
+    P4KadanSettings::Read(P4KadanSettings::GameLocation, GameLocation);
+    P4KadanSettings::Read(P4KadanSettings::ShaderArchive, ShaderArchive);
+    P4KadanSettings::Read(P4KadanSettings::UseExtractedPackages, UseExtractedPackages);
+
+    FP4KadanPathDefaults Current;
+    Current.GameFolder = GameFolder;
+    Current.GamePaks = GamePaks;
+    Current.Retoc = Retoc;
+    Current.Repak = Repak;
+    Current.ExportFolder = ExportFolder;
+    const auto Plugin = IPluginManager::Get().FindPlugin(TEXT("Kadan"));
+    const auto Defaults = P4KadanDiscoverPaths(Current, Plugin ? Plugin->GetBaseDir() : FString(), FPaths::ProjectDir(),
+        FPaths::ProjectSavedDir(), FPlatformMisc::GetEnvironmentVariable(TEXT("PATH")));
+
+    Out.Retoc = Defaults.Retoc;
+    Out.Repak = Defaults.Repak;
+    Out.ShaderArchive = ShaderArchive;
+    Out.AllowGameBackedLevels = true;
+    if (UseExtractedPackages)
+    {
+        Out.GameFolder = Defaults.GameFolder;
+        Out.GamePaks = Defaults.GamePaks;
+        if (Out.GameFolder.IsEmpty())
+        {
+            Error = TEXT("Set your extracted Pikmin 4 folder in Kadan Import before resetting an asset.");
+            return false;
+        }
+        return true;
+    }
+
+    const FString RawLocation = !GameLocation.IsEmpty() ? GameLocation : Defaults.GamePaks;
+    if (RawLocation.IsEmpty())
+    {
+        Error = TEXT("Set your Pikmin 4 game files folder in Kadan Import before resetting an asset.");
+        return false;
+    }
+    FString NormalizedPaks;
+    if (!P4KadanNormalizeGamePaks(RawLocation, NormalizedPaks, Error))
+        return false;
+    if (Out.Retoc.IsEmpty())
+    {
+        Error = TEXT("retoc.exe is missing. Check your Kadan installation before resetting an asset.");
+        return false;
+    }
+    Out.GamePaks = NormalizedPaks;
+    Out.GameFolder = P4KadanCatalogGameFolder();
+    return true;
+}
+
+FP4KadanImportResult P4KadanRunImportResettingPackages(
+    const FP4KadanImportSettings& Settings, const FP4KadanImportPlan& Plan, const TSet<FString>& Packages)
+{
+    TSet<FName> RequestedNames;
+    for (const FString& Candidate : Packages)
+        RequestedNames.Add(FName(*Candidate));
+    TSet<FName> CanonicalTargets;
+    TArray<FString> TargetStrings;
+    for (const auto& Asset : Plan.Assets)
+    {
+        if (!Asset.IsValid() || Asset->Kind == TEXT("World"))
+            continue;
+        const FName AssetName(*Asset->Package);
+        if (RequestedNames.Contains(AssetName) && !CanonicalTargets.Contains(AssetName))
+        {
+            CanonicalTargets.Add(AssetName);
+            TargetStrings.Add(Asset->Package);
+        }
+    }
+
+    struct FBlueprintBackup
+    {
+        TWeakObjectPtr<UBlueprint> Blueprint;
+        TWeakObjectPtr<UPackage> Package;
+        FString PackageName;
+        bool WasDirty = false;
+        bool HadEditedTag = false;
+        FString SavedEditedTag;
+    };
+    TArray<FBlueprintBackup> BlueprintBackups;
+    TArray<TUniquePtr<FP4KadanForceResetPackageScope>> ForceScopes;
+    TArray<TUniquePtr<FP4BlueprintFullResetScope>> BlueprintScopes;
+    UAssetEditorSubsystem* Editors = GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
+
+    for (const FString& Target : TargetStrings)
+    {
+        UObject* Existing = FindObject<UObject>(nullptr, *P4ObjectPathOf(Target));
+        if (!Existing && FPackageName::DoesPackageExist(Target))
+            Existing = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Target), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (Existing && Existing->IsA<UWorld>())
+            continue;
+        if (Existing && Editors)
+            Editors->CloseAllEditorsForAsset(Existing);
+        if (UBlueprint* ExistingBlueprint = Cast<UBlueprint>(Existing))
+        {
+            if (UPackage* BpPkg = ExistingBlueprint->GetOutermost())
+            {
+                FBlueprintBackup Backup;
+                Backup.Blueprint = ExistingBlueprint;
+                Backup.Package = BpPkg;
+                Backup.PackageName = Target;
+                Backup.WasDirty = BpPkg->IsDirty();
+                if (UMetaData* Meta = BpPkg->GetMetaData())
+                {
+                    Backup.HadEditedTag = Meta->HasValue(ExistingBlueprint, TEXT("P4KadanEditedGameBlueprint"));
+                    if (Backup.HadEditedTag)
+                    {
+                        Backup.SavedEditedTag = Meta->GetValue(ExistingBlueprint, TEXT("P4KadanEditedGameBlueprint"));
+                        Meta->RemoveValue(ExistingBlueprint, TEXT("P4KadanEditedGameBlueprint"));
+                    }
+                }
+                BpPkg->SetDirtyFlag(false);
+                BlueprintBackups.Add(MoveTemp(Backup));
+            }
+        }
+        ForceScopes.Add(MakeUnique<FP4KadanForceResetPackageScope>(Target));
+        BlueprintScopes.Add(MakeUnique<FP4BlueprintFullResetScope>(Target));
+    }
+
+    const FP4KadanImportResult Imported = P4KadanRunImport(Settings, Plan, false);
+
+    // Restore edited metadata/dirty state for any Blueprint that failed to reset.
+    for (const FBlueprintBackup& Backup : BlueprintBackups)
+    {
+        const bool Succeeded =
+            Imported.Imported.Contains(Backup.PackageName) && !Imported.NotImported.Contains(Backup.PackageName);
+        if (!Succeeded && Backup.Blueprint.IsValid() && Backup.Package.IsValid())
+        {
+            if (Backup.HadEditedTag)
+            {
+                if (UMetaData* Meta = Backup.Package->GetMetaData())
+                    Meta->SetValue(Backup.Blueprint.Get(), TEXT("P4KadanEditedGameBlueprint"), *Backup.SavedEditedTag);
+            }
+            Backup.Package->SetDirtyFlag(Backup.WasDirty);
+        }
+    }
+    return Imported;
+}
+
+bool P4KadanResetGameAssets(const FP4KadanImportSettings& Settings, const TArray<FString>& Packages, FString& Error)
+{
+    Error.Reset();
+    if (!IsInGameThread() || !GEditor)
+    {
+        Error = TEXT("Reset to game must run on the editor main thread.");
+        return false;
+    }
+    if (!Packages.Num())
+    {
+        Error = TEXT("Choose at least one game package to reset.");
+        return false;
+    }
+    TSet<FString> Roots;
+    for (const FString& Package : Packages)
+    {
+        if (!P4IsContentPackage(Package) || P4IsModFolderPackage(Package))
+        {
+            Error = TEXT("Only stock game packages can be reset to the game asset.");
+            return false;
+        }
+        UObject* Existing = FindObject<UObject>(nullptr, *P4ObjectPathOf(Package));
+        if (!Existing && FPackageName::DoesPackageExist(Package))
+            Existing = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (Existing && Existing->IsA<UWorld>())
+        {
+            Error = TEXT("Reset to game does not support levels. Reimport the map from Kadan Import instead.");
+            return false;
+        }
+        Roots.Add(Package);
+    }
+
+    const FP4KadanImportPlan Plan = P4KadanPlanImport(Settings, Roots, false);
+    if (Plan.Problems.Num())
+    {
+        Error = FString::Join(Plan.Problems, TEXT("\n"));
+        return false;
+    }
+    TArray<FString> CanonicalTargets;
+    for (const FString& Package : Roots)
+    {
+        const TSharedPtr<FP4KadanSourceAsset>* TargetAsset = Plan.Assets.FindByPredicate(
+            [&](const TSharedPtr<FP4KadanSourceAsset>& Asset)
+            { return Asset.IsValid() && FName(*Asset->Package) == FName(*Package); });
+        if (!TargetAsset || !TargetAsset->IsValid())
+        {
+            Error = Package + TEXT(" was not found in your Pikmin 4 game files.");
+            return false;
+        }
+        if ((*TargetAsset)->Kind == TEXT("World"))
+        {
+            Error = TEXT("Reset to game does not support levels. Reimport the map from Kadan Import instead.");
+            return false;
+        }
+        CanonicalTargets.Add((*TargetAsset)->Package);
+    }
+
+    const FP4KadanImportResult Imported = P4KadanRunImportResettingPackages(Settings, Plan, Roots);
+    bool AllImported = Imported.Ok;
+    for (const FString& Target : CanonicalTargets)
+        if (!Imported.Imported.Contains(Target) || Imported.NotImported.Contains(Target))
+            AllImported = false;
+    if (!AllImported)
+    {
+        if (Imported.Problems.Num())
+            Error = FString::Join(Imported.Problems, TEXT("\n"));
+        else if (Imported.Warnings.Num())
+            Error = FString::Join(Imported.Warnings, TEXT("\n"));
+        else
+            Error = TEXT("Could not reset the selected game assets from the game files.");
+        return false;
+    }
+    return true;
+}
+
+bool P4KadanResetGameAsset(const FP4KadanImportSettings& Settings, const FString& Package, FString& Error)
+{
+    return P4KadanResetGameAssets(Settings, {Package}, Error);
 }

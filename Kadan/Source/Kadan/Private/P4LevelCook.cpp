@@ -8,6 +8,7 @@
 #include "P4MapKitCore/export_package.h"
 #include "P4MapKitCore/cooked_name_sort.h"
 #include "P4OriginalNavigationMesh.h"
+#include "Components/PrimitiveComponent.h"
 #include "GenericPlatform/GenericPlatformFile.h"
 #include "HAL/PlatformFilemanager.h"
 #include "Misc/ScopeRWLock.h"
@@ -130,6 +131,7 @@ class FMemoryCookPlatformFile final : public IPlatformFile
 {
 public:
     IPlatformFile* Lower = nullptr;
+    TAtomic<int32> ActiveCount{0};
     FString Root;
     FString RootNoSlash;
     mutable FRWLock Lock;
@@ -153,14 +155,15 @@ public:
 
     bool Owns(const TCHAR* Filename, FString& OutKey) const
     {
-        if (!Filename || !*Filename)
+        if (ActiveCount.Load() <= 0 || !Filename || !*Filename)
             return false;
         // Fast reject: avoid full path normalization for unrelated paths.
         if (FCString::Stristr(Filename, TEXT("LevelCompareMem")) == nullptr)
             return false;
         const FString Full = NormalizePath(Filename);
-        if (!Full.StartsWith(Root, ESearchCase::IgnoreCase) &&
-            !Full.Equals(RootNoSlash, ESearchCase::IgnoreCase))
+        FReadScopeLock Read(Lock);
+        if (Root.IsEmpty() || (!Full.StartsWith(Root, ESearchCase::IgnoreCase) &&
+            !Full.Equals(RootNoSlash, ESearchCase::IgnoreCase)))
             return false;
         OutKey = Full.ToLower();
         return true;
@@ -461,52 +464,62 @@ public:
     }
 };
 
-// Installs FMemoryCookPlatformFile for the duration of one comparison cook and restores
-// the previous platform file layer when the cook finishes, releasing all in-memory files.
+// Activates a process-lifetime FMemoryCookPlatformFile for the duration of one comparison cook.
+// The IPlatformFile wrapper is installed once and never unlinked or destroyed while background
+// engine threads may still hold a pointer to it from FPlatformFileManager::GetPlatformFile().
 class FScopedMemoryCookPlatformFile final
 {
 public:
     FScopedMemoryCookPlatformFile()
+        : Fs(AcquireShared())
     {
-        Fs.Root = FMemoryCookPlatformFile::NormalizePath(
+        FString NormalizedRoot = FMemoryCookPlatformFile::NormalizePath(
             *(FPaths::ProjectSavedDir() / TEXT("P4MapKit/LevelCompareMem")));
-        while (Fs.Root.EndsWith(TEXT("/")))
-            Fs.Root.LeftChopInline(1, false);
-        Fs.RootNoSlash = Fs.Root;
-        Fs.Root += TEXT("/");
-        IPlatformFile& Current = FPlatformFileManager::Get().GetPlatformFile();
-        Fs.Initialize(&Current, TEXT(""));
-        FPlatformFileManager::Get().SetPlatformFile(Fs);
+        while (NormalizedRoot.EndsWith(TEXT("/")))
+            NormalizedRoot.LeftChopInline(1, false);
+        {
+            FWriteScopeLock Write(Fs.Lock);
+            Fs.RootNoSlash = NormalizedRoot;
+            Fs.Root = NormalizedRoot + TEXT("/");
+            CachedRoot = Fs.Root;
+        }
+        ++Fs.ActiveCount;
     }
 
     ~FScopedMemoryCookPlatformFile()
     {
-        IPlatformFile& Top = FPlatformFileManager::Get().GetPlatformFile();
-        if (&Top == &Fs)
+        if (--Fs.ActiveCount <= 0)
         {
-            FPlatformFileManager::Get().SetPlatformFile(*Fs.GetLowerLevel());
-        }
-        else
-        {
-            for (IPlatformFile* Cursor = &Top; Cursor; Cursor = Cursor->GetLowerLevel())
-            {
-                if (Cursor->GetLowerLevel() == &Fs)
-                {
-                    Cursor->SetLowerLevel(Fs.GetLowerLevel());
-                    break;
-                }
-            }
+            FWriteScopeLock Write(Fs.Lock);
+            Fs.Files.Empty();
+            Fs.Directories.Empty();
         }
     }
 
     FScopedMemoryCookPlatformFile(const FScopedMemoryCookPlatformFile&) = delete;
     FScopedMemoryCookPlatformFile& operator=(const FScopedMemoryCookPlatformFile&) = delete;
 
-    const FString& Root() const { return Fs.Root; }
+    const FString& Root() const { return CachedRoot; }
     bool TakeBytes(const FString& Filename, TArray<uint8>& Out) { return Fs.TakeBytes(Filename, Out); }
 
 private:
-    FMemoryCookPlatformFile Fs;
+    static FMemoryCookPlatformFile& AcquireShared()
+    {
+        // Intentionally leaked process-lifetime singleton so background threads calling
+        // FPlatformFileManager::GetPlatformFile() never race with wrapper destruction.
+        static FMemoryCookPlatformFile* Shared = []()
+        {
+            auto* Instance = new FMemoryCookPlatformFile();
+            IPlatformFile& Current = FPlatformFileManager::Get().GetPlatformFile();
+            Instance->Initialize(&Current, TEXT(""));
+            FPlatformFileManager::Get().SetPlatformFile(*Instance);
+            return Instance;
+        }();
+        return *Shared;
+    }
+
+    FMemoryCookPlatformFile& Fs;
+    FString CachedRoot;
 };
 } //namespace
 struct FIntrinsicCookSlots
@@ -758,21 +771,120 @@ bool Cooked(UObject* World, bool Map, FFile& Out, FString& Error, const FString&
             if (NoScene)
                 SavedWorld->SetPhysicsScene(nullptr);
         };
+        // Preserve exact stock CachedMaxDrawDistance values recorded at import (P4NativeLevelRunLines) and
+        // prevent UEditorEngine::OnPreSaveWorld's UpdateCullDistanceVolumes() from wiping them on standalone
+        // sublevels or leaking open persistent-world CullDistanceVolume values into streaming sublevels.
+        TMap<FString, float> StockCullDistances;
+        if (SavedWorld && SavedLevel && Package->GetMetaData()->HasValue(SavedWorld, RunLinesKey))
+        {
+            TArray<FString> RunLines;
+            if (Unpack(Package->GetMetaData()->GetValue(SavedWorld, RunLinesKey), RunLines))
+            {
+                const FString Marker = TEXT(" | cachedmaxdrawdistance = ");
+                for (const FString& Marked : RunLines)
+                {
+                    if (!Marked.StartsWith(TEXT("g"), ESearchCase::CaseSensitive))
+                        continue;
+                    const FString Line = Marked.Mid(1);
+                    const int32 Pos = Line.Find(Marker, ESearchCase::CaseSensitive);
+                    if (Pos == INDEX_NONE)
+                        continue;
+                    const FString ObjPath = Line.Left(Pos).ToLower();
+                    const float Value = FCString::Atof(*Line.Mid(Pos + Marker.Len()));
+                    if (FMath::IsFinite(Value))
+                        StockCullDistances.Add(ObjPath, Value);
+                }
+            }
+        }
+        const bool bOpenSublevel =
+            SavedWorld && SavedLevel && SavedLevel->OwningWorld && SavedLevel->OwningWorld != SavedWorld;
+        TArray<TPair<TWeakObjectPtr<UPrimitiveComponent>, float>> SavedCullDistances;
+        TArray<TPair<TWeakObjectPtr<UPrimitiveComponent>, float>> DesiredCullDistances;
+        if (SavedWorld && SavedLevel && (bOpenSublevel || StockCullDistances.Num() > 0))
+        {
+            const FString LevelPrefix = (SavedWorld->GetName() + TEXT(".") + SavedLevel->GetName() + TEXT(".")).ToLower();
+            for (AActor* Actor : SavedLevel->Actors)
+            {
+                if (!IsValid(Actor))
+                    continue;
+                const FString ActorPrefix = LevelPrefix + Actor->GetName().ToLower() + TEXT(".");
+                for (UActorComponent* Component : Actor->GetComponents())
+                {
+                    UPrimitiveComponent* Prim = Cast<UPrimitiveComponent>(Component);
+                    if (!Prim || Prim->Mobility != EComponentMobility::Static || !Prim->bAllowCullDistanceVolume ||
+                        !Prim->IsVisible() || Prim->IsTemplate())
+                        continue;
+                    const float* StockVal =
+                        (Prim->LDMaxDrawDistance == 0.f && !Prim->bNeverDistanceCull)
+                        ? StockCullDistances.Find(ActorPrefix + Prim->GetName().ToLower())
+                        : nullptr;
+                    if (StockVal)
+                    {
+                        SavedCullDistances.Emplace(Prim, Prim->CachedMaxDrawDistance);
+                        DesiredCullDistances.Emplace(Prim, *StockVal);
+                        Prim->CachedMaxDrawDistance = *StockVal;
+                    }
+                    else if (bOpenSublevel)
+                    {
+                        const float Expected = Prim->bNeverDistanceCull ? 0.f : Prim->LDMaxDrawDistance;
+                        if (!FMath::IsNearlyEqual(Prim->CachedMaxDrawDistance, Expected))
+                        {
+                            SavedCullDistances.Emplace(Prim, Prim->CachedMaxDrawDistance);
+                            DesiredCullDistances.Emplace(Prim, Expected);
+                            Prim->CachedMaxDrawDistance = Expected;
+                        }
+                    }
+                }
+            }
+        }
+        FDelegateHandle PreSaveCullHandle;
+        if (DesiredCullDistances.Num() > 0)
+        {
+            PreSaveCullHandle = UPackage::PreSavePackageEvent.AddLambda(
+                [Package, &DesiredCullDistances](UPackage* Saving)
+                {
+                    if (Saving != Package)
+                        return;
+                    for (const auto& Entry : DesiredCullDistances)
+                        if (UPrimitiveComponent* Prim = Entry.Key.Get())
+                            Prim->CachedMaxDrawDistance = Entry.Value;
+                });
+        }
+        ON_SCOPE_EXIT
+        {
+            if (PreSaveCullHandle.IsValid())
+                UPackage::PreSavePackageEvent.Remove(PreSaveCullHandle);
+            for (const auto& Entry : SavedCullDistances)
+                if (UPrimitiveComponent* Prim = Entry.Key.Get())
+                    Prim->CachedMaxDrawDistance = Entry.Value;
+        };
         GConfig->SetArray(WindowsTarget, TEXT("TargetedRHIs"), TArray<FString>(), GEngineIni);
         bool Saved = false;
         {
             // The level's lights keep their inverse-square falloff, which the game's defaults would otherwise turn off.
             FP4LightCookDefaults LightDefaults(Package);
+            TArray<AActor*> SavedTransientActors;
+            TArray<int32> SavedTransientSlots;
+            if (SavedLevel)
+            {
+                SavedLevel->Actors.RemoveAll([](const AActor* Actor) { return !Actor || Actor->IsPendingKill(); });
+                for (int32 i = SavedLevel->Actors.Num() - 1; i >= 0; --i)
+                {
+                    if (SavedLevel->Actors[i] && SavedLevel->Actors[i]->HasAnyFlags(RF_Transient))
+                    {
+                        SavedTransientSlots.Add(i);
+                        SavedTransientActors.Add(SavedLevel->Actors[i]);
+                        SavedLevel->Actors.RemoveAt(i);
+                    }
+                }
+            }
             ON_SCOPE_EXIT
             {
+                if (SavedLevel)
+                    for (int32 k = SavedTransientSlots.Num() - 1; k >= 0; --k)
+                        SavedLevel->Actors.Insert(SavedTransientActors[k], SavedTransientSlots[k]);
                 GConfig->SetArray(WindowsTarget, TEXT("TargetedRHIs"), TargetedRHIs, GEngineIni);
             };
-            // A cook runs as a commandlet, where the editor's save of a world does not sort the level's actors (nor
-            // shrink its model and collect garbage first); the game's files keep their actors in the order their
-            // editor had them. The editor's save does the same for an autosave. The places removed actors left empty
-            // are taken out, as that sort would.
-            if (SavedLevel)
-                SavedLevel->Actors.RemoveAll([](const AActor* Actor) { return !Actor || Actor->IsPendingKill(); });
             Saved = GEditor->SavePackage(Package, From, From ? RF_Standalone : RF_Public, *(Base + Head), GError, nullptr,
                 false, true,
                 SAVE_KeepGUID | SAVE_KeepDirty | SAVE_Unversioned | SAVE_NoError | SAVE_Async |

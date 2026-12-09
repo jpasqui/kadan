@@ -13,6 +13,16 @@ void ShutdownAssetActions();
 // for an actor a creator added and for anything outside an imported level.
 KADAN_API AActor* GameActorOf(const UObject* Object);
 
+// Suppresses automatic Blueprint edit tracking while Kadan performs internal operations
+// (level creation/setup, cooking/exporting, preview refreshes).
+struct KADAN_API FSuppressBlueprintEditTracking
+{
+    FSuppressBlueprintEditTracking();
+    ~FSuppressBlueprintEditTracking();
+    FSuppressBlueprintEditTracking(const FSuppressBlueprintEditTracking&) = delete;
+    FSuppressBlueprintEditTracking& operator=(const FSuppressBlueprintEditTracking&) = delete;
+};
+
 // What Kadan told the person since the last call, in the order it was told.
 KADAN_API TArray<FString> TakeReadOnlyMessages();
 // Tells the person once, in the editor's notifications and the log.

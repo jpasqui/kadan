@@ -76,6 +76,7 @@ struct Input {
     std::string Message;                      // Collin's line beside the area in Explore before the first visit, UTF-8
     std::vector<Night> Nights;
     std::string CampName;                     // the first camp's name in the night picker, or empty
+    std::string NightMessage;                 // Collin's line beside the area in Night Expeditions, UTF-8
     std::string OpensAfter = "Main_02_Kira_Child_01"; // the game's quest row whose end opens the area
 };
 
@@ -117,9 +118,10 @@ inline std::string Number(double X) {
     return Long;
 }
 
-// Collin's message as the Explore panel shows it: broken into lines of about 45 characters, as the game's own
+// Collin's message as the Explore and Night panels show it: broken into lines of about 45 characters, as the game's own
 // lines are, since the panel does not wrap (Tsuchi session, 2026-11-28).
 inline std::string MessageLines(const Input& In) { return DandoriStage::Lines(In.Message, 45); }
+inline std::string NightMessageLines(const Input& In) { return DandoriStage::Lines(In.NightMessage, 45); }
 
 // The names of every build, or a refusal that says what to change.
 inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
@@ -235,6 +237,13 @@ inline bool Plan(const Input& In, std::vector<Build>& Out, Refusal& E) {
         if (In.Nights.empty() || Camp < 1 || std::size_t(Camp) > DandoriStage::kNameUnits)
             return Fail(E, "area-camp", "The camp's name is for Night Expeditions, up to 160 characters.");
     }
+    if (!In.NightMessage.empty()) {
+        if (In.Nights.empty())
+            return Fail(E, "area-night-message", "Night message shows in Night Expeditions. Add a Night Expedition, or leave it empty.");
+        const long Of = DandoriStage::TextUnits(NightMessageLines(In));
+        if (Of < 0 || std::size_t(Of) > DandoriStage::kTextUnits)
+            return Fail(E, "area-night-message", "Give the area a night message of up to 600 characters, line breaks included.");
+    }
     if (!In.Explore && !In.Olimar && In.Nights.empty())
         return Fail(E, "area-menus", "Offer the area in at least one expedition menu: daytime Explore, Olimar's or Night.");
     Out = std::move(All);
@@ -286,6 +295,7 @@ inline std::string Entry(const Input& In, const std::vector<Build>& Builds) {
                 ",\"difficulty\":" + std::to_string(In.Nights[I].Difficulty) + "}";
         J += "]";
         if (!In.CampName.empty()) J += ",\"camp_name\":" + Quote(In.CampName);
+        if (!In.NightMessage.empty()) J += ",\"night_message\":" + Quote(NightMessageLines(In));
     }
     return J + "}";
 }

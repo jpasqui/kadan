@@ -87,6 +87,7 @@ const FDerivedField DerivedFields[] = {
     {TEXT("/Script/Engine.ParticleModuleParameterDynamic"), TEXT("bUsesVelocity")},
     {TEXT("/Script/Engine.ParticleLODLevel"), TEXT("PeakActiveParticles")},
     {TEXT("/Script/Engine.ParticleEmitter"), TEXT("PeakActiveParticles")},
+    {TEXT("/Script/Engine.ParticleModuleRequired"), TEXT("RandomImageTime")},
 };
 struct FDerived
 {
@@ -448,7 +449,19 @@ bool Capture(UParticleSystem* System, TSharedRef<FJsonObject> Document, FString&
         FProperty* Property = DerivedProperty(Made, One.Field);
         if (!Property)
             return Fail(Error, TEXT("particle-custody-derived-place-unavailable"));
-        const FString Engine = DerivedText(Made, Property);
+        FString Engine = DerivedText(Made, Property);
+        // FParticleEmitterInstance::Init() overwrites RequiredModule->RandomImageTime at spawn
+        // time even in read-only viewport/Cascade previews. Record the runtime formula when the
+        // game's stored value differs so spawning never flips comparison to Different.
+        if (auto* RequiredMod = Cast<UParticleModuleRequired>(Made))
+            if (One.Field == TEXT("RandomImageTime"))
+            {
+                const float RuntimeValue = RequiredMod->RandomImageChanges == 0
+                    ? 1.0f
+                    : 0.99f / float(RequiredMod->RandomImageChanges + 1);
+                Engine.Reset();
+                Property->ExportTextItem(Engine, &RuntimeValue, nullptr, Made, PPF_None);
+            }
         if (P4ExactNativeString(Engine, One.Game))
             continue;
         if (!SetDerivedText(Made, Property, One.Game))

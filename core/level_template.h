@@ -23,6 +23,7 @@ struct Template {
     std::vector<std::pair<std::string, std::string>> SkyProperties;
     std::string CaveThemeType;
     std::string CaveLightMode;
+    std::string VsPopParameterAsset;
     bool HasEnv = false;
     bool HasSky = false;
 };
@@ -243,7 +244,7 @@ inline bool ReadLevelTemplate(const std::string& Package, const std::vector<std:
     FPropertyDecoder Decoder(Inv, Body);
     std::int32_t EnvExport = 0;
 
-    // First pass: find BP_EnvController, BP_CarrotSkySphere, and BP_CarrotGameRule*.
+    // First pass: find BP_EnvController, BP_CarrotSkySphere, BP_CarrotGameRule*, and MyWorldSettings.
     for (std::size_t I = 0; I < Inv.Exports.size(); ++I) {
         const auto& E = Inv.Exports[I];
         const std::int32_t OneBased = std::int32_t(I + 1);
@@ -255,7 +256,8 @@ inline bool ReadLevelTemplate(const std::string& Package, const std::vector<std:
         const bool IsEnv = Class == NewLevel::kEnv || Short == "BP_EnvController_C" || Short == "EnvController";
         const bool IsSky = Class == NewLevel::kSky || Short == "BP_CarrotSkySphere_C" || Short == "CarrotSkySphere";
         const bool IsRule = Detail::StartsWith(Short, "BP_CarrotGameRule") || Detail::StartsWith(Short, "CarrotGameRule");
-        if (!IsEnv && !IsSky && !IsRule) continue;
+        const bool IsWorldSettings = Short == "MyWorldSettings";
+        if (!IsEnv && !IsSky && !IsRule && !IsWorldSettings) continue;
         if (E.Offset > Body.size() || E.Size > Body.size() - E.Offset) continue;
 
         const auto Tags = ReadPropertyEnvelopes(Body, Inv.Names, E.Offset, E.Offset + E.Size);
@@ -313,6 +315,18 @@ inline bool ReadLevelTemplate(const std::string& Package, const std::vector<std:
                     Result.CaveLightMode = std::move(Text);
                 }
             }
+        } else if (IsWorldSettings && Result.VsPopParameterAsset.empty()) {
+            for (const auto& Tag : Tags.Properties) {
+                if (Tag.Name != "VsPopParameterAsset") continue;
+                FDecodedValue V;
+                std::string Text;
+                if (!Decoder.TypedProperty(Tag, V, 0, Short) || !Detail::FormatScalar(V, Text)) {
+                    Error = {Tag.TagOffset, "level-template-property-undecoded:VsPopParameterAsset"};
+                    return false;
+                }
+                if (NewLevel::NamesObject(Text))
+                    Result.VsPopParameterAsset = std::move(Text);
+            }
         }
     }
 
@@ -366,6 +380,19 @@ inline NewLevel::Recipe ApplyTemplate(NewLevel::Kind K, NewLevel::Recipe Base, c
                     Prop.second = Detail::SetStructField(Prop.second, "CaveLightMode", From.CaveLightMode);
             }
         }
+    }
+    const bool Battle = K == NewLevel::Kind::HubBattle || K == NewLevel::Kind::TitleBattle;
+    if (Battle && !From.VsPopParameterAsset.empty()) {
+        bool Updated = false;
+        for (auto& Setting : Base.WorldSettings) {
+            if (Setting.first == "VsPopParameterAsset") {
+                Setting.second = From.VsPopParameterAsset;
+                Updated = true;
+                break;
+            }
+        }
+        if (!Updated)
+            Base.WorldSettings.emplace_back("VsPopParameterAsset", From.VsPopParameterAsset);
     }
     return Base;
 }

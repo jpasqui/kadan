@@ -166,6 +166,14 @@ void Lines(
             continue;
         const FNode& Node = File.Node(Index);
         const FString At = (FoldNames ? Node.Path.ToLower() : Node.Path) + TEXT(" | ");
+        // Opening a particle system in Cascade creates a UInterpCurveEdSetup subobject and assigns
+        // CurveEdSetup even when nothing was edited. Neither is marked editor-only in UE 4.26, so
+        // they serialize into the cooked comparison unless treated as editor bookkeeping.
+        if (P4SameText(Node.Class, TEXT("/Script/Engine.InterpCurveEdSetup")))
+        {
+            EngineMade.Add(At + TEXT("class ") + (FoldNames ? Node.Class.ToLower() : Node.Class));
+            continue;
+        }
         const UClass* PropertyClass = FoldNames ? FindObject<UClass>(nullptr, *Node.Class) : nullptr;
         // What kind of object it is to its package: public, a template, a default part of its owner. And
         // what it is made from. A file says only what differs from that, so two files say the same
@@ -185,6 +193,8 @@ void Lines(
         const bool Material = P4SameText(Node.Class, TEXT("/Script/Engine.Material")) ||
             P4SameText(Node.Class, TEXT("/Script/Engine.MaterialInstanceConstant")) ||
             P4SameText(Node.Class, TEXT("/Script/Landscape.LandscapeMaterialInstanceConstant"));
+        const bool Particle = P4SameText(Node.Class, TEXT("/Script/Engine.ParticleSystem")) ||
+            P4SameText(Node.Class, TEXT("/Script/Engine.P4RecoveredParticleSystem"));
         for (const auto& Field : Node.Values.Fields)
         {
             const bool Engine = (Index == File.Level &&
@@ -192,7 +202,8 @@ void Lines(
                                         Field.first == "StreamingTextureGuids")) ||
                 (Material &&
                     (Field.first == "CachedExpressionData" || Field.first == "CachedReferencedTextures" ||
-                        Field.first == "TextureStreamingData"));
+                        Field.first == "TextureStreamingData")) ||
+                (Particle && Field.first == "CurveEdSetup");
             if (Field.first == "BodyInstance" && Field.second.Kind == FDecodedValue::EKind::Object)
             {
                 // When the engine makes a body it turns the project's largest angular velocity into

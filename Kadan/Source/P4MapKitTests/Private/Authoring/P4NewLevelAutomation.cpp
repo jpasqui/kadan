@@ -25,6 +25,8 @@
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "Engine/PointLight.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
@@ -55,25 +57,38 @@ bool InProject(const FString& Path)
     return LoadObject<UObject>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
 }
 
-// A Blueprint at the path of a game class, or of another of the game's objects, made here when the project lacks it.
+// A Blueprint at the path of a game class, or a data asset/object stand-in for another of the game's objects, made
+// here when the project lacks it.
 struct FStandIn
 {
     UBlueprint* Made = nullptr;
+    UObject* Object = nullptr;
     UPackage* Package = nullptr;
-    FStandIn(const FString& ClassPath, UClass* Parent)
+    FStandIn(const FString& ClassPath, UClass* Parent, bool DataObject = false)
     {
         const FString PackageName = FPackageName::ObjectPathToPackageName(ClassPath);
         if (InProject(ClassPath) || !Parent)
             return;
         Package = CreatePackage(*PackageName);
-        Made = FKismetEditorUtilities::CreateBlueprint(Parent, Package, FName(*FPackageName::GetShortName(PackageName)),
-            BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+        if (DataObject)
+        {
+            Object = NewObject<UObject>(Package, Parent, FName(*FPackageName::GetShortName(PackageName)),
+                RF_Public | RF_Standalone);
+        }
+        else
+        {
+            Made = FKismetEditorUtilities::CreateBlueprint(Parent, Package, FName(*FPackageName::GetShortName(PackageName)),
+                BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+        }
     }
     ~FStandIn()
     {
-        if (!Made)
+        if (!Made && !Object)
             return;
-        Made->ClearFlags(RF_Public | RF_Standalone);
+        if (Made)
+            Made->ClearFlags(RF_Public | RF_Standalone);
+        if (Object)
+            Object->ClearFlags(RF_Public | RF_Standalone);
         // Off the game's path: a later test would find this class there until it is collected, and saving an object of
         // a class whose package is being destroyed stops the editor.
         Package->Rename(*(TEXT("/Temp/P4StandIn_") + FGuid::NewGuid().ToString(EGuidFormats::Digits)), nullptr,
@@ -94,12 +109,16 @@ void StandInsFor(const P4MapKit::NewLevel::Recipe& Recipe, bool Classes, UClass*
     else
         for (const std::string& Asset : P4MapKit::NewLevel::Assets(Recipe))
             Paths.Add(UTF8_TO_TCHAR(Asset.c_str()));
+    UClass* VsPopClass = FindObject<UClass>(nullptr, TEXT(P4_GAME_SCRIPT_PACKAGE ".VsPopParameter"));
     for (const FString& Path : Paths)
     {
         if (Path.StartsWith(TEXT("/Script/")) || Done.Contains(Path))
             continue;
         Done.Add(Path);
-        Out.Add(MakeUnique<FStandIn>(Path, Path.Contains(TEXT("GameRule")) ? RuleParent : GActor));
+        if (!Classes && Path.Contains(TEXT("/VS/Pop/")) && VsPopClass)
+            Out.Add(MakeUnique<FStandIn>(Path, VsPopClass, true));
+        else
+            Out.Add(MakeUnique<FStandIn>(Path, Path.Contains(TEXT("GameRule")) ? RuleParent : GActor));
     }
 }
 
@@ -241,6 +260,30 @@ bool FP4NewLevelTest::RunTest(const FString&)
     UWorld* World = GEditor->GetEditorWorldContext().World();
     if (!TestTrue(TEXT("The new level is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
         return false;
+    // Sublevel streaming classes match stock maps: Ground and Player are AlwaysLoaded; Objects is Dynamic
+    // (visible in the editor, not auto-loaded at runtime so its objects spawn once from the AP_* placement list).
+    for (ULevelStreaming* Streaming : World->GetStreamingLevels())
+    {
+        if (!Streaming)
+            continue;
+        const FString Leaf = FPackageName::GetShortName(Streaming->GetWorldAssetPackageName());
+        if (Leaf == TEXT("Meadow_Objects"))
+        {
+            const ULevelStreamingDynamic* Dynamic = Cast<ULevelStreamingDynamic>(Streaming);
+            TestNotNull(TEXT("Objects sublevel uses LevelStreamingDynamic"), Dynamic);
+            TestTrue(TEXT("Objects sublevel is visible in editor"), Streaming->GetShouldBeVisibleInEditor());
+            if (Dynamic)
+            {
+                TestFalse(TEXT("Objects sublevel is not initially loaded at runtime"), bool(Dynamic->bInitiallyLoaded));
+                TestFalse(TEXT("Objects sublevel is not auto-loaded at runtime"), Dynamic->ShouldBeLoaded());
+            }
+        }
+        else if (Leaf == TEXT("Meadow_Ground") || Leaf == TEXT("Meadow_Player"))
+        {
+            TestTrue(Leaf + TEXT(" sublevel uses LevelStreamingAlwaysLoaded"),
+                Streaming->IsA<ULevelStreamingAlwaysLoaded>());
+        }
+    }
     auto CountIn = [&](const FString& Leaf, const FString& ClassPath)
     {
         UClass* Class = LoadObject<UClass>(nullptr, *ClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -573,6 +616,7 @@ bool FP4NewLevelKindsTest::RunTest(const FString&)
     World = GEditor->GetEditorWorldContext().World();
     TestEqual(TEXT("The area is the first free one, in its own folder where the game keeps its areas"), Night.World,
         Areas + TEXT("Area005/Area005_P"));
+    TestTrue(TEXT("It has a sublevel for the day"), Night.Sublevels.Contains(Areas + TEXT("Area005/Sublevels/Area005_Objects_Day")));
     TestTrue(TEXT("It has a sublevel for the night"), Night.Sublevels.Contains(Areas + TEXT("Area005/Sublevels/Area005_Objects_Night")));
     TestEqual(TEXT("The area's form is beside it"), Night.Form, Areas + TEXT("Area005/NA_Dusk"));
     TestEqual(TEXT("The Lumiknoll is there at night only"), CountIn(World, TEXT("Area005_Objects_Night"), NL::kLumiknoll), 1);
@@ -689,9 +733,44 @@ bool FP4NewLevelBattleTest::RunTest(const FString&)
         return false;
     const FString Problems = FString::Join(Made.Problems, TEXT(" | "));
     TestFalse(TEXT("The camps' numbers are set: ") + Problems, Problems.Contains(TEXT("BaseCampId")));
+    TestFalse(TEXT("Split screen is set: ") + Problems, Problems.Contains(TEXT("bSplitScreen")));
+    TestFalse(TEXT("VS pop table is set: ") + Problems, Problems.Contains(TEXT("VsPopParameterAsset")));
+    TestFalse(TEXT("MaxUndilatedFrameTime is set: ") + Problems, Problems.Contains(TEXT("MaxUndilatedFrameTime")));
+    TestFalse(TEXT("CarrotSkySphere link has no problem: ") + Problems, Problems.Contains(TEXT("link CarrotSkySphere")));
     UWorld* World = GEditor->GetEditorWorldContext().World();
     if (!TestTrue(TEXT("The new battle is the editor's"), World && World->GetOutermost()->GetName() == Made.World))
         return false;
+    if (AWorldSettings* WS = World->GetWorldSettings())
+    {
+        if (FBoolProperty* SplitProp = FindFProperty<FBoolProperty>(WS->GetClass(), TEXT("bSplitScreen")))
+            TestTrue(TEXT("A new Dandori Battle turns on MyWorldSettings.bSplitScreen"),
+                SplitProp->GetPropertyValue_InContainer(WS));
+        if (FObjectProperty* VppProp = FindFProperty<FObjectProperty>(WS->GetClass(), TEXT("VsPopParameterAsset")))
+        {
+            UObject* VppObj = VppProp->GetObjectPropertyValue_InContainer(WS);
+            TestTrue(TEXT("A new Dandori Battle sets MyWorldSettings.VsPopParameterAsset to VPP_AI01"),
+                VppObj && VppObj->GetPathName() == TEXT("/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01"));
+        }
+        if (FFloatProperty* FrameProp = FindFProperty<FFloatProperty>(WS->GetClass(), TEXT("MaxUndilatedFrameTime")))
+            TestTrue(TEXT("A new Dandori Battle sets MyWorldSettings.MaxUndilatedFrameTime to 0.03"),
+                FMath::IsNearlyEqual(FrameProp->GetPropertyValue_InContainer(WS), 0.03f, 0.001f));
+    }
+    if (World->PersistentLevel)
+    {
+        UClass* EnvCls = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kEnv), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        UClass* SkyCls = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kSky), nullptr, LOAD_NoWarn | LOAD_Quiet);
+        AActor* EnvActor = nullptr;
+        AActor* SkyActor = nullptr;
+        for (AActor* Actor : World->PersistentLevel->Actors)
+        {
+            if (IsValid(Actor) && EnvCls && Actor->IsA(EnvCls)) EnvActor = Actor;
+            if (IsValid(Actor) && SkyCls && Actor->IsA(SkyCls)) SkyActor = Actor;
+        }
+        if (EnvActor && SkyActor)
+            if (FObjectProperty* SkyProp = FindFProperty<FObjectProperty>(EnvActor->GetClass(), TEXT("CarrotSkySphere")))
+                TestEqual(TEXT("BP_EnvController.CarrotSkySphere links to the level's BP_CarrotSkySphere"),
+                    SkyProp->GetObjectPropertyValue_InContainer(EnvActor), static_cast<UObject*>(SkyActor));
+    }
     UClass* Camp = LoadObject<UClass>(nullptr, UTF8_TO_TCHAR(NL::kOnionCamp), nullptr, LOAD_NoWarn | LOAD_Quiet);
     TArray<AActor*> Camps;
     for (ULevel* Level : World->GetLevels())

@@ -142,7 +142,8 @@ def level_native(w, actors):
 
 
 def write_level(folder, stem, *, folder_name='Maps', mobility='EComponentMobility::Static', ao_mask=True,
-                light_guid=50, lod_guid=10, extra_actors=0, actor_name='Rock', build_id=70, light=True):
+                light_guid=50, lod_guid=10, extra_actors=0, actor_name='Rock', build_id=70, light=True,
+                ws_note=None):
     """A persistent level with one mesh actor and a world settings actor, and its build data with one lit mesh."""
     content = Path(folder) / 'Proj' / 'Content'
     package = f'/Game/{folder_name}/{stem}_P'
@@ -180,6 +181,7 @@ def write_level(folder, stem, *, folder_name='Maps', mobility='EComponentMobilit
     w.set_body(settings, w.tag('bEnableNavigationSystem', 'BoolProperty', b'', bool_value=False) +
                w.tag('VisibilityCellSize', 'IntProperty', i32(100)) +
                w.tag('KillZ', 'FloatProperty', f32(-1000)) +
+               (w.tag('Note', 'StrProperty', fstring(ws_note)) if ws_note is not None else b'') +
                w.tag('DefaultGameMode', 'ObjectProperty', i32(0)) + w.end() + i32(0))
     w.set_body(actor, w.tag('StaticMeshComponent', 'ObjectProperty', i32(mesh)) +
                w.tag('RootComponent', 'ObjectProperty', i32(mesh)) +
@@ -400,6 +402,16 @@ class ByKindTests(Fixture):
         outside = lc.compare_by_kind(lc.LevelSet(self.level('d', stem='Mine', extra_actors=3)), stock)
         self.assertEqual([(r['field'], r['stock_min'], r['stock_max'], r['creator']) for r in outside['ranges']],
                          [('native.Actors.#count', '2', '3', '5')])
+
+    def test_field_set_in_every_stock_level_to_varying_values_is_reported_when_missing(self):
+        stock = [lc.LevelSet(self.level(f's{n}', stem=f'Stock{n}', ws_note=f'VPP_{n}')) for n in range(2)]
+        missing = lc.compare_by_kind(lc.LevelSet(self.level('c', stem='Mine')), stock)
+        rules = {(r['kind'], r['field']): r for r in missing['present_rules']}
+        self.assertIn(('WorldSettings', 'props.Note'), rules)
+        self.assertEqual(rules[('WorldSettings', 'props.Note')]['creator_missing'], 1)
+        self.assertIn('props.Note', lc.by_kind_report(missing))
+        present = lc.compare_by_kind(lc.LevelSet(self.level('d', stem='Mine', ws_note='VPP_9')), stock)
+        self.assertNotIn(('WorldSettings', 'props.Note'), {(r['kind'], r['field']) for r in present['present_rules']})
 
 
 class DumpTests(unittest.TestCase):

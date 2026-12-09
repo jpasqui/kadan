@@ -281,7 +281,7 @@ bool P4GameRowsOfLevelEdit(UWorld* World, const FP4LevelChangesResult& Changes, 
             Names.Sort();
             Error = FString::Printf(
                 TEXT(
-                    "%s of %s is one of the game's gameplay objects, which the game builds from its placement lists, and Kadan has no copy of the game's files of those lists. Choose the game folder in the import settings. If it is chosen, tick %s on the Import page and wait for the count, which reads them from the game's files, then review the export again."),
+                    "Missing placement list files for %s (%s). Set the game folder in Kadan Import, select %s to read the source lists, then try exporting again."),
                 *Candidate.Actor, *Level,
                 Names.Num() ? *FString::Join(Names, TEXT(", ")) : TEXT("the map's placement lists (AP_)"));
             return false;

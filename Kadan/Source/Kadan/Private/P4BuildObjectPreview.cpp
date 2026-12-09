@@ -397,6 +397,14 @@ void Restore(AActor* Wall, FBuildPreview& State)
         Part->SetRelativeLocation(Own->Location);
         if (Own->Rotation.IsSet())
             Part->SetRelativeRotation(Own->Rotation.GetValue());
+        // SetRelativeLocation/Rotation round-trip through world space via MoveComponent and can introduce
+        // ~1e-5 drift under rotated parents, causing delta-serialization to emit spurious edits on save.
+        // Snap the exact authored relative values back after MoveComponent updates children and transforms.
+        Part->SetRelativeScale3D_Direct(Own->Scale);
+        Part->SetRelativeLocation_Direct(Own->Location);
+        if (Own->Rotation.IsSet())
+            Part->SetRelativeRotation_Direct(Own->Rotation.GetValue());
+        Part->UpdateComponentToWorld();
         Moved(Part);
     }
     State.bShown = false;

@@ -44,6 +44,15 @@ bool P4GroupExportMaps(const TArray<FString>& EditedLevels, const FP4ExportGameI
             continue;
         TArray<FAssetData> Assets;
         Registry.GetAssetsByPackageName(FName(*Package), Assets);
+        if (!Assets.Num())
+        {
+            FString Filename;
+            if (FPackageName::DoesPackageExist(Package, nullptr, &Filename))
+            {
+                Registry.ScanFilesSynchronous({Filename}, false);
+                Registry.GetAssetsByPackageName(FName(*Package), Assets);
+            }
+        }
         if (!Assets.ContainsByPredicate(
                 [](const FAssetData& Asset) { return Asset.AssetClass == FName(TEXT("World")); }))
             continue;

@@ -178,6 +178,11 @@ void Restore(AActor* Gate, FGate& State)
             Box->SetBoxExtent(Own->Extent, false);
         Part->SetRelativeScale3D(Own->Scale);
         Part->SetRelativeLocation(Own->Location);
+        // SetRelativeLocation round-trips through world space via MoveComponent and can introduce ~1e-5
+        // drift under rotated parents, breaking delta-serialization against the Blueprint template.
+        Part->SetRelativeScale3D_Direct(Own->Scale);
+        Part->SetRelativeLocation_Direct(Own->Location);
+        Part->UpdateComponentToWorld();
         Part->SetVisibility(Own->bVisible);
         Moved(Part);
     }

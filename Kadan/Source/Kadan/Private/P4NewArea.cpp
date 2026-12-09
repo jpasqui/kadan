@@ -113,11 +113,11 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
         const TSoftObjectPtr<UWorld>& Level = Form->Level;
         const FSoftObjectPath Path = Level.ToSoftObjectPath();
         if (Path.IsNull() || !Path.GetSubPathString().IsEmpty())
-            return Fail(Error, TEXT("Choose the area's level."));
+            return Fail(Error, TEXT("Assign a level."));
         UWorld* World = Level.LoadSynchronous();
         if (!World || !World->PersistentLevel)
-            return Fail(Error, TEXT("Save the area's level ") + FPackageName::GetShortName(Path.GetLongPackageName()) +
-                    TEXT(", then choose it again."));
+            return Fail(Error, TEXT("Save the area level ") + FPackageName::GetShortName(Path.GetLongPackageName()) +
+                    TEXT(" before exporting."));
         Area::Level Build;
         Build.World = Utf8(Path.GetLongPackageName());
         TArray<FString> Sublevels;
@@ -166,6 +166,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
         In.Nights.push_back(One);
     }
     In.CampName = Utf8(Form->CampName);
+    In.NightMessage = Utf8(Form->NightMessage.Replace(TEXT("\r"), TEXT("")));
 
     std::vector<Area::Build> Builds;
     Area::Refusal Why;
@@ -178,6 +179,7 @@ bool P4PlanNewArea(const UP4NewArea* Form, const FP4ModDescriptor& Mod, FP4NewAr
     Plan.Id = Form->ShortName;
     Plan.Entry = Wide(Area::Entry(In, Builds));
     Plan.Nights = Form->Nights;
+    Plan.bOlimar = Form->bOlimar;
     for (const Area::Quest& Quest : Quests)
         Plan.Quests.Add({Wide(Quest.Row), Wide(Quest.Json)});
     for (const Area::Build& B : Builds)
@@ -221,12 +223,12 @@ bool P4NewAreaSection(const TArray<const UP4NewArea*>& Areas, const FP4ModDescri
         if (!P4PlanNewArea(Form, Mod, Plan, Error))
             return false;
         if (Ids.Contains(Plan.Id))
-            return Fail(Error, TEXT("Two areas use the ID ") + Plan.Id + TEXT(". Give each its own."));
+            return Fail(Error, TEXT("Duplicate area ID: ") + Plan.Id + TEXT("."));
         Ids.Add(Plan.Id);
         for (const FP4NewAreaBuild& Build : Plan.Builds)
         {
             if (Worlds.Contains(Build.World.ToLower()))
-                return Fail(Error, TEXT("Two areas use the level ") + Build.World + TEXT(". Give each area levels of its own."));
+                return Fail(Error, TEXT("Multiple areas use the same level: ") + Build.World + TEXT("."));
             Worlds.Add(Build.World.ToLower());
         }
         if (All.Num())

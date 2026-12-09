@@ -82,6 +82,23 @@ bool FP4MaterialEditorPreviewGraphTest::RunTest(const FString&)
     const auto Refused = P4CompileCreatorMaterial(Request);
     TestTrue(TEXT("Compile refuses the preview before compiling"), !Refused.Succeeded && Refused.Error == OriginIssue);
 
+    // Under the default Switch shader route, all UE4 material graphs/blend modes are accepted for editor preview.
+    if (P4UseSwitchShaderRoute())
+    {
+        Preview->BlendMode = BLEND_Additive;
+        TestTrue(TEXT("Switch shader route accepts Additive blend mode in editor preview"),
+            P4CreatorMaterialEditorGraphIssue(Preview.Get()).IsEmpty());
+        Preview->BlendMode = BLEND_Opaque;
+    }
+
+    // Exercise the legacy emitter preview-graph checks with KADAN_SWITCH_ROUTE=0.
+    const FString SavedSwitchRoute = FPlatformMisc::GetEnvironmentVariable(TEXT("KADAN_SWITCH_ROUTE"));
+    FPlatformMisc::SetEnvironmentVar(TEXT("KADAN_SWITCH_ROUTE"), TEXT("0"));
+    ON_SCOPE_EXIT
+    {
+        FPlatformMisc::SetEnvironmentVar(TEXT("KADAN_SWITCH_ROUTE"), *SavedSwitchRoute);
+    };
+
     Preview->BlendMode = BLEND_Additive;
     const FString EditedIssue = P4CreatorMaterialEditorGraphIssue(Preview.Get());
     TestTrue(TEXT("Unsupported unsaved preview settings remain visible"),
@@ -104,6 +121,71 @@ bool FP4MaterialEditorPreviewGraphTest::RunTest(const FString&)
     TestEqual(TEXT("Read-only feedback preserves original dirty state"), Package->IsDirty(), DirtyBefore);
     TestTrue(TEXT("Actual creator origin is preserved"), P4HasCreatorSource(Material.Get()));
     TestFalse(TEXT("The controlled material was never saved"), FPackageName::DoesPackageExist(Name));
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4OutsideModMaterialPathTest, "P4MapKit.Parity.OutsideModMaterialPath",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4OutsideModMaterialPathTest::RunTest(const FString&)
+{
+    auto MakeCreatorMat = [](const FString& PackagePath, const TCHAR* LeafName, TStrongObjectPtr<UPackage>& OutPkg)
+    {
+        OutPkg.Reset(CreatePackage(*PackagePath));
+        auto* Factory = NewObject<UP4CreatorMaterialFactory>();
+        TStrongObjectPtr<UMaterial> Mat(Cast<UMaterial>(
+            Factory->FactoryCreateNew(UMaterial::StaticClass(), OutPkg.Get(), FName(LeafName), RF_Public | RF_Standalone,
+                nullptr, GWarn)));
+        if (Mat.IsValid())
+        {
+            auto* Color = NewObject<UMaterialExpressionConstant3Vector>(Mat.Get());
+            Color->Material = Mat.Get();
+            Color->Constant = FLinearColor(0.2f, 0.5f, 0.8f);
+            Mat->Expressions = {Color};
+            Mat->BaseColor.Expression = Color;
+        }
+        return Mat;
+    };
+
+    const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8);
+    TStrongObjectPtr<UPackage> OutsidePkg, CarrotPkg, PreviewPkg;
+    TStrongObjectPtr<UMaterial> Outside =
+        MakeCreatorMat(TEXT("/Game/Beach002/RadarMap_") + Suffix, *(TEXT("RadarMap_") + Suffix), OutsidePkg);
+    TStrongObjectPtr<UMaterial> InCarrot =
+        MakeCreatorMat(TEXT("/Game/Carrot4/FakeMat_") + Suffix, *(TEXT("FakeMat_") + Suffix), CarrotPkg);
+    TStrongObjectPtr<UMaterial> InPreview =
+        MakeCreatorMat(TEXT("/Game/KadanPreview/FakeMat_") + Suffix, *(TEXT("FakeMat_") + Suffix), PreviewPkg);
+    ON_SCOPE_EXIT
+    {
+        for (UMaterial* M : {Outside.Get(), InCarrot.Get(), InPreview.Get()})
+            if (M)
+            {
+                M->ClearFlags(RF_Public | RF_Standalone);
+                M->MarkPendingKill();
+            }
+        for (UPackage* P : {OutsidePkg.Get(), CarrotPkg.Get(), PreviewPkg.Get()})
+            if (P)
+            {
+                P->SetDirtyFlag(false);
+                P->SetFlags(RF_Transient);
+            }
+    };
+
+    if (!TestNotNull(TEXT("Outside-mod creator material created"), Outside.Get()) ||
+        !TestNotNull(TEXT("Carrot4 material created"), InCarrot.Get()) ||
+        !TestNotNull(TEXT("Preview material created"), InPreview.Get()))
+        return false;
+
+    const FString OutsideIssue = P4CreatorMaterialGraphIssue(Outside.Get());
+    TestTrue(TEXT("Creator material outside /Game/Mods/ is allowed"), OutsideIssue.IsEmpty());
+    if (!OutsideIssue.IsEmpty())
+        AddError(OutsideIssue);
+
+    const FString CarrotIssue = P4CreatorMaterialGraphIssue(InCarrot.Get());
+    TestTrue(TEXT("Creator material inside /Game/Carrot4/ is allowed"), CarrotIssue.IsEmpty());
+    if (!CarrotIssue.IsEmpty())
+        AddError(CarrotIssue);
+    TestFalse(TEXT("Creator material inside /Game/KadanPreview/ is refused"),
+        P4CreatorMaterialGraphIssue(InPreview.Get()).IsEmpty());
     return !HasAnyErrors();
 }
 #endif

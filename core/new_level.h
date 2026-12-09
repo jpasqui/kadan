@@ -7,6 +7,7 @@
 #include "dandori_stage.h"
 #include "new_area.h"
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,8 +53,24 @@ inline constexpr const char* kHole = "/Game/Carrot4/Placeables/Gimmicks/Portal/G
 inline constexpr const char* kExit = "/Game/Carrot4/Placeables/Gimmicks/Portal/GDungeonExit.GDungeonExit_C";
 inline constexpr const char* kLumiknoll = "/Game/Carrot4/Placeables/Objects/Wasurena/GWasurenagusa.GWasurenagusa_C";
 inline constexpr const char* kGlow = "/Game/Carrot4/Placeables/Objects/Wasurena/GHikariStation.GHikariStation_C";
+inline constexpr const char* kDayPart = "Objects_Day";
 inline constexpr const char* kNightPart = "Objects_Night";
 inline constexpr const char* kNavBounds = "/Script/NavigationSystem.NavMeshBoundsVolume";
+
+// Whether a sublevel part (the suffix after "<Base>_", e.g. "Objects", "Objects_Night", "Teki", "NPC", "Demo",
+// "Sound") uses LevelStreamingDynamic in stock maps (never auto-loaded at runtime; its gameplay objects are
+// spawned from AP_* placement lists instead). Visual/structural sublevels ("Ground", "GameArea", "Background",
+// "Foliage", "Plants", "Effects", "Player", "SoundOption") use LevelStreamingAlwaysLoaded.
+inline bool IsDynamicSublevelPart(const std::string& Part) {
+    std::string Tail = Part;
+    if (Tail.compare(0, 5, "Hero_") == 0) Tail.erase(0, 5);
+    const auto Matches = [&](const char* Prefix) {
+        const std::size_t Len = std::strlen(Prefix);
+        return Tail == Prefix || (Tail.size() > Len && Tail.compare(0, Len, Prefix) == 0 && Tail[Len] == '_');
+    };
+    return Matches("Objects") || Matches("Teki") || Matches("NPC") || Matches("Demo") || Matches("Sound") ||
+           Tail == "LVS_Objects" || Tail == "LVS_Demo";
+}
 // The height of a new level's ground: the top of the starter floor, where the base, the holes and a night's objects
 // stand. A captain starts this far above the camp.
 inline constexpr double kGround = 0;
@@ -76,7 +93,10 @@ inline Actor Make(std::string Class, std::string Sublevel, double X, double Y, d
 inline Recipe RecipeFor(Kind K) {
     Recipe R;
     R.Sublevels = {"Ground", "Objects", "Player"};
-    if (K == Kind::NightArea) R.Sublevels.push_back(kNightPart);
+    if (K == Kind::NightArea) {
+        R.Sublevels.push_back(kDayPart);
+        R.Sublevels.push_back(kNightPart);
+    }
     const bool Battle = K == Kind::HubBattle || K == Kind::TitleBattle;
     // The environment and sky the game's own level of the kind uses.
     std::string EnvDay, EnvNight, SkyMaterial, SkyLightSourceType, SkyLightCubemap;
@@ -157,12 +177,23 @@ inline Recipe RecipeFor(Kind K) {
     }
     // The area the game builds its navigation in, around the starter floor.
     R.Actors.push_back(Make(kNavBounds, "", 0, 0, 0, 0, {}, "navigation bounds"));
-    // World settings: the game's player camera for an area; the starting preset's name for a stage. A cave's floor
-    // sets neither (its preset's name is its own, and the game has no such row).
+    // World settings: the game's player camera for an area; the starting preset's name (and split-screen + VS pop
+    // table for Dandori Battles, as in DDB_AI001_P..DDB_AI006_P) for a stage; and MaxUndilatedFrameTime = 0.03 on
+    // caves, challenges and battles (matching all 110 stock indoor maps). A cave's floor sets no PresetStartName
+    // (its preset's name is its own, and the game has no such row).
     if (IsArea(K))
         R.WorldSettings = {{"CameraClassOverride", "/Game/Carrot4/Core/Camera/BP_CarrotPlayerCamera_Dither.BP_CarrotPlayerCamera_Dither_C"}};
-    else if (!IsCave(K))
-        R.WorldSettings = {{"PresetStartName", Battle ? "YYB2" : "Poko2"}};
+    else if (Battle)
+        R.WorldSettings = {
+            {"PresetStartName", "YYB2"},
+            {"bSplitScreen", "True"},
+            {"VsPopParameterAsset", "/Game/Carrot4/Core/VS/Pop/VPP_AI01.VPP_AI01"},
+            {"MaxUndilatedFrameTime", "0.03"},
+        };
+    else if (IsCave(K))
+        R.WorldSettings = {{"MaxUndilatedFrameTime", "0.03"}};
+    else
+        R.WorldSettings = {{"PresetStartName", "Poko2"}, {"MaxUndilatedFrameTime", "0.03"}};
     return R;
 }
 

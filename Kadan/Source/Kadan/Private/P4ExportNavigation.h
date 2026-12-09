@@ -56,12 +56,14 @@ KADAN_API bool P4BakeWorldNavigation(UWorld* World, bool Hero, std::vector<P4Map
 //
 // Names the game's system in the level's World Settings, runs it for the open level in place of the engine's, takes
 // out the navigation meshes it has no agent for, and builds. Built has a few words for each mesh there is now.
-KADAN_API bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error);
+// When bIncludeHero is true (or the level's UP4NewArea has bOlimar enabled), also builds the three Olimar Hero meshes.
+KADAN_API bool P4BuildGameNavigation(UWorld* World, TArray<FString>& Built, FString& Error, bool bIncludeHero = false);
 
 // Whether the level has a built navigation mesh for each of those sizes. With Rebuild, a level open in the editor with
 // the game's system running is built again first, so the meshes are of the scene as it is. Told has the words for the
 // creator, and Why what to do when one is missing.
-KADAN_API bool P4LevelGameNavigation(UWorld* World, bool Rebuild, FString& Told, FString& Why);
+KADAN_API bool P4LevelGameNavigation(
+    UWorld* World, bool Rebuild, FString& Told, FString& Why, bool bIncludeHero = false);
 
 // While it lives, the level's navigation settings read as those of the game's levels: a static navigation system, for
 // every agent of the game's. The editor's copy is not static, so the editor builds the meshes as the level changes,

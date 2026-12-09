@@ -33,7 +33,7 @@ changes need, and your mod includes them.
    name ends in `_P`. Kadan bakes the meshes that you added only when their map is open in the
    editor.
 6. Save the levels that you changed.
-7. Read [What ships](#what-ships). It updates by itself when the mod's content changes, and
+7. Read [Package contents](#package-contents). It updates by itself when the mod's content changes, and
    lists anything that can't ship first.
 8. Check **Export to**: Eden's mod folder when Eden is installed, or a folder you choose.
 9. Click **Export mod**. Kadan checks the mod again, then builds the map's
@@ -110,7 +110,7 @@ the game, including when an original actor Blueprint ships whole.
 Creator materials have bounded game checks on static and instanced renderers. Static mesh
 coverage is stronger. Masked, translucent, skinned, and other renderer routes have separate
 limits, and a runtime material assignment does not qualify every saved consumer. Read
-What ships before exporting, then test its appearance in the game. Kadan's shader library is required for creator shaders.
+Package contents before exporting, then test its appearance in the game. Kadan's shader library is required for creator shaders.
 :::
 
 An instance of a game material using a creator's diffuse texture has rendered in the game.
@@ -147,7 +147,7 @@ collections.
   only that LOD's GroundSoft materials. The game's plain ground instances, such as
   `MI_stg_Area003_G_Ground60`, are GroundSoft, and their `_SoftOff`, `_LOD1` and `_LOD2` copies
   aren't. Use one kind for the whole LOD, or put the others on a mesh of their own. Kadan ships a
-  mesh of yours that mixes them as it is and names it in the export's notes. **What ships** names
+  mesh of yours that mixes them as it is and names it in the export's notes. **Package contents** names
   it too, on the row of your own level or Blueprint.
 
 The [material coverage table](https://github.com/jpasqui/kadan/blob/main/docs/MATERIAL_COVERAGE.md)
@@ -175,10 +175,11 @@ everything in the game that uses it gets your version. If two mods ship the same
 mod that loads later wins.
 
 Kadan ships an edited asset only while it differs from what you imported. If you undo your
-edit, the game's own is used again. Edited game assets of these kinds haven't been tested in
-the game yet, so test yours there.
+edit, the game's own is used again. To discard your edits to a game asset, right-click it in the
+Content Browser and choose **Reset to game**, which imports the game's own again. Edited game
+assets of these kinds haven't been tested in the game yet, so test yours there.
 
-Export refuses an edited asset that Kadan holds only part of, and names it in **What ships**:
+Export refuses an edited asset that Kadan holds only part of, and names it in **Package contents**:
 a stand-in, a Blueprint that Kadan didn't recover in full, or an asset whose import kept some of
 the game's data for reference. It also refuses an edited game master material, which export
 can't ship yet. To change a master material's parameters, make a material instance of it.
@@ -237,7 +238,7 @@ the game only once a quest unlocks it. Kadan writes that quest, and Tsuchi adds 
 1.1.1 only.
 :::
 
-Make the area with **Kadan > New level > New area**, as [Create a map](/guides/create-a-map/)
+Make the area with **Kadan > New level…** (**Area**), as [Create a map](/guides/create-a-map/)
 shows. It makes the level and its **New area** form. You can also make the form yourself: right-click
 in your mod's content folder and choose **Miscellaneous > New area**. Fill in:
 
@@ -273,7 +274,7 @@ each gold nugget pile, bridge stations, creatures, and the treasures that a crea
 always drops. A drop that may not come isn't counted. Kadan leaves holes uncounted. When the export ends, it lists
 the level's counts. Treasures you add to one of the game's own maps don't count toward its
 exploration, as the game's totals for that map stay as they are. Add the area to your mod's
-selection. Kadan includes its level and the sublevels it streams, and [What ships](#what-ships) says what
+selection. Kadan includes its level and the sublevels it streams, and [Package contents](#package-contents) says what
 to change.
 
 ### Night Expeditions
@@ -292,9 +293,9 @@ Add one to three **Nights** to your **New area** form. They start at the area's 
 
 **Camp name** is the first base's name in the Night Expedition list. Leave it empty to use the area's name.
 
-**Kadan > New level > New area with a Night Expedition** makes an area that has a night, a Lumiknoll
+**Kadan > New level…** (**Area** with **Night Expedition** checked) makes an area that has a night, a Lumiknoll
 (`GWasurenagusa`) and four glow sources (`GHikariStation`). To add them to an area you already have,
-open its level, choose the same kind under **Kadan > Set up level**, then add the night to its form.
+open its level, choose **Kadan > Set up open level…** (with kind **Area with Night Expedition**), then add the night to its form.
 Kadan can't export a changed **Wasurenagusa ID** on a Lumiknoll yet, so each one keeps its default.
 
 Kadan sorts your gameplay objects by their sublevel's name:
@@ -370,7 +371,7 @@ Kadan makes them when you export, from your form and your level, and names them 
 and the stage's short name.
 
 Add the stage to your mod's selection. Kadan includes the stage's level and the sublevels it
-streams, so you don't need to add those too. [What ships](#what-ships) says what to change. The stage's
+streams, so you don't need to add those too. [Package contents](#package-contents) says what to change. The stage's
 level isn't loaded by a game map, so you don't need to choose one for it.
 
 Drag the Blueprints for enemies, treasures and gates into the stage's level or its sublevels. When
@@ -386,23 +387,24 @@ Kadan makes and exports a cave, but no exported cave has been played in the game
 
 A cave is one level for each floor, from the top down, and an entrance that leads into it.
 
-1. Choose **Kadan > New level > New cave**, and set its ID and its number of floors, from 1 to 16.
+1. Choose **Kadan > New level…**, pick **Cave**, and set its ID and its number of floors, from 1 to 16.
    Kadan makes a level for each floor, such as `Grotto_F00_P` and `Grotto_F01_P`, with the game's rule,
    lighting, captain, ship and base, a starter floor and navigation. Each floor but the last has a
    hole (`GDownPortal`), and the last has a way out (`GDungeonExit`). Kadan also makes the **New
    cave** form that lists the floors, and opens the first floor.
 2. Place an entrance (`GMadoriRuins`) in one of your areas' Objects sublevel, or in a game map you
-   edit, and choose it as the form's **Entrance**.
+   edit, and set its **To Level Name** (under **Game Options** in Details) to the cave's first floor
+   key — either with the **Pick** dropdown or by clicking **Copy Floor 1** on the **New cave** form.
 
-For a floor you made yourself, open it and choose its kind under **Kadan > Set up level**. To make the
+For a floor you made yourself, open it and choose **Kadan > Set up open level…**. To make the
 form yourself, right-click in your mod's content folder and choose **Miscellaneous > New cave**. The
 form has:
 
 - **Short name**: a lowercase ID for the cave, such as `hollow`.
 - **Display name**: the name the cave screen and the results show.
-- **Floors**: the floors' levels, from the top down, one to sixteen.
-- **Entrance**: the entrance you placed. Export points it at the first floor and each floor's holes
-  at the next floor, so you don't set where they lead yourself.
+- **Floors**: the floors' levels, from the top down, one to sixteen. Export automatically points any
+  unset `GDownPortal` on each floor (except the last) at the next floor, while preserving any custom
+  **To Level Name** you set yourself.
 - **Area**: one of your mod's new areas, whose story record keeps the cave's, up to seven caves
   each. Leave it empty to keep the cave's record in the Rescue Command Post.
 - **Pikmin shown** and **Pikmin found here**: the Pikmin types the cave screen shows for the cave, and
@@ -415,7 +417,7 @@ Add the cave to your mod's selection. Kadan includes the floors and the sublevel
 Gameplay objects on a floor go into the floor's own placement list, as an area's do, so the game
 saves what becomes of them. When the export ends, it lists what each floor counts for the cave. The
 cave screen's treasures and castaways for each floor are what you placed on it.
-What ships tells you about a floor but the last with no hole, and a last floor with one.
+Package contents tells you about a floor but the last with no hole, and a last floor with one.
 
 ## Lighting and navigation
 
@@ -457,13 +459,14 @@ again and save. See [Lighting](/guides/create-a-map/#lighting).
 
 After you install your mod, check the lighting and Pikmin's routes in the game.
 
-## What ships
+## Package contents
 
-**What ships** lists your mod's own assets and the game maps you changed, with a count of the
+**Package contents** lists your mod's own assets and the game maps you changed, with a count of the
 game assets it uses, which stay the game's. Anything that can't ship comes first, with the
 reason, **Locate** to find it in the Content Browser, and **Remove** for the item you added that
-brought it in. **Export mod** stops while anything is listed that way. The Output Log has the full
-reasons.
+brought it in. A game asset listed that way also has **Reset to game**, which imports the game's
+own again and discards your edits to it. **Export mod** stops while anything is listed that way.
+The Output Log has the full reasons.
 
 ## Output
 

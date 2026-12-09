@@ -14,6 +14,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/DateTime.h"
+#include "Misc/FeedbackContext.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -212,7 +213,8 @@ namespace P4BlueprintRun
 			void End() { Seconds->SetNumberField(Phase, FPlatformTime::Seconds() - PhaseStarted); Checkpoint(); }
 			bool Boundary(const FRow& Row)
 			{
-				Progress.EnterProgressFrame(1.f, FText::FromString(Phase + TEXT(": ") + Row.Package));
+				Progress.EnterProgressFrame(1.f,
+					FText::FromString(FString::Printf(TEXT("Blueprints (%s): %s"), *Phase, *FPackageName::GetShortName(Row.Package))));
 				if (Progress.ShouldCancel()) { bCancelled = true; }
 				return !bCancelled;
 			}
@@ -394,7 +396,7 @@ namespace P4BlueprintRun
 				if (Index->TryGetArrayField(TEXT("with_graphs"), Graphs)) { for (const TSharedPtr<FJsonValue>& Value : *Graphs) { Scripted.Add(Value->AsString()); } }
 				Result->SetNumberField(TEXT("count"), Rows.Num());
 				Progress.TotalAmountOfWork = FMath::Max(1, Rows.Num() * 9);
-				if (!IsRunningCommandlet()) { Progress.MakeDialog(true); }
+				if (!IsRunningCommandlet() && (!GWarn || GWarn->GetScopeStack().Num() <= 1)) { Progress.MakeDialog(true); }
 				// Read one plan at a time: channel-heavy plans can be large, and are never kept in a batch.
 				Start(TEXT("preflight"));
 				for (FRow& Row : Rows)
@@ -555,7 +557,7 @@ namespace P4BlueprintRun
 					// A placeholder may have become a selected sequence during this run. Its real
 					// asset was already saved with its completed row.
 					if (Selected.Contains(Package)) { continue; }
-					Progress.EnterProgressFrame(1.f, FText::FromString(TEXT("Saving stand-in (finishing persistence): ") + Package));
+					Progress.EnterProgressFrame(1.f, FText::FromString(TEXT("Saving ") + FPackageName::GetShortName(Package)));
 					FString Why;
 					const bool bTagged = IsTaggedPackage(Package);
 					if (bTagged && !P4Reimport::PrepareStandInSave(Package, Why))

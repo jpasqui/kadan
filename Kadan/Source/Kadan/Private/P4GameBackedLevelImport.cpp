@@ -1070,6 +1070,12 @@ FP4OriginalLevelImportResult ImportGameBacked(const FString& HeaderFile, const F
             return Fail(EP4OriginalLevelImportError::SaveFailed, Error);
         }
         Result.Saved = true;
+        FString SavedFile;
+        if (FPackageName::TryConvertLongPackageNameToFilename(
+                World->GetOutermost()->GetName(), SavedFile, FPackageName::GetMapPackageExtension()))
+            FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
+                .Get()
+                .ScanFilesSynchronous({SavedFile}, true);
     }
     return Result;
 }

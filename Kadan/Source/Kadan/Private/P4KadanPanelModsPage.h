@@ -25,6 +25,9 @@ class FKadanModsPage
     // A saved setting changed, so the current export review no longer holds.
     void SettingsChanged();
 
+    // Drop cached clean original comparisons (e.g. after shared import/game-folder settings change).
+    void InvalidateReviewCache();
+
     void AssetModified(UObject *Object);
 
     bool CreatorPackageRoot(FString &Root, FString &Error) const;
@@ -46,7 +49,8 @@ class FKadanModsPage
 
   private:
     SKadanPanel &Host;
-    FString SuggestedEdenOutput;
+    TArray<FP4KadanEmulatorOutput> SuggestedOutputs;
+    TSet<FString> GeneratedExportPackages;
     FString ExportSummary, ExportDetails, ExportIssueNext;
     // Why the last export stopped, shown in a window once the progress window has closed. Empty when it did not.
     FString ExportStoppedReport;
@@ -69,6 +73,9 @@ class FKadanModsPage
     // Ship edited game levels whole instead of as lists of their changes.
     bool Native = false;
     bool ReviewWanted = false;
+    bool Reviewing = false;
+    uint64 ReviewGeneration = 0;
+    FP4CleanOriginalCache CleanOriginalCache;
     double ChangedAt = 0;
     FString LastExportDirectory, LastExportLine;
     TWeakPtr<SWindow> IdentityWindow;
@@ -93,6 +100,8 @@ class FKadanModsPage
 
     TSharedRef<SWidget> ExportTarget();
 
+    FString ExportFolderDisplayLabel() const;
+
     void ChooseExportFolder();
 
     FString ShippingSummary() const;
@@ -103,6 +112,8 @@ class FKadanModsPage
 
 
     void LocatePackage(const FString &Package);
+
+    void ResetPackageToGame(const FString &Package);
 
     FString KnownPersistentMap(const FP4ExportSelectionRow &Row);
 
@@ -123,7 +134,7 @@ class FKadanModsPage
 
     FP4ExportModRequest ExportRequest() const;
 
-    void ReviewExport(bool PublishReadyStatus = true);
+    void ReviewExport(bool PublishReadyStatus = true, bool UseCache = true);
 
     void ExportMod();
     // Shows why the last export stopped, after its progress window has closed.

@@ -264,6 +264,8 @@ bool ResolvePlacementField(UObject* Owner, AActor* Actor, const FString& Path, F
         return false;
     }
     UActorComponent* Component = IsValid(Actor) ? Named(Actor, *Property) : nullptr;
+    if (!Component && IsValid(Actor))
+        Component = Having(Actor, *Property);
     if (!Component)
     {
         Error = FString::Printf(TEXT("The placed actor has no %s for its serialized option."), *Property);

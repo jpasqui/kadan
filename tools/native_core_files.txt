@@ -301,3 +301,4 @@ core/cave_info.h
 core/explore_counts.h
 core/new_level.h
 core/level_template.h
+core/terrain_tags.h

@@ -5,6 +5,7 @@
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportDriver.h"
+#include "P4ExportProgress.h"
 #include "P4GameReplacement.h"
 #include "P4AddedContent.h"
 #include "P4CreatorReferencePreflight.h"
@@ -20,7 +21,9 @@
 #include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Serialization/JsonSerializer.h"
 
 FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, const FP4ExportSelectionPreview& Preview,
@@ -75,8 +78,24 @@ FP4KadanCreatorReview P4ReviewCreatorSelection(const FP4ModDescriptor& Mod, cons
         const FString Note = Own ? FP4MaterialNotDrawn::ReviewNote(Asset) : FString();
         return Note.IsEmpty() ? Note : TEXT(" ") + Note;
     };
-    for (FP4ExportSelectionRow& Row : Result.Rows)
+    FScopedSlowTask CreatorTask(
+        FMath::Max<float>(1.f, float(Result.Rows.Num())), FText::FromString(TEXT("Checking creator assets...")));
+    double LastProgressAt = 0.0;
+    for (int32 RowIndex = 0; RowIndex < Result.Rows.Num(); ++RowIndex)
     {
+        FP4ExportSelectionRow& Row = Result.Rows[RowIndex];
+        const double Now = FPlatformTime::Seconds();
+        const bool UpdateProgress = RowIndex == 0 || Now - LastProgressAt >= 0.05;
+        if (UpdateProgress)
+        {
+            LastProgressAt = Now;
+            P4PulseExportProgress();
+        }
+        CreatorTask.EnterProgressFrame(1.f,
+            UpdateProgress
+                ? FText::FromString(FString::Printf(TEXT("Checking creator assets (%d / %d): %s"), RowIndex + 1,
+                      Result.Rows.Num(), *FPackageName::GetShortName(Row.Package)))
+                : FText::GetEmpty());
         if (Row.Disposition == EP4ExportDisposition::UnchangedGame)
         {
             ++Result.UsesGame;

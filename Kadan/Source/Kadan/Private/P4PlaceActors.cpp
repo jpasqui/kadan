@@ -10,6 +10,7 @@
 #include "P4OriginalComponentReferences.h"
 #include "P4CollisionHelperDisplay.h"
 #include "Engine/World.h"
+#include "NavigationSystem.h"
 #include "P4AuthoringRows.h"
 #include "ActorFactories/ActorFactoryBlueprint.h"
 #include "ActorFactories/ActorFactoryClass.h"
@@ -40,6 +41,11 @@
 #include "P4NativeConstructionPreview.h"
 #include "P4GateWallPreview.h"
 #include "P4GameOptionsDetails.h"
+#include "P4CollisionDetails.h"
+#include "P4EnvControllerDetails.h"
+#include "P4NewCaveDetails.h"
+#include "P4WorldSettingsDetails.h"
+#include "P4GameplayVisualizers.h"
 #include "P4BuildObjectPreview.h"
 #include "P4LevelExport.h"
 #include "P4OriginalNavigationMesh.h"
@@ -63,8 +69,33 @@ bool P4VisitLoadedActorBlueprintParent(const FString& ParentExportText, TFunctio
 
 namespace
 {
-const FName Categories[] = {"P4Treasures", "P4Enemies", "P4Gameplay"};
-const TCHAR* Labels[] = {TEXT("Pikmin 4 Treasures"), TEXT("Pikmin 4 Enemies"), TEXT("Pikmin 4 Gameplay")};
+const FName Categories[] = {"P4Treasures", "P4Enemies", "P4Gameplay", "P4LevelAudio"};
+const TCHAR* Labels[] = {
+    TEXT("Pikmin 4 Treasures"), TEXT("Pikmin 4 Enemies"), TEXT("Pikmin 4 Gameplay"), TEXT("Pikmin 4 Level & Audio")};
+
+bool IsLevelUtilityActor(UClass* Class)
+{
+    bool bIsGameActor = false;
+    bool bIsUtility = false;
+    for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
+        if (Parent->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE))
+        {
+            const FString Name = Parent->GetName();
+            if (Name == TEXT("GActor"))
+                bIsGameActor = true;
+            if (Name == TEXT("WATERBOX") || Name == TEXT("CakMusicPlayerActor") ||
+                Name == TEXT("CakAmbientSoundActor") || Name == TEXT("EnvController") ||
+                Name == TEXT("CarrotSkySphere") || Name == TEXT("CarrotGameRule"))
+                bIsUtility = true;
+        }
+    if (!bIsUtility)
+        return false;
+    // GActor-derived utility actors (WATERBOX, CakAmbientSoundActor, CakMusicPlayerActor) must be placed from
+    // their Blueprints, not raw C++ classes (export refuses raw GActor C++ classes in P4PlacementIssue).
+    if (bIsGameActor && !Class->ClassGeneratedBy)
+        return false;
+    return true;
+}
 
 bool RecoveredActor(UClass* Class)
 {
@@ -72,6 +103,8 @@ bool RecoveredActor(UClass* Class)
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists | CLASS_NotPlaceable) ||
         FKismetEditorUtilities::IsClassABlueprintSkeleton(Class))
         return false;
+    if (IsLevelUtilityActor(Class))
+        return true;
     // Membership follows the original ancestry, including user-authored Blueprint children.
     for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
         if (Parent->GetOutermost()->GetName() == TEXT(P4_GAME_SCRIPT_PACKAGE) &&
@@ -82,6 +115,8 @@ bool RecoveredActor(UClass* Class)
 
 FName CategoryFor(UClass* Class)
 {
+    if (IsLevelUtilityActor(Class))
+        return Categories[3];
     for (UClass* Parent = Class; Parent; Parent = Parent->GetSuperClass())
     {
         if (Parent->GetPathName() == TEXT(P4_GAME_SCRIPT_PACKAGE ".OtakaraUniActor") ||
@@ -110,6 +145,10 @@ void FKadanModule::StartupModule()
     P4RegisterSwitchShaderCompiler();
     P4RegisterMaterialGameSettings();
     P4RegisterGameOptionsDetails();
+    P4RegisterCollisionDetails();
+    P4RegisterEnvControllerDetails();
+    P4RegisterNewCaveDetails();
+    P4RegisterWorldSettingsDetails();
 #if P4_KADAN_TEST_SEAMS
     P4RegisterKadanTestSeams();
 #endif
@@ -170,6 +209,7 @@ void FKadanModule::AfterEngineInit()
     P4StartOriginalComponentReferences();
     P4Kadan::InitializeMutationGuards();
     P4RegisterKadanEditor();
+    P4RegisterGameplayVisualizers();
     UP4AuthoringTools::EnableOriginalAssetDetails();
     if (GEngine && !ActorAddedHandle.IsValid())
         ActorAddedHandle = GEngine->OnLevelActorAdded().AddLambda(
@@ -226,6 +266,19 @@ void FKadanModule::AfterEngineInit()
                     P4HideOriginalCollisionHelpers(World);
                     P4RestoreOriginalActorAttachments(World);
                     P4ApplyOriginalLandscapeColorPreviews(World);
+                    // Stock game maps ship with the game's own navigation unless exported with rebuilt nav;
+                    // NoUpdateInEditor stops UE's automatic background nav rebuild from dirtying freshly opened maps
+                    // while still allowing explicit Build() calls (export, Set up level, Build Paths).
+                    if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+                    {
+                        NavSys->CancelBuild();
+                        NavSys->AddNavigationBuildLock(ENavigationBuildLock::NoUpdateInEditor);
+                    }
+                    // Clear open-time dirty marks caused by UE spawning editor-only nav actors or dropping
+                    // unshipped dev sublevels during load.
+                    for (ULevel* Level : World->GetLevels())
+                        if (Level && Level->GetOutermost())
+                            Level->GetOutermost()->SetDirtyFlag(false);
                 }
                 P4ApplyNativeConstructionPreviews(World);
                 Refresh();
@@ -342,7 +395,7 @@ int32 FKadanModule::Refresh(bool bLoadAssets)
             continue;
         // Compilation notifications can arrive mid-batch. Never force a Blueprint
         // load or CDO construction from those callbacks; explicit refresh may load assets.
-        if (!Class->FindPropertyByName(TEXT("GenerateInfo")))
+        if (!IsLevelUtilityActor(Class) && !Class->FindPropertyByName(TEXT("GenerateInfo")))
             continue;
         const AActor* Default = Cast<AActor>(Class->GetDefaultObject(bLoadAssets && !Blueprint));
         if (!Default)
@@ -370,6 +423,10 @@ void FKadanModule::ShutdownModule()
     P4UnregisterSwitchShaderCompiler();
     P4UnregisterMaterialGameSettings();
     P4UnregisterGameOptionsDetails();
+    P4UnregisterCollisionDetails();
+    P4UnregisterEnvControllerDetails();
+    P4UnregisterNewCaveDetails();
+    P4UnregisterWorldSettingsDetails();
     P4StopEditorExposure();
     P4StopOriginalComponentReferences();
     P4StopOriginalActorAttachments();
@@ -377,6 +434,7 @@ void FKadanModule::ShutdownModule()
     P4StopGateWallPreviews();
     P4StopBuildObjectPreviews();
     P4CancelQueuedBuildPreviews();
+    P4UnregisterGameplayVisualizers();
     P4UnregisterKadanEditor();
     P4Kadan::ShutdownMutationGuards();
 #if P4_KADAN_TEST_SEAMS

@@ -18,10 +18,8 @@ enum class EP4DandoriMenu : uint8
     TitleBattle UMETA(DisplayName = "Title screen Dandori Battle", ToolTip = "The title screen's Dandori Battle list."),
 };
 
-// A creator's Dandori stage. The creator fills in this form and builds the stage's level. Export makes the
-// game's scene data, placement counts, starting Pikmin table and menu row from it, and declares the stage
-// under "new_stages" in mod.json. This asset itself is never cooked.
-UCLASS(BlueprintType, meta = (DisplayName = "Dandori stage"))
+UCLASS(BlueprintType, meta = (DisplayName = "Dandori stage",
+    ToolTip = "Settings for a custom Dandori Challenge or Dandori Battle stage."))
 class KADAN_API UP4DandoriStage : public UDataAsset
 {
     GENERATED_BODY()

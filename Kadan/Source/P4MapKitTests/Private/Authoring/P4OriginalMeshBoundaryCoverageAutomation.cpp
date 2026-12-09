@@ -510,9 +510,14 @@ bool FP4OriginalLevelKeptTest::RunTest(const FString&)
             ResetLoaders(Made);
             Made->SetDirtyFlag(false);
         }
-        CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         const FString Content = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
         IFileManager::Get().Delete(*File, false, true, true);
+        // The import put the level's file in the asset registry. Take it out now: a listener that loads a removed
+        // asset (the engine's Python plugin) leaves an empty package, and the collection below removes that.
+        FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
+            .Get()
+            .ScanModifiedAssetFiles({File});
+        CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         for (FString Folder = FPaths::GetPath(File);
             FPaths::IsUnderDirectory(Folder, Content) && !FPaths::IsSamePath(Folder, Content);
             Folder = FPaths::GetPath(Folder))
@@ -672,9 +677,14 @@ bool FP4OriginalLevelChangesTest::RunTest(const FString&)
             ResetLoaders(Made);
             Made->SetDirtyFlag(false);
         }
-        CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         const FString Content = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
         IFileManager::Get().Delete(*File, false, true, true);
+        // The import put the level's file in the asset registry. Take it out now: a listener that loads a removed
+        // asset (the engine's Python plugin) leaves an empty package, and the collection below removes that.
+        FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
+            .Get()
+            .ScanModifiedAssetFiles({File});
+        CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         for (FString Up = FPaths::GetPath(File);
             FPaths::IsUnderDirectory(Up, Content) && !FPaths::IsSamePath(Up, Content); Up = FPaths::GetPath(Up))
             if (!IFileManager::Get().DeleteDirectory(*Up, false, false))

@@ -92,7 +92,7 @@ bool P4PlanDandoriStage(
         if (Path.IsNull())
             continue;
         if (!Path.GetSubPathString().IsEmpty() || !P4IsModContentPath(Names.PackageRoot, Path.GetLongPackageName()))
-            return Fail(Error, TEXT("Choose textures of this mod's own for the stage's pictures."));
+            return Fail(Error, TEXT("Use custom textures for stage images."));
         In.Pictures.push_back(Utf8(Path.ToString()));
     }
     if (Form->Menu != EP4DandoriMenu::TitleBattle)
@@ -105,12 +105,12 @@ bool P4PlanDandoriStage(
     }
     const FSoftObjectPath LevelPath = Form->Level.ToSoftObjectPath();
     if (LevelPath.IsNull() || !LevelPath.GetSubPathString().IsEmpty())
-        return Fail(Error, TEXT("Choose the stage's level."));
+        return Fail(Error, TEXT("Assign a level."));
     const FString WorldPackage = LevelPath.GetLongPackageName();
     In.World = Utf8(WorldPackage);
     UWorld* World = Form->Level.LoadSynchronous();
     if (!World || !World->PersistentLevel)
-        return Fail(Error, TEXT("Save the stage's level, then choose it again."));
+        return Fail(Error, TEXT("Save the stage level before exporting."));
     TArray<FString> Sublevels;
     for (const ULevelStreaming* Streaming : World->GetStreamingLevels())
         if (Streaming)
@@ -169,10 +169,9 @@ bool P4DandoriStageSection(const TArray<const UP4DandoriStage*>& Stages, const F
         if (!P4PlanDandoriStage(Form, Mod, Plan, Error))
             return false;
         if (Ids.Contains(Plan.Id))
-            return Fail(Error, TEXT("Two Dandori stages use the ID ") + Plan.Id + TEXT(". Give each its own."));
+            return Fail(Error, TEXT("Duplicate stage ID: ") + Plan.Id + TEXT("."));
         if (Worlds.Contains(Plan.World.ToLower()))
-            return Fail(Error, TEXT("Two Dandori stages use the level ") + FPackageName::GetShortName(Plan.World) +
-                    TEXT(". Give each stage a level of its own."));
+            return Fail(Error, TEXT("Multiple stages use the same level: ") + FPackageName::GetShortName(Plan.World) + TEXT("."));
         Ids.Add(Plan.Id);
         Worlds.Add(Plan.World.ToLower());
         if (All.Num())

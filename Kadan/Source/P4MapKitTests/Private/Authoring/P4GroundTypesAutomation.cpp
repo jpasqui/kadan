@@ -7,9 +7,12 @@
 #include "Engine/World.h"
 #include "Editor.h"
 #include "AssetRegistryModule.h"
+#include "Engine/CollisionProfile.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Modules/ModuleManager.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "PropertyEditorModule.h"
 #include "UObject/StrongObjectPtr.h"
 #include "AI/Navigation/NavRelevantInterface.h"
 #include "NavMesh/RecastNavMeshGenerator.h"
@@ -176,6 +179,201 @@ bool FP4CreatorGroundWithoutShapesTest::RunTest(const FString&)
         P4SetCreatorGroundType(Actor, Soil, Error));
     TestEqual(TEXT("The visible and hidden components are the only two meshes"),
         TInlineComponentArray<UStaticMeshComponent*>(Actor).Num(), 2);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4MultiSlotCollisionAuthoringTest, "P4MapKit.Parity.MultiSlotCollisionAuthoring",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4MultiSlotCollisionAuthoringTest::RunTest(const FString&)
+{
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("The editor world is available"), World))
+        return false;
+
+    // 1. Verify native Details panel registrations are active for all 4 collision layouts.
+    FPropertyEditorModule& PropEditor =
+        FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor"));
+    TestTrue(TEXT("StaticCollisionComponent has a registered Details layout"),
+        PropEditor.GetClassNameToDetailLayoutNameMap().Contains(TEXT("StaticCollisionComponent")));
+    TestTrue(TEXT("StaticMeshActor has a registered Details layout"),
+        PropEditor.GetClassNameToDetailLayoutNameMap().Contains(TEXT("StaticMeshActor")));
+    TestTrue(TEXT("LandscapeProxy has a registered Details layout"),
+        PropEditor.GetClassNameToDetailLayoutNameMap().Contains(TEXT("LandscapeProxy")));
+
+    // 2. Import two creator meshes: one multi-slot visual/terrain mesh and one separate collision mesh.
+    TStrongObjectPtr<UStaticMesh> MultiMesh(Cast<UStaticMesh>(
+        P4ExportDriverTest::ImportOwn(*this, TEXT("/Game/Mods/MultiSlotCollisionTest"), TEXT("SM_Multi"), true)));
+    TStrongObjectPtr<UStaticMesh> SeparateCol(Cast<UStaticMesh>(
+        P4ExportDriverTest::ImportOwn(*this, TEXT("/Game/Mods/MultiSlotCollisionTest"), TEXT("COL_Separate"), true)));
+    if (!TestNotNull(TEXT("Multi-slot creator mesh imported"), MultiMesh.Get()) ||
+        !TestNotNull(TEXT("Separate collision creator mesh imported"), SeparateCol.Get()))
+        return false;
+    ON_SCOPE_EXIT
+    {
+        for (UStaticMesh* M : {MultiMesh.Get(), SeparateCol.Get()})
+        {
+            if (!M)
+                continue;
+            FAssetRegistryModule::AssetDeleted(M);
+            M->ClearFlags(RF_Public | RF_Standalone);
+            M->MarkPendingKill();
+            M->GetOutermost()->SetDirtyFlag(false);
+        }
+        MultiMesh.Reset();
+        SeparateCol.Reset();
+    };
+
+    auto GiveBox = [](UStaticMesh* Mesh)
+    {
+        Mesh->CreateBodySetup();
+        FKBoxElem Box;
+        Box.X = Box.Y = Box.Z = 100;
+        Mesh->BodySetup->AggGeom.BoxElems.Add(Box);
+        Mesh->BodySetup->InvalidatePhysicsData();
+        Mesh->BodySetup->CreatePhysicsMeshes();
+    };
+    GiveBox(MultiMesh.Get());
+    GiveBox(SeparateCol.Get());
+
+    // Give MultiMesh 3 named material slots (Ground Soil, Wall WoodThick slide, Ceiling Rock).
+    MultiMesh->StaticMaterials.SetNum(3);
+    MultiMesh->StaticMaterials[0].MaterialSlotName = FName(TEXT("MI_Tag_G_Soil_cx"));
+    MultiMesh->StaticMaterials[1].MaterialSlotName = FName(TEXT("MI_Tag_W_WoodThick_cs"));
+    MultiMesh->StaticMaterials[2].MaterialSlotName = FName(TEXT("MI_Tag_C_Rock_c"));
+    SeparateCol->StaticMaterials.SetNum(2);
+    SeparateCol->StaticMaterials[0].MaterialSlotName = FName(TEXT("MI_Tag_G_Sand_cx"));
+    SeparateCol->StaticMaterials[1].MaterialSlotName = FName(TEXT("W_IgnoreRadar"));
+
+    TArray<uint32> AutoDetected;
+    int32 MatchedCount = 0;
+    TestTrue(TEXT("Auto-detection matches all 3 MI_Tag_* slots"),
+        P4AutoDetectMeshSlotTags(MultiMesh.Get(), AutoDetected, MatchedCount));
+    TestEqual(TEXT("Auto-detection matched count"), MatchedCount, 3);
+    if (AutoDetected.Num() == 3)
+    {
+        TestEqual(TEXT("Slot 0 auto-detected as G_Soil_cx"), AutoDetected[0], 0x80400022u);
+        TestEqual(TEXT("Slot 1 auto-detected as W_WoodThick_cs"), AutoDetected[1], 0xc0c0000au);
+        TestEqual(TEXT("Slot 2 auto-detected as C_Rock_c"), AutoDetected[2], 0x41c00002u);
+    }
+
+    AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>();
+    if (!TestNotNull(TEXT("Creator StaticMeshActor spawned"), Actor))
+        return false;
+    ON_SCOPE_EXIT { World->EditorDestroyActor(Actor, false); };
+    Actor->GetStaticMeshComponent()->SetStaticMesh(MultiMesh.Get());
+
+    // 3. Enable visual CP_Dither first, then attach CP_Terrain and confirm CP_Dither is preserved.
+    FString Error;
+    if (!TestTrue(TEXT("Visual mesh accepts CP_Dither"),
+            P4SetCreatorVisualDither(Actor->GetStaticMeshComponent(), true, Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestEqual(TEXT("Visual mesh uses CP_Dither"), Actor->GetStaticMeshComponent()->GetCollisionProfileName(),
+        FName(TEXT("CP_Dither")));
+
+    UStaticMeshComponent* TerrainComp = nullptr;
+    if (!TestTrue(TEXT("Attach CP_Terrain with auto-detected multi-slot tags"),
+            P4AttachCreatorCollisionComponent(Actor, nullptr, FName(TEXT("CP_Terrain")), {}, TerrainComp, Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestEqual(TEXT("Visual CP_Dither is preserved after attaching collision"),
+        Actor->GetStaticMeshComponent()->GetCollisionProfileName(), FName(TEXT("CP_Dither")));
+
+    TArray<uint32> ReadTags;
+    TestTrue(TEXT("Multi-slot tags read back from StaticCollisionComponent"), P4ReadGroundTags(TerrainComp, ReadTags));
+    if (TestEqual(TEXT("Read back 3 distinct per-slot tags"), ReadTags.Num(), 3))
+    {
+        TestEqual(TEXT("Slot 0 tag"), ReadTags[0], 0x80400022u);
+        TestEqual(TEXT("Slot 1 tag"), ReadTags[1], 0xc0c0000au);
+        TestEqual(TEXT("Slot 2 tag"), ReadTags[2], 0x41c00002u);
+    }
+
+    // 4. Update all 3 slot tags to distinct custom values + switch to CP_TerrainIgnorePikmin and back.
+    const TArray<uint32> CustomTags = {0x83c00022u, 0xc2c00002u, 0x45000102u};
+    if (!TestTrue(TEXT("Update per-slot tags + profile"),
+            P4SetComponentCollisionTags(TerrainComp, CustomTags, FName(TEXT("CP_TerrainIgnorePikmin")), Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestEqual(TEXT("Collision profile updated to CP_TerrainIgnorePikmin"), TerrainComp->GetCollisionProfileName(),
+        FName(TEXT("CP_TerrainIgnorePikmin")));
+    TestTrue(TEXT("CP_TerrainIgnorePikmin affects navigation"), TerrainComp->CanEverAffectNavigation());
+    TestTrue(TEXT("Updated multi-slot tags read back"), P4ReadGroundTags(TerrainComp, ReadTags));
+    TestEqual(TEXT("Updated multi-slot tags match exactly"), ReadTags, CustomTags);
+
+    // 5. Attach a SECOND collision component with a SEPARATE collision mesh and CP_DroneWall profile.
+    UStaticMeshComponent* DroneComp = nullptr;
+    if (!TestTrue(TEXT("Attach separate collision mesh with CP_DroneWall"),
+            P4AttachCreatorCollisionComponent(
+                Actor, SeparateCol.Get(), FName(TEXT("CP_DroneWall")), {}, DroneComp, Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestTrue(TEXT("Drone wall uses separate collision mesh"), DroneComp->GetStaticMesh() == SeparateCol.Get());
+    TestTrue(TEXT("Visual mesh stays on SM_Multi"), Actor->GetStaticMeshComponent()->GetStaticMesh() == MultiMesh.Get());
+    TestEqual(TEXT("Drone wall profile is CP_DroneWall"), DroneComp->GetCollisionProfileName(),
+        FName(TEXT("CP_DroneWall")));
+    TestFalse(TEXT("Drone wall does not affect navigation"), DroneComp->CanEverAffectNavigation());
+    TestTrue(TEXT("Drone wall auto-detected separate mesh slot tags"), P4ReadGroundTags(DroneComp, ReadTags));
+    if (TestEqual(TEXT("Separate collision mesh has 2 slot tags"), ReadTags.Num(), 2))
+    {
+        TestEqual(TEXT("Separate mesh slot 0"), ReadTags[0], 0x83c00022u);
+        TestEqual(TEXT("Separate mesh slot 1"), ReadTags[1], 0xc0000040u);
+    }
+
+    // 6. Swap TerrainComp to SeparateCol via P4SetComponentCollisionMesh and confirm slot count resizes cleanly.
+    if (!TestTrue(TEXT("Swap collision mesh on existing component"),
+            P4SetComponentCollisionMesh(TerrainComp, SeparateCol.Get(), Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestTrue(TEXT("Swapped component mesh updated"), TerrainComp->GetStaticMesh() == SeparateCol.Get());
+    TestTrue(TEXT("Swapped component tags resized to 2"), P4ReadGroundTags(TerrainComp, ReadTags) && ReadTags.Num() == 2);
+
+    // 7. Refuse invalid visual profile on StaticCollisionComponent and cleanly remove DroneComp.
+    TestFalse(TEXT("CP_Dither is refused on StaticCollisionComponent"),
+        P4SetComponentCollisionTags(TerrainComp, ReadTags, FName(TEXT("CP_Dither")), Error));
+    TestTrue(TEXT("Remove instance-added DroneComp"), P4RemoveCreatorCollisionComponent(DroneComp, Error));
+    TestTrue(TEXT("Disable visual CP_Dither"), P4SetCreatorVisualDither(Actor->GetStaticMeshComponent(), false, Error));
+    TestTrue(TEXT("Visual mesh returns to NoCollision"),
+        Actor->GetStaticMeshComponent()->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+
+    // 8. Removing the last physical collision component gives back only what adding one took: a visual mesh the
+    // add turned off blocks again, and a mesh that was off for another reason stays off.
+    UStaticMeshComponent* VisualComp = Actor->GetStaticMeshComponent();
+    TestTrue(TEXT("Remove the last physical collision component"),
+        P4RemoveCreatorCollisionComponent(TerrainComp, Error));
+    TestEqual(TEXT("A visual mesh on the NoCollision profile stays off"), VisualComp->GetCollisionProfileName(),
+        UCollisionProfile::NoCollision_ProfileName);
+    VisualComp->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+    UStaticMeshComponent* PhysicalComp = nullptr;
+    UStaticMeshComponent* QueryComp = nullptr;
+    if (!TestTrue(TEXT("Attach CP_Terrain to a blocking visual mesh"),
+            P4AttachCreatorCollisionComponent(Actor, nullptr, FName(TEXT("CP_Terrain")), {}, PhysicalComp, Error)) ||
+        !TestTrue(TEXT("Attach CP_DroneWall beside it"),
+            P4AttachCreatorCollisionComponent(
+                Actor, SeparateCol.Get(), FName(TEXT("CP_DroneWall")), {}, QueryComp, Error)))
+    {
+        AddError(Error);
+        return false;
+    }
+    TestTrue(TEXT("Adding physical collision turns the visual mesh off"),
+        VisualComp->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+    TestTrue(TEXT("Remove the physical component"), P4RemoveCreatorCollisionComponent(PhysicalComp, Error));
+    TestEqual(TEXT("The visual mesh blocks again"), VisualComp->GetCollisionProfileName(),
+        UCollisionProfile::BlockAll_ProfileName);
+    VisualComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TestTrue(TEXT("Remove the query-only component"), P4RemoveCreatorCollisionComponent(QueryComp, Error));
+    TestTrue(TEXT("Removing a query-only component leaves the visual mesh off"),
+        VisualComp->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+
     return !HasAnyErrors();
 }
 #endif

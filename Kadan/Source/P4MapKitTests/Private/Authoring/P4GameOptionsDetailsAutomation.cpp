@@ -59,8 +59,19 @@ bool FP4GameOptionsDetailsTest::RunTest(const FString&)
     FProperty* DemoBind = FindFProperty<FProperty>(Circulator, TEXT("DemoBindName"));
     TestTrue(TEXT("the new placement shows the inherited option"),
         P4GameOptionsOf(Added).Contains(TPair<UObject*, FProperty*>(Added, DemoBind)));
-    TestFalse(TEXT("the new placement cannot write an option in an unverified blob"),
+    TestTrue(TEXT("the new placement writes an option in a verified blob"),
         P4GameOptionReachesGame(Added, Added, DemoBind));
+
+    if (UClass* GuardRail = FindObject<UClass>(nullptr, TEXT("/Script/Carrot4.GuardRailActor")))
+    {
+        AActor* Unverified = World->SpawnActor<AActor>(GuardRail);
+        if (TestNotNull(TEXT("a new unverified placement"), Unverified))
+        {
+            FProperty* GuardDemoBind = FindFProperty<FProperty>(GuardRail, TEXT("DemoBindName"));
+            TestFalse(TEXT("a new placement cannot write an option in an unverified blob"),
+                P4GameOptionReachesGame(Unverified, Unverified, GuardDemoBind));
+        }
+    }
 
     AStaticMeshActor* Plain = World->SpawnActor<AStaticMeshActor>();
     TestEqual(TEXT("a mesh actor has no game options"), P4GameOptionsOf(Plain).Num(), 0);

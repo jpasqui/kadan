@@ -91,13 +91,13 @@ bool P4PlanNewCave(const UP4NewCave* Form, const FP4ModDescriptor& Mod, FP4NewCa
     {
         const FSoftObjectPath Path = Level.ToSoftObjectPath();
         if (Path.IsNull() || !Path.GetSubPathString().IsEmpty())
-            return Fail(Error, TEXT("Choose a level for each of the cave's floors."));
+            return Fail(Error, TEXT("Assign a level for each cave floor."));
         if (!P4IsModContentPath(Names.PackageRoot, Path.GetLongPackageName()))
-            return Fail(Error, TEXT("Each of the cave's floors is a level of this mod's own."));
+            return Fail(Error, TEXT("Cave floors must be custom levels."));
         UWorld* World = Level.LoadSynchronous();
         if (!World || !World->PersistentLevel)
-            return Fail(Error, TEXT("Save the floor's level ") + FPackageName::GetShortName(Path.GetLongPackageName()) +
-                    TEXT(", then choose it again."));
+            return Fail(Error, TEXT("Save the floor level ") + FPackageName::GetShortName(Path.GetLongPackageName()) +
+                    TEXT(" before exporting."));
         TArray<FString> Sublevels;
         for (const ULevelStreaming* Streaming : World->GetStreamingLevels())
             if (Streaming)
@@ -135,7 +135,6 @@ bool P4PlanNewCave(const UP4NewCave* Form, const FP4ModDescriptor& Mod, FP4NewCa
     Plan.Shown = P4AreaPikminMask(Form->PikminShown);
     Plan.Found = P4AreaPikminMask(Form->PikminFound);
     Plan.bDark = Form->bDark;
-    Plan.Entrance = Form->Entrance.ToSoftObjectPath();
     Plan.Entry = Wide(Cave::Entry(In, N));
     for (int32 Index = 0; Index < int32(N.Floors.size()); ++Index)
     {
@@ -181,17 +180,17 @@ bool P4NewCaveSection(const TArray<const UP4NewCave*>& Caves, const FP4ModDescri
     {
         const FP4NewCavePlan& Plan = All[Index];
         if (Ids.Contains(Plan.Id))
-            return Fail(Error, TEXT("Two caves use the ID ") + Plan.Id + TEXT(". Give each its own."));
+            return Fail(Error, TEXT("Duplicate cave ID: ") + Plan.Id + TEXT("."));
         Ids.Add(Plan.Id);
         for (const FP4NewCaveFloor& Floor : Plan.Floors)
         {
             if (Worlds.Contains(Floor.World.ToLower()))
-                return Fail(Error, TEXT("Two caves use the level ") + Floor.World + TEXT(". Give each floor a level of its own."));
+                return Fail(Error, TEXT("Multiple caves use the same level: ") + Floor.World + TEXT("."));
             Worlds.Add(Floor.World.ToLower());
         }
         const TSoftObjectPtr<UP4NewArea>& Area = Caves[Index]->Area;
         if (!Area.ToSoftObjectPath().IsNull() && ++InArea.FindOrAdd(Area.ToSoftObjectPath().ToString()) > int32(Cave::kCavesPerArea))
-            return Fail(Error, TEXT("An area holds more than seven caves. The game's list of areas shows seven."));
+            return Fail(Error, TEXT("Area has more than 7 caves (Pikmin 4 displays at most 7 per area)."));
         Section += (Index ? TEXT(",\"") : TEXT("\"")) + Plan.Id + TEXT("\":") + Plan.Entry;
     }
     if (!All.Num())
@@ -336,6 +335,18 @@ bool FP4PointPortals::Point(AActor* Actor, FName To)
     Before.Add({Trigger, Field, *Value});
     *Value = To;
     return true;
+}
+
+bool FP4PointPortals::PointIfUnset(AActor* Actor, FName To)
+{
+    UActorComponent* Trigger = P4PortalTrigger(Actor);
+    FNameProperty* Field = Trigger ? FindFProperty<FNameProperty>(Trigger->GetClass(), TEXT("ToLevelName")) : nullptr;
+    if (!Field)
+        return false;
+    const FName Current = *Field->ContainerPtrToValuePtr<FName>(Trigger);
+    if (!Current.IsNone())
+        return true;
+    return Point(Actor, To);
 }
 
 FP4PointPortals::~FP4PointPortals()

@@ -178,13 +178,13 @@ FString FGameSession::Status() const
     if (Preview == EPreview::Resuming)
         return TEXT("Resuming preview");
     if (Preview == EPreview::Paused)
-        return TEXT("Paused · ") + World;
+        return TEXT("Paused: ") + World;
     if (Preview == EPreview::Stopped)
-        return TEXT("Stopped · ") + World;
+        return TEXT("Stopped: ") + World;
     if (World.IsEmpty())
         return TEXT("Connected");
     FString Out = Mirror ? FString::Printf(TEXT("%s  %d actors"), *World, Mirror->Count())
-                         : TEXT("Connected · ") + World;
+                         : TEXT("Connected: ") + World;
     if (Mirror && Mirror->Missing())
         Out += FString::Printf(TEXT(", %d classes not in the project"), Mirror->Missing());
     return Out;

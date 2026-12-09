@@ -23,7 +23,7 @@ class FKadanImportPage
     // Read the game folder unless it is already read and current.
     void QueueGameFolder();
 
-    void QueueImport(bool KeepExisting);
+    void QueueImport(bool KeepExisting, bool OverwriteSelectedEdits = false);
 
     // Counts what the selection needs once the boxes stop changing. The panel calls it twice a second.
     void Tick();
@@ -41,8 +41,8 @@ class FKadanImportPage
     bool ProjectReady = false, RestartRequired = false;
     FString ProjectSetupReason;
     FString Search, PackageFolder, ImportSummary, ImportDetails;
-    bool ReviewWanted = false;
-    double SelectionChangedAt = 0;
+    bool OnlyImported = false;
+    bool InProjectScanned = false;
     // The project's disk was almost full when the selection was last counted, and when that was looked at.
     bool ProjectDiskFull = false;
     double DiskCheckedAt = 0;
@@ -56,19 +56,22 @@ class FKadanImportPage
     TArray<TSharedPtr<FSourceFolder>> FolderRoots;
     TSharedPtr<STreeView<TSharedPtr<FSourceFolder>>> FolderTree;
     TArray<TSharedPtr<FString>> ImportNotes;
-    TArray<TSharedPtr<FString>> Kinds;
-    TSharedPtr<FString> SelectedKind;
-    TSharedPtr<SComboBox<TSharedPtr<FString>>> KindPicker;
     TWeakPtr<SWindow> RepairWindow;
 
     void RefreshProjectSetup();
 
     void ChooseTool(bool IsRepak);
 
+    void PrimeInProjectCache();
+
     bool InProject(const FString &Package);
 
     // Whether any selected package is already in the project, which makes Import a reimport.
     bool ReimportSelected();
+
+    void UpdateSelectionSummary();
+
+    void SelectAllImported();
 
     void InvalidateImportReview();
 

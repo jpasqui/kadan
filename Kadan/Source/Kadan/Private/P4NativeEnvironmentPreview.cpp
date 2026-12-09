@@ -240,8 +240,20 @@ FString Field(const TSharedPtr<FJsonObject>& Object, const TCHAR* Name)
 int32 ApplyOne(AActor* Actor, const TSharedPtr<FJsonObject>& Json)
 {
     UWorld* World = Actor->GetWorld();
+    FString SceneSlot = Field(Json, TEXT("scene"));
+    // Preview EnvParamSceneNight when transient night-preview flags are enabled and a night scene is assigned.
+    FFound NightFlag;
+    const bool bPreviewNight = (Find(Actor, TEXT("bDebugNightTime"), NightFlag) && Read(NightFlag, 0).Flag) ||
+        (Find(Actor, TEXT("bOverrideNightTime"), NightFlag) && Read(NightFlag, 0).Flag);
+    if (bPreviewNight)
+    {
+        FFound NightProp;
+        if (Find(Actor, TEXT("EnvParamSceneNight"), NightProp) && CastField<FObjectPropertyBase>(NightProp.Property) &&
+            CastField<FObjectPropertyBase>(NightProp.Property)->GetObjectPropertyValue(NightProp.At))
+            SceneSlot = TEXT("EnvParamSceneNight");
+    }
     FFound SceneProperty;
-    if (!Find(Actor, Field(Json, TEXT("scene")), SceneProperty) || !CastField<FObjectPropertyBase>(SceneProperty.Property))
+    if (!Find(Actor, SceneSlot, SceneProperty) || !CastField<FObjectPropertyBase>(SceneProperty.Property))
         return 0;
     UObject* Scene = CastField<FObjectPropertyBase>(SceneProperty.Property)->GetObjectPropertyValue(SceneProperty.At);
     if (!Scene)
