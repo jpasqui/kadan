@@ -1,4 +1,5 @@
 #include "P4KadanPanelModsPage.h"
+#include "Containers/Ticker.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SHyperlink.h"
 #include "Widgets/Input/SComboButton.h"
@@ -26,12 +27,24 @@ void FKadanModsPage::Prepare()
 void FKadanModsPage::Tick()
 {
     // What ships is worked out by itself once the content stops changing.
-    if (!ReviewWanted || !ActiveMod || !SelectionRows.Num() || FPlatformTime::Seconds() - ChangedAt < 1.5)
+    if (Reviewing || !ReviewWanted || !ActiveMod || !SelectionRows.Num() || FPlatformTime::Seconds() - ChangedAt < 1.5)
         return;
     ReviewWanted = false;
-    TGuardValue<FString> KeepMessage(Host.Message, Host.Message);
-    TGuardValue<bool> KeepError(Host.NoticeError, Host.NoticeError);
-    ReviewExport(false);
+    const uint64 Gen = ++ReviewGeneration;
+    const TWeakPtr<SKadanPanel> WeakPanel = Host.Self();
+    // Run from the core ticker rather than inside Slate's active-timer tick so any delayed slow-task
+    // progress dialog can safely tick Slate without re-entering the panel's current draw pass.
+    FTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+        [this, WeakPanel, Gen](float)
+        {
+            const auto Panel = WeakPanel.Pin();
+            if (!Panel || Panel->Busy || Reviewing || ReviewGeneration != Gen || !ActiveMod || !SelectionRows.Num())
+                return false;
+            TGuardValue<FString> KeepMessage(Host.Message, Host.Message);
+            TGuardValue<bool> KeepError(Host.NoticeError, Host.NoticeError);
+            ReviewExport(false, true);
+            return false;
+        }));
 }
 
 TSharedPtr<FP4ModDescriptor> FKadanModsPage::CurrentMod() const

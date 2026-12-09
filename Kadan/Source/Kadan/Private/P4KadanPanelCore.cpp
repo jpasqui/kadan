@@ -183,7 +183,10 @@ void SKadanPanel::ReloadSharedSettings()
 {
     ReadSettings();
     if (ModsPage)
+    {
+        ModsPage->InvalidateReviewCache();
         ModsPage->SettingsChanged();
+    }
 }
 
 void SKadanPanel::QueueOperation(const FString& Status, TFunction<void()> Operation, bool BackendOwnsProgress)

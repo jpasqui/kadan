@@ -25,6 +25,9 @@ class FKadanModsPage
     // A saved setting changed, so the current export review no longer holds.
     void SettingsChanged();
 
+    // Drop cached clean original comparisons (e.g. after shared import/game-folder settings change).
+    void InvalidateReviewCache();
+
     void AssetModified(UObject *Object);
 
     bool CreatorPackageRoot(FString &Root, FString &Error) const;
@@ -70,6 +73,9 @@ class FKadanModsPage
     // Ship edited game levels whole instead of as lists of their changes.
     bool Native = false;
     bool ReviewWanted = false;
+    bool Reviewing = false;
+    uint64 ReviewGeneration = 0;
+    FP4CleanOriginalCache CleanOriginalCache;
     double ChangedAt = 0;
     FString LastExportDirectory, LastExportLine;
     TWeakPtr<SWindow> IdentityWindow;
@@ -128,7 +134,7 @@ class FKadanModsPage
 
     FP4ExportModRequest ExportRequest() const;
 
-    void ReviewExport(bool PublishReadyStatus = true);
+    void ReviewExport(bool PublishReadyStatus = true, bool UseCache = true);
 
     void ExportMod();
     // Shows why the last export stopped, after its progress window has closed.

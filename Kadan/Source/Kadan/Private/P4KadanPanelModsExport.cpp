@@ -4,8 +4,10 @@
 #include "ContentBrowserModule.h"
 #include "HAL/FileManager.h"
 #include "IContentBrowserSingleton.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/MessageDialog.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 
 namespace P4KadanEditorPrivate
 {
@@ -31,6 +33,11 @@ void FKadanModsPage::SettingsChanged()
     WantReview();
 }
 
+void FKadanModsPage::InvalidateReviewCache()
+{
+    CleanOriginalCache.Empty();
+}
+
 void FKadanModsPage::WantReview()
 {
     ReviewWanted = true;
@@ -39,7 +46,18 @@ void FKadanModsPage::WantReview()
 
 void FKadanModsPage::AssetModified(UObject* Object)
 {
-    if (!Object || Host.Busy || !HasReview || Object->GetOutermost() == GetTransientPackage())
+    if (!Object || Object->GetOutermost() == GetTransientPackage())
+    {
+        return;
+    }
+    if (!Reviewing)
+    {
+        if (Object->IsA<UMaterialInterface>())
+            CleanOriginalCache.Empty();
+        else
+            CleanOriginalCache.Remove(Object->GetOutermost()->GetFName());
+    }
+    if (Host.Busy || Reviewing || !HasReview)
     {
         return;
     }
@@ -149,7 +167,8 @@ void FKadanModsPage::ResetPackageToGame(const FString& Package)
                 ExportDetails = Error;
                 return;
             }
-            ReviewExport(false);
+            CleanOriginalCache.Empty();
+            ReviewExport(false, true);
             if (ExportReady)
             {
                 Host.NoticeError = false;
@@ -241,6 +260,7 @@ void FKadanModsPage::ApplyModSelection(TSharedPtr<FP4ModDescriptor> Mod)
     ExportReady = false;
     ReviewCurrent = false;
     HasReview = false;
+    CleanOriginalCache.Empty();
     ExportSummary.Empty();
     SelectionRows.Empty();
     ShippingRows.Empty();
@@ -358,9 +378,18 @@ FP4ExportModRequest FKadanModsPage::ExportRequest() const
     return Request;
 }
 
-void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
+void FKadanModsPage::ReviewExport(bool PublishReadyStatus, bool UseCache)
 {
-    Host.WriteSettings();
+    if (Reviewing)
+        return;
+    TGuardValue<bool> ReviewingGuard(Reviewing, true);
+    TGuardValue<bool> BusyGuard(Host.Busy, true);
+    ++ReviewGeneration;
+    ReviewWanted = false;
+    ON_SCOPE_EXIT
+    {
+        ReviewWanted = false;
+    };
     ExportReady = false;
     Host.NoticeError = true;
     ExportDetails.Empty();
@@ -392,8 +421,17 @@ void FKadanModsPage::ReviewExport(bool PublishReadyStatus)
     UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
     FP4KadanModReview Review;
     FString Why;
-    if (!P4KadanReviewMod(Request, World, Review, Why))
+    if (!P4KadanReviewMod(Request, World, Review, Why, UseCache ? &CleanOriginalCache : nullptr))
     {
+        if (P4ExportCancelRequested())
+        {
+            ReviewCurrent = false;
+            HasReview = false;
+            ExportSummary.Empty();
+            Host.NoticeError = false;
+            Host.Message = TEXT("Export canceled.");
+            return;
+        }
         UE_LOG(LogTemp, Warning, TEXT("Kadan export review: %s"), *Why);
         ExportDetails = Why;
         ExportIssueNext = TEXT("Export review failed (see Output Log). Verify game folder and tools in Kadan Import.");
@@ -458,12 +496,23 @@ void FKadanModsPage::ExportMod()
         Host.Message = TEXT("Choose a mod first.");
         return;
     }
+    Host.WriteSettings();
+    CleanOriginalCache.Empty();
     // Revalidate normally without replacing the active export's status
     // with the standalone review's success message before publishing.
-    ReviewExport(false);
+    ReviewExport(false, false);
     if (!ExportReady)
     {
-        Host.Message = TEXT("Export blocked. Resolve the issues listed below.");
+        if (P4ExportCancelRequested())
+        {
+            Host.NoticeError = false;
+            Host.Message = TEXT("Export canceled.");
+            ExportIssueNext.Reset();
+        }
+        else
+        {
+            Host.Message = TEXT("Export blocked. Resolve the issues listed below.");
+        }
         return;
     }
     FP4ExportModResult Result;

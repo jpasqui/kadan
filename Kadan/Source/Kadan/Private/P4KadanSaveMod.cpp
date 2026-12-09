@@ -2,18 +2,29 @@
 #include "P4ExportProgress.h"
 #include "Engine/World.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopedSlowTask.h"
 #include "UObject/Package.h"
 
-bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanModReview& Out, FString& Error)
+bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap, FP4KadanModReview& Out, FString& Error,
+    FP4CleanOriginalCache* CleanOriginalCache)
 {
     Out = FP4KadanModReview();
     if (!P4ReportExportStage(EP4ExportStage::Review, Request.Mod.Id, Error))
         return false;
+    // Standalone UI review (outside ExportMod's progress window) shows a delayed native progress bar so
+    // tiny mods remain instant while large mods stay responsive instead of freezing the editor.
+    FScopedSlowTask ReviewTask(100.f, FText::FromString(TEXT("Checking mod contents...")));
+    if (!P4HasExportProgressObserver())
+        ReviewTask.MakeDialogDelayed(0.5f, false);
+    ReviewTask.EnterProgressFrame(10.f, FText::FromString(TEXT("Reading game asset inventory...")));
     const FString Check = FPaths::ProjectSavedDir() / TEXT("Kadan/ExportCheck");
     if (!P4ReadExportGameInventory(Request.Tools, Request.GamePaksDirectory, Check, Out.Inventory, Error))
         return false;
-    if (!P4PreviewExportSelection(Request.Mod, Request.Roots, Out.Inventory, {}, Out.Selection, Error))
+    ReviewTask.EnterProgressFrame(70.f, FText::FromString(TEXT("Checking mod assets...")));
+    if (!P4PreviewExportSelection(
+            Request.Mod, Request.Roots, Out.Inventory, {}, Out.Selection, Error, CleanOriginalCache))
         return false;
+    ReviewTask.EnterProgressFrame(20.f, FText::FromString(TEXT("Checking creator assets...")));
     Out.Creator = P4ReviewCreatorSelection(
         Request.Mod, Out.Selection, OpenMap, &Out.Inventory, nullptr, Request.ExtractedGameDirectory);
     // What only Tsuchi does, told when the mod is cooked for the game without it. Without Tsuchi the mod is plain

@@ -11,6 +11,6 @@ struct FP4KadanModReview
 
 // Both the panel and scripting review the same selection and other project mods.
 KADAN_API bool P4KadanReviewMod(FP4ExportModRequest& Request, UWorld* OpenMap,
-    FP4KadanModReview& Out, FString& Error);
+    FP4KadanModReview& Out, FString& Error, FP4CleanOriginalCache* CleanOriginalCache = nullptr);
 KADAN_API bool P4KadanExportMod(FP4ExportModRequest Request, UWorld* OpenMap,
     FP4ExportModResult& Out, FString& Error);

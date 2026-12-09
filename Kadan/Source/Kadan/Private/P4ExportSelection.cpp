@@ -3,6 +3,7 @@
 #include "P4Common.h"
 #include "P4GamePaths.h"
 #include "P4ExportContainer.h"
+#include "P4ExportProgress.h"
 #include "P4GameReplacement.h"
 #include "P4KadanAssetPolicy.h"
 #include "P4OriginalRecord.h"
@@ -13,9 +14,11 @@
 #include "Materials/MaterialInstance.h"
 #include "AssetRegistryModule.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Modules/ModuleManager.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -181,7 +184,7 @@ bool P4WriteExportRoots(
 
 bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4ExportRoot>& Roots,
     const FP4ExportGameInventory& Inventory, const TMap<FName, FString>& Claims, FP4ExportSelectionPreview& Out,
-    FString& Error)
+    FString& Error, FP4CleanOriginalCache* CleanOriginalCache)
 {
     if (!IsInGameThread())
     {
@@ -240,6 +243,9 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
         }
     }
     FP4ExportSelectionPreview Result;
+    FScopedSlowTask SelectionTask(
+        FMath::Max<float>(1.f, float(Pending.Num())), FText::FromString(TEXT("Checking mod assets...")));
+    double LastProgressAt = 0.0;
     for (int32 Index = 0; Index < Pending.Num(); ++Index)
     {
         if (Pending.Num() > 100000)
@@ -248,6 +254,20 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
             return false;
         }
         const FName Identity = Pending[Index];
+        SelectionTask.TotalAmountOfWork = FMath::Max<float>(1.f, float(Pending.Num()));
+        const double Now = FPlatformTime::Seconds();
+        const bool UpdateProgress = Index == 0 || Now - LastProgressAt >= 0.05;
+        if (UpdateProgress)
+        {
+            LastProgressAt = Now;
+            if (!P4ContinueExport(Error))
+                return false;
+        }
+        SelectionTask.EnterProgressFrame(1.f,
+            UpdateProgress
+                ? FText::FromString(FString::Printf(TEXT("Checking mod assets (%d / %d): %s"), Index + 1,
+                      Pending.Num(), *FPackageName::GetShortName(Identity.ToString())))
+                : FText::GetEmpty());
         if (Seen.Contains(Identity))
             continue;
         Seen.Add(Identity);
@@ -301,10 +321,43 @@ bool P4PreviewExportSelection(const FP4ModDescriptor& Mod, const TArray<FP4Expor
             const FP4OriginalStatus Status = P4QueryOriginalAsset(Object);
             TOptional<FP4OriginalDiagnostic> Compared;
             if (Status.IsOriginal())
-                Compared = P4DiagnoseOriginalAsset(Object);
+            {
+                UPackage* Pkg = Object->GetOutermost();
+                const bool CacheEligible = CleanOriginalCache && Pkg && !Pkg->IsDirty() && !Level && !Table &&
+                    !Status.Record.ComparisonDigest.IsEmpty();
+                if (CacheEligible)
+                {
+                    if (const FP4CleanOriginalCacheEntry* Cached = CleanOriginalCache->Find(Pkg->GetFName()))
+                    {
+                        if (Cached->Object.Get() == Object && Cached->PackageGuid == Pkg->GetGuid() &&
+                            Cached->ComparisonSchema == Status.Record.ComparisonSchema &&
+                            Cached->ComparisonDigest == Status.Record.ComparisonDigest &&
+                            Cached->Diagnostic.Comparison == EP4OriginalComparison::Equal)
+                        {
+                            Compared = Cached->Diagnostic;
+                        }
+                    }
+                }
+                if (!Compared.IsSet())
+                {
+                    Compared = P4DiagnoseOriginalAsset(Object);
+                    if (CacheEligible && !Pkg->IsDirty() && Compared->Comparison == EP4OriginalComparison::Equal)
+                    {
+                        FP4CleanOriginalCacheEntry Entry;
+                        Entry.Object = Object;
+                        Entry.PackageGuid = Pkg->GetGuid();
+                        Entry.ComparisonSchema = Status.Record.ComparisonSchema;
+                        Entry.ComparisonDigest = Status.Record.ComparisonDigest;
+                        Entry.Diagnostic = Compared.GetValue();
+                        CleanOriginalCache->Add(Pkg->GetFName(), MoveTemp(Entry));
+                    }
+                }
+            }
             const FP4OriginalDiagnostic* ComparedPtr = Compared.IsSet() ? &Compared.GetValue() : nullptr;
             // An edited game asset that is the same as its import again (after an undo) is unchanged.
             const bool WholeReplacement = P4GameReplacementShips(Object, ComparedPtr);
+            if (WholeReplacement && CleanOriginalCache)
+                CleanOriginalCache->Remove(Object->GetOutermost()->GetFName());
             Replacement |= WholeReplacement;
             if (P4IsVerifiedStandIn(Object))
             {

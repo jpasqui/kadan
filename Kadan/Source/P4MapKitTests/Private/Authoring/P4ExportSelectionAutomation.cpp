@@ -761,4 +761,132 @@ bool FP4ResetGameAssetTest::RunTest(const FString&)
 
     return !HasAnyErrors();
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FP4ExportSelectionCleanOriginalCacheTest,
+    "P4MapKit.Export.Selection.CleanOriginalCache",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FP4ExportSelectionCleanOriginalCacheTest::RunTest(const FString&)
+{
+    using namespace P4ExportDriverTest;
+    FP4ExportModRequest Req;
+    FP4ModNames Names;
+    if (!P4ExportDriverTest::Request(*this, TEXT("selection.clean.cache"), TEXT("Selection Clean Cache"), Req, Names))
+        return false;
+    FP4ExportGameInventory Inventory;
+    FString Error;
+    if (!TestTrue(TEXT("Read game inventory: ") + Error,
+            P4ReadExportGameInventory(Req.Tools, Req.GamePaksDirectory, Req.WorkDirectory, Inventory, Error)))
+        return false;
+
+    const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8);
+    const FString ParticlePkgName = TEXT("/Game/Carrot4/Effects/P4Test_CleanCache_") + Suffix;
+    UPackage* ParticlePkg = CreatePackage(*ParticlePkgName);
+    auto* System = NewObject<UParticleSystem>(
+        ParticlePkg, P4RecoveredParticleSystemClass(), *FPackageName::GetShortName(ParticlePkgName),
+        RF_Public | RF_Standalone);
+    if (!TestNotNull(TEXT("Recovered particle system created"), System))
+        return false;
+    auto* Emitter = NewObject<UParticleSpriteEmitter>(System, TEXT("ParticleSpriteEmitter_0"));
+    auto* Lod = NewObject<UParticleLODLevel>(Emitter, TEXT("ParticleLODLevel_0"));
+    auto* Required = NewObject<UParticleModuleRequired>(System, TEXT("ParticleModuleRequired_0"));
+    auto* Spawn = NewObject<UParticleModuleSpawn>(System, TEXT("ParticleModuleSpawn_0"));
+    Lod->Level = 0;
+    Lod->bEnabled = true;
+    Lod->RequiredModule = Required;
+    Lod->SpawnModule = Spawn;
+    Required->RandomImageTime = 1.0f;
+    Emitter->LODLevels.Add(Lod);
+    System->Emitters.Add(Emitter);
+    System->LODDistances.Add(0.0f);
+    System->UpdateAllModuleLists();
+    System->SetupLODValidity();
+    System->BuildEmitters();
+    System->SetupSoloing();
+    FAssetRegistryModule::AssetCreated(System);
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(System);
+        System->ClearFlags(RF_Public | RF_Standalone);
+        System->Rename(nullptr, GetTransientPackage(),
+            REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
+        System->MarkPendingKill();
+    };
+
+    FP4OriginalRecord Record;
+    Record.Version = 2;
+    Record.Package = ParticlePkgName;
+    Record.Class = P4RecoveredParticleSystemClass()->GetPathName();
+    Record.Kind = TEXT("object");
+    Record.SourceDigest = TEXT("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    Record.SourceDigestKind = TEXT("header-body-sha256-v1");
+    Record.ComparisonSchema = TEXT("object-lines-v1");
+    Record.Fidelity = TEXT("complete");
+    Record.ComparisonDigest = P4OriginalObjectAssetState(System);
+    if (!TestTrue(TEXT("Computed comparison digest"), !Record.ComparisonDigest.IsEmpty()) ||
+        !TestTrue(TEXT("Marked original record: ") + Error, P4MarkOriginalAsset(System, Record, Error)))
+        return false;
+    ParticlePkg->SetDirtyFlag(false);
+
+    int32 CookSaves = 0;
+    const FDelegateHandle SaveHandle = UPackage::PreSavePackageEvent.AddLambda(
+        [&CookSaves, ParticlePkg](UPackage* Saving)
+        {
+            if (Saving == ParticlePkg)
+                ++CookSaves;
+        });
+    ON_SCOPE_EXIT
+    {
+        UPackage::PreSavePackageEvent.Remove(SaveHandle);
+    };
+
+    const TArray<FP4ExportRoot> Roots = {{EP4ExportRootKind::Package, ParticlePkgName}};
+    FP4CleanOriginalCache Cache;
+
+    // 1. Cold pass cooks once and caches Equal result.
+    FP4ExportSelectionPreview First;
+    TestTrue(TEXT("Cold cached preview succeeds: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, First, Error, &Cache));
+    TestEqual(TEXT("Cold pass runs one diagnostic cook"), CookSaves, 1);
+    TestEqual(TEXT("Clean original cache stores entry"), Cache.Num(), 1);
+    TestEqual(TEXT("Cold pass has no refusals"), First.Refused.Num(), 0);
+
+    // 2. Second pass on clean untouched package hits cache with 0 diagnostic cooks.
+    CookSaves = 0;
+    FP4ExportSelectionPreview Second;
+    TestTrue(TEXT("Warm cached preview succeeds: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, Second, Error, &Cache));
+    TestEqual(TEXT("Warm pass skips diagnostic cook"), CookSaves, 0);
+    TestEqual(TEXT("Warm pass has no refusals"), Second.Refused.Num(), 0);
+
+    // 3. Marking dirty + editing bypasses cache and catches the edit.
+    CookSaves = 0;
+    Required->EmitterDuration += 1.0f;
+    ParticlePkg->SetDirtyFlag(true);
+    FP4ExportSelectionPreview DirtyEdited;
+    TestTrue(TEXT("Dirty edited preview succeeds: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, DirtyEdited, Error, &Cache));
+    TestEqual(TEXT("Dirty package bypasses cache and runs diagnostic cook"), CookSaves, 1);
+    TestEqual(TEXT("Dirty edited asset is refused"), DirtyEdited.Refused.Num(), 1);
+
+    // 4. Even if clean flag is cleared, a changed package GUID bypasses cache.
+    CookSaves = 0;
+    ParticlePkg->SetDirtyFlag(false);
+    ParticlePkg->SetGuid(FGuid::NewGuid());
+    FP4ExportSelectionPreview GuidChanged;
+    TestTrue(TEXT("GUID-changed edited preview succeeds: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, GuidChanged, Error, &Cache));
+    TestEqual(TEXT("Changed GUID bypasses cache"), CookSaves, 1);
+    TestEqual(TEXT("GUID-changed edited asset is still refused"), GuidChanged.Refused.Num(), 1);
+
+    // 5. Passing nullptr cache (actual export) always performs a live diagnostic cook.
+    CookSaves = 0;
+    Required->EmitterDuration -= 1.0f;
+    FP4ExportSelectionPreview Uncached;
+    TestTrue(TEXT("Uncached preview succeeds: ") + Error,
+        P4PreviewExportSelection(Req.Mod, Roots, Inventory, {}, Uncached, Error, nullptr));
+    TestEqual(TEXT("Uncached preview runs live diagnostic cook"), CookSaves, 1);
+    TestEqual(TEXT("Restored asset has no refusals"), Uncached.Refused.Num(), 0);
+
+    return !HasAnyErrors();
+}
 #endif
