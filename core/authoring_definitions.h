@@ -146,6 +146,7 @@ struct Refusal
 struct Result
 {
     std::string ContentJson, NewMapsJson;
+    std::vector<std::pair<std::string, std::string>> AddEntries;
     std::vector<AssetRef> Assets;
     std::vector<Donor> Donors;
     std::vector<RowSource> Rows;
@@ -446,7 +447,9 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
         if (!Identity(V.Id, "treasure_series", Mod, R, E, Seen) || V.Name.empty() || !Text(V.Name))
             return Fail(E, "definition-series-name", "name");
         SeriesIds.insert(V.Id);
-        Add(SeriesJ, V.Id, "{\"name\":" + Export::Quote(V.Name) + '}');
+        const std::string Body = "{\"name\":" + Export::Quote(V.Name) + '}';
+        Add(SeriesJ, V.Id, Body);
+        R.AddEntries.push_back({V.Id, "{\"kind\":\"treasure_series\",\"name\":" + Export::Quote(V.Name) + '}'});
     }
     Seen.clear();
     for (const auto& V : S.Treasures)
@@ -513,6 +516,7 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
             Add(J, "catalog", KJ + '}');
         }
         Add(TreasureJ, V.Id, J + '}');
+        R.AddEntries.push_back({V.Id, "{\"kind\":\"treasure\"," + J.substr(1) + '}'});
         if (TreasureJ.size() > 4 * 1024 * 1024)
             return Fail(E, "definition-output-budget", "");
     }
@@ -584,6 +588,7 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
             Add(J, "catalog", K + '}');
         }
         Add(CreatureJ, V.Id, J + '}');
+        R.AddEntries.push_back({V.Id, "{\"kind\":\"creature\"," + J.substr(1) + '}'});
         if (CreatureJ.size() > 4 * 1024 * 1024)
             return Fail(E, "definition-output-budget", "");
     }
@@ -716,6 +721,7 @@ inline bool Build(const Export::Descriptor& Mod, const Set& S, const Context& C,
             Add(J, "totals", TJ + '}');
         }
         Add(MapJ, V.Id, J + '}');
+        R.AddEntries.push_back({V.Id, "{\"kind\":\"map\"," + J.substr(1) + '}'});
         if (MapJ.size() > 4 * 1024 * 1024)
             return Fail(E, "definition-output-budget", "");
     }
@@ -741,30 +747,29 @@ inline bool FrameworkFiles(const Export::Descriptor& Mod, const Export::MapEdit*
     Result R;
     if (!Build(Mod, S, C, R, E))
         return false;
-    std::map<std::string, std::string> Prepared;
     TableEdit::Refusal T;
     const bool HasDefinitions =
         !S.SeriesList.empty() || !S.Treasures.empty() || !S.Creatures.empty() || !S.Maps.empty();
-    TableEdit::Result Changes;
-    if (!TableEdit::Build(Tables, Changes, T))
+    TableEdit::Result TableChanges;
+    if (!TableEdit::Build(Tables, TableChanges, T))
         return Fail(E, T.Code, T.Field);
-    if (Map || Changes.ChangedFields)
-    {
-        if (!TableEdit::FrameworkFiles(Mod, Map, Tables, Prepared, T))
-            return Fail(E, T.Code, T.Field);
-    }
-    else if (HasDefinitions)
-        Prepared["mod.json"] = "{\"id\":" + Export::Quote(Mod.Id) + ",\"name\":" + Export::Quote(Mod.Name) +
-                               ",\"version\":" + Export::Quote(Mod.Version) + "}\n";
-    else
+    if (!Map && !TableChanges.ChangedFields && !HasDefinitions)
         return Fail(E, "definition-nothing-changed", "");
-    auto& J = Prepared["mod.json"];
-    J.resize(J.size() - 2);
-    if (R.ContentJson != "{}")
-        J += ",\"content\":" + R.ContentJson;
-    if (R.NewMapsJson != "{}")
-        J += ",\"new_maps\":" + R.NewMapsJson;
-    J += "}\n";
+    std::vector<std::pair<std::string, std::string>> Adds;
+    std::vector<std::string> Changes;
+    std::string Error;
+    if (Map)
+    {
+        const auto Leaf = Map->Package.substr(Map->Package.rfind('/') + 1);
+        if (!Export::MapUnifiedEntries(Mod, *Map, Adds, Changes, Error, Leaf))
+            return Fail(E, Error, "");
+    }
+    for (const auto& Entry : TableChanges.ChangeEntries)
+        Changes.push_back(Entry);
+    for (const auto& Entry : R.AddEntries)
+        Adds.push_back(Entry);
+    std::map<std::string, std::string> Prepared;
+    Prepared["mod.json"] = Export::BuildUnifiedManifest(Mod, Adds, Changes, Map != nullptr);
     Files.swap(Prepared);
     Out = std::move(R);
     return true;

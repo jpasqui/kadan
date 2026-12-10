@@ -80,13 +80,22 @@ int main(int Count,char** Args) {
     CHECK(LogicalId("OTAE-CLAIR")); CHECK(LogicalId("mod.id:thing")); CHECK(!LogicalId("#123"));
     // Composition uses the first-party table/map writer, including its independent refusals.
     Export::MapEdit Map; Map.Package="/Game/Stock/Area001_P"; Map.Navigation=true;
-    CHECK(FrameworkFiles(Mod,&Map,{},S,C,Files,Out,E)); CHECK(Files["mod.json"].find("\"maps\"")!=std::string::npos);
+    CHECK(FrameworkFiles(Mod,&Map,{},S,C,Files,Out,E));
+    CHECK(Files["mod.json"].find("\"kind\":\"navigation\"")!=std::string::npos);
+    CHECK(Files["mod.json"].find("\"kind\":\"treasure\"")!=std::string::npos);
+    CHECK(Files["mod.json"].find("\"kind\":\"creature\"")!=std::string::npos);
+    CHECK(Files["mod.json"].find("\"kind\":\"map\"")!=std::string::npos);
+    CHECK(Files["mod.json"].find("\"maps\"")==std::string::npos);
+    CHECK(Files["mod.json"].find("\"content\"")==std::string::npos);
+    CHECK(Files["mod.json"].find("\"new_maps\"")==std::string::npos);
     TableEdit::Table Table; Table.Package="/Game/Tables/Test"; Table.ObjectPath=Table.Package+".Test"; Table.RowStruct="/Script/Carrot4.TestParameter";
     Table.Origin.SourceDigest=Table.Origin.RecordSourceDigest=std::string(64,'a'); Table.Origin.ComparisonDigest=Table.Origin.RecordComparisonDigest=std::string(64,'b');
     Table.Before["Original"]["Number"]=V; Table.After=Table.Before;
     CHECK(FrameworkFiles(Mod,nullptr,{Table},S,C,Files,Out,E)); CHECK(Files==Saved);
     Table.After["Original"]["Number"].Integer=99;
-    CHECK(FrameworkFiles(Mod,&Map,{Table},S,C,Files,Out,E)); CHECK(Files["mod.json"].find("\"tables\"")!=std::string::npos);
+    CHECK(FrameworkFiles(Mod,&Map,{Table},S,C,Files,Out,E));
+    CHECK(Files["mod.json"].find("\"change\":[")!=std::string::npos);
+    CHECK(Files["mod.json"].find("\"tables\"")==std::string::npos);
     const auto Combined=Files; Out.ContentJson="sentinel"; Table.After["Added"]={};
     CHECK(!FrameworkFiles(Mod,&Map,{Table},S,C,Files,Out,E)); CHECK(E.Code=="table-row-add-remove-unsupported"&&Files==Combined&&Out.ContentJson=="sentinel");
     if(Count>1&&std::string(Args[1])=="--json") std::cout<<Saved.at("mod.json");

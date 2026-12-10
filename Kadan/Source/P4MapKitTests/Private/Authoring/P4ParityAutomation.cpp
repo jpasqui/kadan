@@ -105,17 +105,17 @@ bool FP4MultiMapManifestParityTest::RunTest(const FString&)
     TestTrue(TEXT("The one mod manifest parses"),
         FJsonSerializer::Deserialize(
             TJsonReaderFactory<>::Create(UTF8_TO_TCHAR(Files.at("mod.json").c_str())), Manifest));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (!TestTrue(TEXT("Both maps are in this mod's shipping manifest"),
-            Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 2))
+    const TArray<TSharedPtr<FJsonValue>>* Changes = nullptr;
+    if (!TestTrue(TEXT("Both maps' changes are inline in this mod's unified shipping manifest"),
+            Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("change"), Changes) && Changes->Num() == 2))
         return false;
-    FString FirstChanges, SecondChanges;
-    TestTrue(TEXT("Maps with the same asset name use distinct change files"),
-        (*Maps)[0]->AsObject()->TryGetStringField(TEXT("changes"), FirstChanges) &&
-            (*Maps)[1]->AsObject()->TryGetStringField(TEXT("changes"), SecondChanges) && FirstChanges != SecondChanges);
-    TestTrue(TEXT("Both change files are admitted by the normal mod output contract"),
-        AllowedFile(Mod, "romfs/tsuchi/mods/" + Mod.Id + '/' + TCHAR_TO_UTF8(*FirstChanges), Error) &&
-            AllowedFile(Mod, "romfs/tsuchi/mods/" + Mod.Id + '/' + TCHAR_TO_UTF8(*SecondChanges), Error));
+    TestFalse(TEXT("No legacy maps section exists"), Manifest->HasField(TEXT("maps")));
+    TestEqual(TEXT("Only mod.json is emitted (no separate map change files)"), int32(Files.size()), 1);
+    FString FirstMap, SecondMap;
+    TestTrue(TEXT("Both maps are targeted distinctly in change[]"),
+        (*Changes)[0]->AsObject()->GetObjectField(TEXT("target"))->TryGetStringField(TEXT("map"), FirstMap) &&
+            (*Changes)[1]->AsObject()->GetObjectField(TEXT("target"))->TryGetStringField(TEXT("map"), SecondMap) &&
+            FirstMap != SecondMap);
     const auto Before = Files;
     TestFalse(TEXT("The same game map cannot silently overwrite itself"),
         FrameworkFiles(Mod, std::vector<MapEdit>{First, First}, Files, Error));

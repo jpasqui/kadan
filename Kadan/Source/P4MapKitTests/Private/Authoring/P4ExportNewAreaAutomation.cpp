@@ -188,12 +188,13 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
-    TestFalse(TEXT("No game map loads the area"), Manifest->HasField(TEXT("maps")));
-    const TSharedPtr<FJsonObject>* Maps = nullptr;
+    TestFalse(TEXT("No legacy maps section exists"), Manifest->HasField(TEXT("maps")));
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
     const TSharedPtr<FJsonObject>* Entry = nullptr;
-    if (!TestTrue(TEXT("The manifest declares new_maps"), Manifest->TryGetObjectField(TEXT("new_maps"), Maps)) ||
-        !TestTrue(TEXT("The area is under its ID"), (*Maps)->TryGetObjectField(TEXT("course"), Entry)))
+    if (!TestTrue(TEXT("The manifest declares add"), Manifest->TryGetObjectField(TEXT("add"), Adds)) ||
+        !TestTrue(TEXT("The area is under its ID"), (*Adds)->TryGetObjectField(TEXT("course"), Entry)))
         return false;
+    TestEqual(TEXT("Entry kind is map"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("map")));
     TestEqual(TEXT("The area's name"), (*Entry)->GetStringField(TEXT("name")), FString(TEXT("Terrain Course")));
     TestFalse(TEXT("The entry has no builds, which Tsuchi refuses"), (*Entry)->HasField(TEXT("builds")));
     TestEqual(TEXT("The entry names the level"), (*Entry)->GetStringField(TEXT("world")), WorldName);
@@ -203,13 +204,13 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
         Kinds->Num() == 2 && (*Kinds)[1]->AsString() == TEXT("ice"));
     // The quest that opens the area: a copy of the game's UnlockArea002 with both maps held whole.
     TestTrue(TEXT("Review says export writes the area's quest: ") + Declared.Reason, Declared.Reason.Contains(TEXT("quest")));
-    const TSharedPtr<FJsonObject>* Tables = nullptr;
-    const TSharedPtr<FJsonObject>* Quests = nullptr;
     const TSharedPtr<FJsonObject>* Quest = nullptr;
+    const TSharedPtr<FJsonObject>* QuestSet = nullptr;
     if (TestTrue(TEXT("The manifest adds the area's quest to DT_QuestEtc"),
-            Manifest->TryGetObjectField(TEXT("tables"), Tables) &&
-            (*Tables)->TryGetObjectField(P4NewAreaQuestTablePath(), Quests) &&
-            (*Quests)->TryGetObjectField(RequestData.Mod.Id + TEXT(":unlock_course"), Quest)))
+            (*Adds)->TryGetObjectField(TEXT("row_") + RequestData.Mod.Id + TEXT(":unlock_course"), Quest) &&
+            (*Quest)->GetStringField(TEXT("kind")) == TEXT("table_row") &&
+            (*Quest)->GetObjectField(TEXT("to"))->GetStringField(TEXT("table")) == P4NewAreaQuestTablePath() &&
+            (*Quest)->TryGetObjectField(TEXT("set"), QuestSet)))
     {
         TestEqual(TEXT("The quest copies UnlockArea002"), (*Quest)->GetStringField(TEXT("from")), FString(TEXT("UnlockArea002")));
         const TSharedPtr<FJsonObject>* Waits = nullptr;
@@ -217,11 +218,11 @@ bool FP4ExportNewAreaTest::RunTest(const FString&)
         double After = -1;
         FString Area;
         TestTrue(TEXT("It waits for the quest the form names"),
-            (*Quest)->TryGetObjectField(TEXT("JudgeEventNames"), Waits) &&
+            (*QuestSet)->TryGetObjectField(TEXT("JudgeEventNames"), Waits) &&
             (*Waits)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
             (*Waits)->GetObjectField(TEXT("entries"))->TryGetNumberField(TEXT("Main_02_Kira_Child_01"), After) && After == 0);
         TestTrue(TEXT("It opens the area by its map's ID, for Tsuchi to put in the number it gave"),
-            (*Quest)->TryGetObjectField(TEXT("EndEventNames"), Ends) &&
+            (*QuestSet)->TryGetObjectField(TEXT("EndEventNames"), Ends) &&
             (*Ends)->GetObjectField(TEXT("entries"))->Values.Num() == 1 &&
             (*Ends)->GetObjectField(TEXT("entries"))->TryGetStringField(TEXT("UnlockArea"), Area) &&
             Area == RequestData.Mod.Id + TEXT(":course"));
@@ -404,8 +405,10 @@ bool FP4ExportNewAreaPlacementsTest::RunTest(const FString&)
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
-    TestFalse(TEXT("No maps entry gives the level a list: the level names its own"), Manifest->HasField(TEXT("maps")));
-    TestTrue(TEXT("The manifest still declares the area"), Manifest->HasField(TEXT("new_maps")));
+    TestFalse(TEXT("No legacy maps section exists"), Manifest->HasField(TEXT("maps")));
+    const TSharedPtr<FJsonObject>* PlacedAdds = nullptr;
+    TestTrue(TEXT("The manifest still declares the area under add"),
+        Manifest->TryGetObjectField(TEXT("add"), PlacedAdds) && (*PlacedAdds)->Values.Num() == 1);
 
     // The cooked sublevel has neither the placed objects nor the part.
     {
@@ -625,31 +628,32 @@ bool FP4ExportNewAreaNightsTest::RunTest(const FString&)
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (TestTrue(TEXT("The level has an entry for the story and one for the night"),
-            Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 2))
+    const TSharedPtr<FJsonObject>* NightAdds = nullptr;
+    if (TestTrue(TEXT("The manifest has add entries for day placements, night placements, and the area"),
+            Manifest->TryGetObjectField(TEXT("add"), NightAdds)))
     {
-        // The list for day and night is the level's own, which the game reads in both, so neither entry names it.
-        const auto Gives = [&](int32 Index, const FString& Own)
+        bool FoundDay = false, FoundNight = false;
+        for (const auto& Pair : (*NightAdds)->Values)
         {
-            const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
-            const TSharedPtr<FJsonObject> Entry = (*Maps)[Index]->AsObject();
-            return Entry->GetStringField(TEXT("map")) == WorldName && Entry->TryGetArrayField(TEXT("placements"), Lists) &&
-                Lists->Num() == 1 && (*Lists)[0]->AsString() == List + Own;
-        };
-        TestTrue(TEXT("The story gets the day's list"), Gives(0, TEXT("_Day")));
-        TestFalse(TEXT("The story's entry names no mode"), (*Maps)[0]->AsObject()->HasField(TEXT("mode")));
-        TestTrue(TEXT("The night gets its own list"), Gives(1, TEXT("_Night")));
-        FString Mode;
-        TestTrue(TEXT("The night's entry is for the night"),
-            (*Maps)[1]->AsObject()->TryGetStringField(TEXT("mode"), Mode) && Mode == TEXT("night"));
+            const TSharedPtr<FJsonObject>* E = nullptr; const TSharedPtr<FJsonObject>* To = nullptr;
+            FString Kind, Map, Pkg, Mode;
+            if (!Pair.Value.IsValid() || !Pair.Value->TryGetObject(E) || !(*E)->TryGetStringField(TEXT("kind"), Kind) ||
+                Kind != TEXT("placements") || !(*E)->TryGetObjectField(TEXT("to"), To) ||
+                !(*To)->TryGetStringField(TEXT("map"), Map) || Map != WorldName || !(*E)->TryGetStringField(TEXT("package"), Pkg))
+                continue;
+            const bool HasMode = (*To)->TryGetStringField(TEXT("mode"), Mode);
+            if (!HasMode && Pkg == List + TEXT("_Day")) FoundDay = true;
+            if (HasMode && Mode == TEXT("night") && Pkg == List + TEXT("_Night")) FoundNight = true;
+        }
+        TestTrue(TEXT("The story gets the day's list with no mode"), FoundDay);
+        TestTrue(TEXT("The night gets its own list with mode night"), FoundNight);
     }
-    const TSharedPtr<FJsonObject>* Areas = nullptr;
     const TSharedPtr<FJsonObject>* Entry = nullptr;
     const TArray<TSharedPtr<FJsonValue>>* Nights = nullptr;
     if (TestTrue(TEXT("The area declares both nights"),
-            Manifest->TryGetObjectField(TEXT("new_maps"), Areas) &&
-                (*Areas)->TryGetObjectField(TEXT("nights"), Entry) &&
+            NightAdds != nullptr &&
+                (*NightAdds)->TryGetObjectField(TEXT("nights"), Entry) &&
+                (*Entry)->GetStringField(TEXT("kind")) == TEXT("map") &&
                 (*Entry)->TryGetArrayField(TEXT("night"), Nights) && Nights->Num() == 2))
     {
         const TSharedPtr<FJsonObject> Second = (*Nights)[1]->AsObject();

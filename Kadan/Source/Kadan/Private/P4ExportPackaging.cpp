@@ -137,42 +137,146 @@ bool FP4ExportRun::WriteManifest()
         if (!FJsonSerializer::Deserialize(
                 TJsonReaderFactory<>::Create(ManifestText), Manifest, FJsonSerializer::EFlags::StoreNumbersAsStrings))
             return Fail(TEXT("The mod manifest could not be read."));
+        TSharedPtr<FJsonObject> Adds = Manifest->HasTypedField<EJson::Object>(TEXT("add"))
+            ? Manifest->GetObjectField(TEXT("add"))
+            : MakeShared<FJsonObject>();
+        TArray<TSharedPtr<FJsonValue>> Changes;
+        if (Manifest->HasTypedField<EJson::Array>(TEXT("change")))
+            Changes = Manifest->GetArrayField(TEXT("change"));
+
+        auto MergeAddObject = [&](const TSharedPtr<FJsonObject>& Section, const FString& Kind) -> bool
+        {
+            for (const auto& Pair : Section->Values)
+            {
+                const TSharedPtr<FJsonObject>* Body = nullptr;
+                if (!Pair.Value->TryGetObject(Body) || !Body || !(*Body).IsValid())
+                    return false;
+                if (Adds->HasField(Pair.Key))
+                    return false;
+                auto Entry = MakeShared<FJsonObject>();
+                Entry->SetStringField(TEXT("kind"), Kind);
+                for (const auto& Field : (*Body)->Values)
+                {
+                    // Dandori stages have their own "kind" (local_battle/battle/challenge); store as "stage_kind"
+                    // so the unified "add" discriminator stays "kind": "stage".
+                    if (Kind == TEXT("stage") && Field.Key == TEXT("kind"))
+                        Entry->SetField(TEXT("stage_kind"), Field.Value);
+                    else
+                        Entry->SetField(Field.Key, Field.Value);
+                }
+                Adds->SetObjectField(Pair.Key, Entry);
+            }
+            return true;
+        };
+
+        // Tables: rows with "from" go into "add" (kind: "table_row"); edits to existing rows go into "change".
         if (Tables->Values.Num())
-            Manifest->SetObjectField(TEXT("tables"), Tables);
+        {
+            for (const auto& TablePair : Tables->Values)
+            {
+                const TSharedPtr<FJsonObject>* Rows = nullptr;
+                if (!TablePair.Value->TryGetObject(Rows) || !Rows || !(*Rows).IsValid())
+                    return Fail(TEXT("The table changes have an invalid table entry."));
+                for (const auto& RowPair : (*Rows)->Values)
+                {
+                    const TSharedPtr<FJsonObject>* Fields = nullptr;
+                    if (!RowPair.Value->TryGetObject(Fields) || !Fields || !(*Fields).IsValid())
+                        return Fail(TEXT("The table changes have an invalid row entry."));
+                    if ((*Fields)->HasField(TEXT("from")))
+                    {
+                        auto Entry = MakeShared<FJsonObject>();
+                        Entry->SetStringField(TEXT("kind"), TEXT("table_row"));
+                        auto To = MakeShared<FJsonObject>();
+                        To->SetStringField(TEXT("table"), TablePair.Key);
+                        Entry->SetObjectField(TEXT("to"), To);
+                        Entry->SetStringField(TEXT("row"), RowPair.Key);
+                        Entry->SetField(TEXT("from"), (*Fields)->Values[TEXT("from")]);
+                        auto SetObj = MakeShared<FJsonObject>();
+                        for (const auto& Field : (*Fields)->Values)
+                            if (Field.Key != TEXT("from"))
+                                SetObj->SetField(Field.Key, Field.Value);
+                        if (SetObj->Values.Num())
+                            Entry->SetObjectField(TEXT("set"), SetObj);
+                        Adds->SetObjectField(TEXT("row_") + RowPair.Key, Entry);
+                    }
+                    else
+                    {
+                        auto Entry = MakeShared<FJsonObject>();
+                        auto RowTarget = MakeShared<FJsonObject>();
+                        RowTarget->SetStringField(TEXT("table"), TablePair.Key);
+                        RowTarget->SetStringField(TEXT("row"), RowPair.Key);
+                        Entry->SetObjectField(TEXT("target"), RowTarget);
+                        Entry->SetObjectField(TEXT("set"), *Fields);
+                        Changes.Add(MakeShared<FJsonValueObject>(Entry));
+                    }
+                }
+            }
+        }
+        // Content: treasure_series, treasures, creatures, pikmin, squad, sound_banks -> unified "add" entries.
         if (Content->Values.Num())
         {
-            auto ExistingContent = Manifest->HasTypedField<EJson::Object>(TEXT("content"))
-                ? Manifest->GetObjectField(TEXT("content"))
-                : MakeShared<FJsonObject>();
-            for (const auto& Group : Content->Values)
+            struct FGroupKind { const TCHAR* Key; const TCHAR* Kind; };
+            const FGroupKind GroupKinds[] = {
+                {TEXT("treasure_series"), TEXT("treasure_series")},
+                {TEXT("treasures"), TEXT("treasure")},
+                {TEXT("creatures"), TEXT("creature")},
+                {TEXT("pikmin"), TEXT("pikmin")},
+            };
+            for (const auto& MapKind : GroupKinds)
             {
-                if (ExistingContent->HasField(Group.Key))
-                    return Fail(TEXT("Two export declarations write the same content group."));
-                ExistingContent->SetField(Group.Key, Group.Value);
+                const TSharedPtr<FJsonObject>* Group = nullptr;
+                if (Content->TryGetObjectField(MapKind.Key, Group) && Group && (*Group).IsValid())
+                {
+                    if (!MergeAddObject(*Group, MapKind.Kind))
+                        return Fail(TEXT("Two export declarations share the same added entry name."));
+                }
             }
-            Manifest->SetObjectField(TEXT("content"), ExistingContent);
+            const TSharedPtr<FJsonObject>* Squad = nullptr;
+            if (Content->TryGetObjectField(TEXT("squad"), Squad) && Squad && (*Squad).IsValid())
+            {
+                auto Entry = MakeShared<FJsonObject>();
+                Entry->SetStringField(TEXT("kind"), TEXT("squad"));
+                for (const auto& Field : (*Squad)->Values)
+                    Entry->SetField(Field.Key, Field.Value);
+                Adds->SetObjectField(TEXT("squad"), Entry);
+            }
+            const TSharedPtr<FJsonObject>* Banks = nullptr;
+            if (Content->TryGetObjectField(TEXT("sound_banks"), Banks) && Banks && (*Banks).IsValid())
+            {
+                for (const auto& Pair : (*Banks)->Values)
+                {
+                    auto Entry = MakeShared<FJsonObject>();
+                    Entry->SetStringField(TEXT("kind"), TEXT("sound_bank"));
+                    Entry->SetField(TEXT("file"), Pair.Value);
+                    Adds->SetObjectField(Pair.Key, Entry);
+                }
+            }
         }
         if (!NewMaps.IsEmpty())
         {
             TSharedPtr<FJsonObject> Section;
-            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewMaps), Section) || !Section.IsValid())
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewMaps), Section) || !Section.IsValid() ||
+                !MergeAddObject(Section, TEXT("map")))
                 return Fail(TEXT("The new areas could not be declared."));
-            Manifest->SetObjectField(TEXT("new_maps"), Section);
         }
         if (!NewStages.IsEmpty())
         {
             TSharedPtr<FJsonObject> Section;
-            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewStages), Section) || !Section.IsValid())
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewStages), Section) || !Section.IsValid() ||
+                !MergeAddObject(Section, TEXT("stage")))
                 return Fail(TEXT("The Dandori stages could not be declared."));
-            Manifest->SetObjectField(TEXT("new_stages"), Section);
         }
         if (!NewCaves.IsEmpty())
         {
             TSharedPtr<FJsonObject> Section;
-            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewCaves), Section) || !Section.IsValid())
+            if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(NewCaves), Section) || !Section.IsValid() ||
+                !MergeAddObject(Section, TEXT("cave")))
                 return Fail(TEXT("The new caves could not be declared."));
-            Manifest->SetObjectField(TEXT("new_caves"), Section);
         }
+        if (Adds->Values.Num())
+            Manifest->SetObjectField(TEXT("add"), Adds);
+        if (Changes.Num())
+            Manifest->SetArrayField(TEXT("change"), Changes);
         ManifestText = P4TableManifestJson(Manifest);
         if (ManifestText.IsEmpty())
             return Fail(TEXT("The table changes could not be written."));
@@ -213,24 +317,16 @@ bool FP4ExportRun::WriteManifest()
                 TJsonReaderFactory<>::Create(Before), Manifest, FJsonSerializer::EFlags::StoreNumbersAsStrings) ||
             !Manifest)
             return Fail(TEXT("The mod's sound bank manifest could not be written."));
-        TSharedPtr<FJsonObject> SoundContent;
-        const TSharedPtr<FJsonObject>* Existing = nullptr;
-        if (Manifest->HasField(TEXT("content")))
-        {
-            if (!Manifest->TryGetObjectField(TEXT("content"), Existing) || !Existing || !*Existing)
-                return Fail(TEXT("The mod's content declarations are not an object."));
-            SoundContent = *Existing;
-        }
-        else
-        {
-            SoundContent = MakeShared<FJsonObject>();
-            Manifest->SetObjectField(TEXT("content"), SoundContent);
-        }
-        if (SoundContent->HasField(TEXT("sound_banks")))
+        TSharedPtr<FJsonObject> Adds = Manifest->HasTypedField<EJson::Object>(TEXT("add"))
+            ? Manifest->GetObjectField(TEXT("add"))
+            : MakeShared<FJsonObject>();
+        if (Adds->HasField(TEXT("sounds")))
             return Fail(TEXT("This mod already declares a sound bank."));
-        auto Banks = MakeShared<FJsonObject>();
-        Banks->SetStringField(TEXT("sounds"), TEXT("sounds.bnk"));
-        SoundContent->SetObjectField(TEXT("sound_banks"), Banks);
+        auto Bank = MakeShared<FJsonObject>();
+        Bank->SetStringField(TEXT("kind"), TEXT("sound_bank"));
+        Bank->SetStringField(TEXT("file"), TEXT("sounds.bnk"));
+        Adds->SetObjectField(TEXT("sounds"), Bank);
+        Manifest->SetObjectField(TEXT("add"), Adds);
         const FString Text = P4TableManifestJson(Manifest);
         if (Text.IsEmpty())
             return Fail(TEXT("The mod's sound bank manifest could not be written."));
@@ -496,16 +592,37 @@ bool FP4ExportRun::Publish()
         if (IFileManager::Get().FileExists(*PriorRuntime))
         {
             std::vector<P4MapKit::Export::MapEdit> PriorMaps;
-            const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
-            if (Existing->TryGetArrayField(TEXT("maps"), Entries))
-                for (const auto& Entry : *Entries)
+            TSet<FString> SeenPriorMaps;
+            auto AddPriorMap = [&](const FString& MapPkg)
+            {
+                if (!MapPkg.IsEmpty() && !SeenPriorMaps.Contains(MapPkg))
                 {
-                    FString Map;
-                    if (!Entry.IsValid() || Entry->Type != EJson::Object ||
-                        !Entry->AsObject()->TryGetStringField(TEXT("map"), Map))
-                        return Fail(TEXT("Existing output has an invalid map declaration."));
+                    SeenPriorMaps.Add(MapPkg);
                     PriorMaps.emplace_back();
-                    PriorMaps.back().Package = TCHAR_TO_UTF8(*Map);
+                    PriorMaps.back().Package = TCHAR_TO_UTF8(*MapPkg);
+                }
+            };
+            const TSharedPtr<FJsonObject>* PriorAdds = nullptr;
+            if (Existing->TryGetObjectField(TEXT("add"), PriorAdds) && PriorAdds && (*PriorAdds).IsValid())
+                for (const auto& Pair : (*PriorAdds)->Values)
+                {
+                    const TSharedPtr<FJsonObject>* Entry = nullptr;
+                    const TSharedPtr<FJsonObject>* To = nullptr;
+                    FString Map;
+                    if (Pair.Value->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("to"), To) &&
+                        (*To)->TryGetStringField(TEXT("map"), Map))
+                        AddPriorMap(Map);
+                }
+            const TArray<TSharedPtr<FJsonValue>>* PriorChanges = nullptr;
+            if (Existing->TryGetArrayField(TEXT("change"), PriorChanges))
+                for (const auto& EntryVal : *PriorChanges)
+                {
+                    const TSharedPtr<FJsonObject>* Entry = nullptr;
+                    const TSharedPtr<FJsonObject>* ChangeTargetObj = nullptr;
+                    FString Map;
+                    if (EntryVal->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("target"), ChangeTargetObj) &&
+                        (*ChangeTargetObj)->TryGetStringField(TEXT("map"), Map))
+                        AddPriorMap(Map);
                 }
             std::string Expected;
             FString Actual;

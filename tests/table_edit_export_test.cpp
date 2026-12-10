@@ -46,11 +46,18 @@ int main(int Count,char** Args) {
     X=T; X.After=X.Before; CHECK(Build({X},R,E)); CHECK(R.TablesJson=="{}");
     CHECK(!Build({T,T},R,E)); CHECK(E.Code=="table-identity-invalid");
     std::map<std::string,std::string> Files; P4MapKit::Export::Descriptor Mod{"example.tables","Tables","1.0.0"};
-    CHECK(FrameworkFiles(Mod,nullptr,{T},Files,E)); CHECK(Files.size()==1); CHECK(Files.at("mod.json").find("\"maps\"")==std::string::npos);
+    CHECK(FrameworkFiles(Mod,nullptr,{T},Files,E)); CHECK(Files.size()==1);
+    CHECK(Files.at("mod.json").find("\"maps\"")==std::string::npos);
+    CHECK(Files.at("mod.json").find("\"tables\"")==std::string::npos);
+    CHECK(Files.at("mod.json").find("\"change\":[")!=std::string::npos);
     CHECK(Files.at("mod.json").find(T.Origin.SourceDigest)==std::string::npos); const auto Saved=Files;
     CHECK(!FrameworkFiles(Mod,nullptr,{X},Files,E)); CHECK(Files==Saved);
     P4MapKit::Export::MapEdit Map; Map.Package="/Game/Folder/Cave_P"; Map.Navigation=true;
-    CHECK(FrameworkFiles(Mod,&Map,{T},Files,E)); CHECK(Files.at("mod.json").find("\"maps\"")!=std::string::npos);
+    CHECK(FrameworkFiles(Mod,&Map,{T},Files,E));
+    CHECK(Files.at("mod.json").find("\"kind\":\"navigation\"")!=std::string::npos);
+    CHECK(Files.at("mod.json").find("\"change\":[")!=std::string::npos);
+    CHECK(Files.at("mod.json").find("\"maps\"")==std::string::npos);
+    CHECK(Files.at("mod.json").find("\"tables\"")==std::string::npos);
     if (Count>1 && std::string(Args[1])=="--json") std::cout<<Saved.at("mod.json");
     else std::cout<<"Native table export contract checks passed\n";
 }

@@ -118,17 +118,18 @@ bool FP4ExportDandoriStageTest::RunTest(const FString&)
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
     if (!TestTrue(TEXT("The manifest is written"), Manifest.IsValid()))
         return false;
-    TestFalse(TEXT("No game map loads the stage"), Manifest->HasField(TEXT("maps")));
-    const TSharedPtr<FJsonObject>* Stages = nullptr;
+    TestFalse(TEXT("No legacy maps field exists"), Manifest->HasField(TEXT("maps")));
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
     const TSharedPtr<FJsonObject>* Entry = nullptr;
-    if (!TestTrue(TEXT("The manifest declares new_stages"), Manifest->TryGetObjectField(TEXT("new_stages"), Stages)) ||
-        !TestTrue(TEXT("The stage is under its ID"), (*Stages)->TryGetObjectField(TEXT("arena"), Entry)))
+    if (!TestTrue(TEXT("The manifest declares add"), Manifest->TryGetObjectField(TEXT("add"), Adds)) ||
+        !TestTrue(TEXT("The stage is under its ID"), (*Adds)->TryGetObjectField(TEXT("arena"), Entry)))
         return false;
-    TestEqual(TEXT("A title battle is a local battle"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("local_battle")));
+    TestEqual(TEXT("Entry kind is stage"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("stage")));
+    TestEqual(TEXT("A title battle is a local battle"), (*Entry)->GetStringField(TEXT("stage_kind")), FString(TEXT("local_battle")));
     TestEqual(TEXT("The entry names the scene"), (*Entry)->GetStringField(TEXT("scene")), Plan.Scene);
     TestEqual(TEXT("The entry names the floor"), (*Entry)->GetStringField(TEXT("floor")), Plan.Floor);
     TestEqual(TEXT("The entry names the level"), (*Entry)->GetStringField(TEXT("world")), WorldName);
-    TestEqual(TEXT("Six members, as Tsuchi takes for a title battle"), (*Entry)->Values.Num(), 6);
+    TestEqual(TEXT("Seven members (kind plus six stage fields)"), (*Entry)->Values.Num(), 7);
     TestNull(TEXT("The generated scene is released after export"), FindPackage(nullptr, *Plan.ScenePackage));
 
     // A hub stage's menu entry is written whole from the form, so it needs no table of the game's. Its menu shows the
@@ -266,13 +267,14 @@ bool FP4ExportDandoriChallengeTest::RunTest(const FString&)
     }
 
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
-    const TSharedPtr<FJsonObject>* Stages = nullptr;
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
     const TSharedPtr<FJsonObject>* Entry = nullptr;
     if (TestTrue(TEXT("The manifest declares the challenge"), Manifest.IsValid() &&
-            Manifest->TryGetObjectField(TEXT("new_stages"), Stages) && (*Stages)->TryGetObjectField(TEXT("grove"), Entry)))
+            Manifest->TryGetObjectField(TEXT("add"), Adds) && (*Adds)->TryGetObjectField(TEXT("grove"), Entry)))
     {
-        TestEqual(TEXT("A challenge"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("challenge")));
-        TestEqual(TEXT("Eight members, as Tsuchi takes for a hub stage"), (*Entry)->Values.Num(), 8);
+        TestEqual(TEXT("Entry kind is stage"), (*Entry)->GetStringField(TEXT("kind")), FString(TEXT("stage")));
+        TestEqual(TEXT("A challenge"), (*Entry)->GetStringField(TEXT("stage_kind")), FString(TEXT("challenge")));
+        TestEqual(TEXT("Nine members (kind plus eight hub stage fields)"), (*Entry)->Values.Num(), 9);
     }
     Rule->Destroy();
     return !HasAnyErrors();
@@ -345,9 +347,9 @@ bool FP4ExportStageLevelBringsFormTest::RunTest(const FString&)
     TestTrue(TEXT("The levels and the generated assets ship, as from the form: ") + FString::Join(Shipped, TEXT(", ")),
         Shipped == Expected);
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
-    const TSharedPtr<FJsonObject>* Stages = nullptr;
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
     TestTrue(TEXT("The manifest declares the stage"),
-        Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("new_stages"), Stages) && (*Stages)->HasField(TEXT("cove")));
+        Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), Adds) && (*Adds)->HasField(TEXT("cove")));
     return !HasAnyErrors();
 }
 
@@ -557,10 +559,10 @@ bool FP4ExportDandoriStagePlacementsTest::RunTest(const FString&)
     TestTrue(TEXT("The Player sublevel still holds the captain"), Player.World->PersistentLevel->Actors.Contains(Captain));
 
     const auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id / TEXT("mod.json"));
-    const TSharedPtr<FJsonObject>* Stages = nullptr;
-    TestTrue(TEXT("The manifest declares the stage, and no maps entry gives it a list"),
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
+    TestTrue(TEXT("The manifest declares the stage, and no legacy maps entry exists"),
         Manifest.IsValid() && !Manifest->HasField(TEXT("maps")) &&
-            Manifest->TryGetObjectField(TEXT("new_stages"), Stages) && (*Stages)->HasField(TEXT("glade")));
+            Manifest->TryGetObjectField(TEXT("add"), Adds) && (*Adds)->HasField(TEXT("glade")));
 
     // The same objects get the same numbers on the next export.
     FP4ExportModRequest Again;

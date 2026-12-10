@@ -141,14 +141,14 @@ bool FP4AddedContentExport::RunTest(const FString&)
     for (const FString& Package : ChildPackages)
         TestTrue(TEXT("creator child class is in the final container"), Exported.Packages.Contains(Package));
     auto Manifest = ReadJson(Exported.Directory / TEXT("romfs/tsuchi/mods/native.content.test/mod.json"));
-    if (!Manifest || !Manifest->HasField(TEXT("content")))
+    if (!Manifest || !Manifest->HasField(TEXT("add")))
         return false;
-    auto Content = Manifest->GetObjectField(TEXT("content"));
+    auto AddObj = Manifest->GetObjectField(TEXT("add"));
     TestEqual(TEXT("new treasure value"),
-        Content->GetObjectField(TEXT("treasures"))->GetObjectField(TEXT("ruby"))->GetNumberField(TEXT("sparklium")),
+        AddObj->GetObjectField(TEXT("ruby"))->GetNumberField(TEXT("sparklium")),
         120.0);
     TestEqual(TEXT("new creature life"),
-        Content->GetObjectField(TEXT("creatures"))->GetObjectField(TEXT("stonehog"))->GetNumberField(TEXT("life")),
+        AddObj->GetObjectField(TEXT("stonehog"))->GetNumberField(TEXT("life")),
         450.0);
     if (HasAnyErrors())
         return false; // The declaration and actual child package admission must pass first.
@@ -213,23 +213,28 @@ bool FP4AddedContentExport::RunTest(const FString&)
         TestTrue(TEXT("Every shipped package belongs to this mod"),
             Package.StartsWith(Names.PackageRoot + TEXT("/"), ESearchCase::CaseSensitive));
     Manifest = ReadJson(Placed.Directory / TEXT("romfs/tsuchi/mods/native.content.test/mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    const TSharedPtr<FJsonObject>* Entry = nullptr;
-    const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
-    FString MapName;
-    TestTrue(TEXT("The real final manifest loads the treasure list in Cave000"),
-        Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1 &&
-            (*Maps)[0]->TryGetObject(Entry) && (*Entry)->TryGetStringField(TEXT("map"), MapName) &&
-            MapName == Cave000 && (*Entry)->TryGetArrayField(TEXT("placements"), Lists) && Lists->Num() == 1 &&
-            Placed.Placements.Contains((*Lists)[0]->AsString()));
-    const TSharedPtr<FJsonObject>* FinalContent = nullptr;
-    const TSharedPtr<FJsonObject>* Treasures = nullptr;
-    const TSharedPtr<FJsonObject>* Creatures = nullptr;
+    const TSharedPtr<FJsonObject>* FinalAdd = nullptr;
+    bool FoundPlacement = false;
+    if (Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), FinalAdd))
+    {
+        for (const auto& Pair : (*FinalAdd)->Values)
+        {
+            const TSharedPtr<FJsonObject>* EntryObj = nullptr;
+            const TSharedPtr<FJsonObject>* ToObj = nullptr;
+            FString Kind, MapName, Pkg;
+            if (Pair.Value.IsValid() && Pair.Value->TryGetObject(EntryObj) &&
+                (*EntryObj)->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("placements") &&
+                (*EntryObj)->TryGetObjectField(TEXT("to"), ToObj) &&
+                (*ToObj)->TryGetStringField(TEXT("map"), MapName) && MapName == Cave000 &&
+                (*EntryObj)->TryGetStringField(TEXT("package"), Pkg) && Placed.Placements.Contains(Pkg))
+            {
+                FoundPlacement = true;
+            }
+        }
+    }
+    TestTrue(TEXT("The real final manifest loads the treasure list in Cave000"), FoundPlacement);
     TestTrue(TEXT("The final manifest keeps the Ruby and Stonehog declarations"),
-        Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("content"), FinalContent) &&
-            (*FinalContent)->TryGetObjectField(TEXT("treasures"), Treasures) && (*Treasures)->HasField(TEXT("ruby")) &&
-            (*FinalContent)->TryGetObjectField(TEXT("creatures"), Creatures) &&
-            (*Creatures)->HasField(TEXT("stonehog")));
+        FinalAdd != nullptr && (*FinalAdd)->HasField(TEXT("ruby")) && (*FinalAdd)->HasField(TEXT("stonehog")));
     AddInfo(TEXT("Placed Ruby output: ") + Placed.Directory + TEXT("/romfs"));
     AddInfo(FString::Printf(
         TEXT("Ruby transform %.3f,%.3f,%.3f; class %s"), Location.X, Location.Y, Location.Z, *RubyClassPath));

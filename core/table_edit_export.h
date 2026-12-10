@@ -27,6 +27,7 @@ struct Table {
 struct Refusal { std::string Code, Table, Row, Field; };
 struct Result {
     std::string TablesJson;
+    std::vector<std::string> ChangeEntries;
     std::vector<Table> Sources;
     std::size_t ChangedFields = 0;
 };
@@ -123,9 +124,13 @@ inline bool Build(const std::vector<Table>& Tables, Result& Out, Refusal& E) {
             Value A, B; A.Type = B.Type = Kind::Structure; A.Fields = Old->second; B.Fields = R.second;
             std::map<std::string, Value> Edits; if (!Diff(A, B, "", Edits, E)) return false;
             if (Edits.empty()) continue;
-            if (!FirstRow) Rows += ','; FirstRow = false; Rows += Export::Quote(R.first) + ":{"; bool FirstField = true;
-            for (const auto& F : Edits) { if (!FirstField) Rows += ','; FirstField = false; Rows += Export::Quote(F.first) + ':' + Scalar(F.second); }
-            Prepared.ChangedFields += Edits.size(); Rows += '}';
+            if (!FirstRow) Rows += ','; FirstRow = false;
+            std::string Fields = "{"; bool FirstField = true;
+            for (const auto& F : Edits) { if (!FirstField) Fields += ','; FirstField = false; Fields += Export::Quote(F.first) + ':' + Scalar(F.second); }
+            Fields += '}';
+            Rows += Export::Quote(R.first) + ':' + Fields;
+            Prepared.ChangeEntries.push_back("{\"target\":{\"table\":" + Export::Quote(T.ObjectPath) + ",\"row\":" + Export::Quote(R.first) + "},\"set\":" + Fields + "}");
+            Prepared.ChangedFields += Edits.size();
         }
         Rows += '}'; if (FirstRow) continue;
         if (!FirstTable) Prepared.TablesJson += ','; FirstTable = false;
@@ -134,19 +139,24 @@ inline bool Build(const std::vector<Table>& Tables, Result& Out, Refusal& E) {
     }
     Prepared.TablesJson += '}'; Out = std::move(Prepared); E = {}; return true;
 }
-// Only this typed producer can add a tables section; arbitrary JSON strings are never admitted.
+// Only this typed producer can add table row changes; arbitrary JSON strings are never admitted.
 inline bool FrameworkFiles(const Export::Descriptor& Mod, const Export::MapEdit* Map,
                            const std::vector<Table>& Tables, std::map<std::string,std::string>& Files,
                            Refusal& E) {
-    Result Changes; if (!Build(Tables, Changes, E)) return false;
-    std::map<std::string,std::string> Prepared; std::string Error;
-    if (Map) { if (!Export::FrameworkFiles(Mod, *Map, Prepared, Error)) return Fail(E, Error, ""); }
-    else {
+    Result TableChanges; if (!Build(Tables, TableChanges, E)) return false;
+    std::vector<std::pair<std::string, std::string>> Adds;
+    std::vector<std::string> Changes;
+    std::string Error;
+    if (Map) {
+        const auto Leaf = Map->Package.substr(Map->Package.rfind('/') + 1);
+        if (!Export::MapUnifiedEntries(Mod, *Map, Adds, Changes, Error, Leaf)) return Fail(E, Error, "");
+    } else {
         if (!Export::Validate(Mod, Error)) return Fail(E, Error, "");
-        if (!Changes.ChangedFields) return Fail(E, "table-nothing-changed", "");
-        Prepared["mod.json"] = "{\"id\":" + Export::Quote(Mod.Id) + ",\"name\":" + Export::Quote(Mod.Name) + ",\"version\":" + Export::Quote(Mod.Version) + "}\n";
+        if (!TableChanges.ChangedFields) return Fail(E, "table-nothing-changed", "");
     }
-    if (Changes.ChangedFields) { auto& Manifest = Prepared["mod.json"]; Manifest.resize(Manifest.size() - 2); Manifest += ",\"tables\":" + Changes.TablesJson + "}\n"; }
+    for (const auto& Entry : TableChanges.ChangeEntries) Changes.push_back(Entry);
+    std::map<std::string,std::string> Prepared;
+    Prepared["mod.json"] = Export::BuildUnifiedManifest(Mod, Adds, Changes, Map != nullptr);
     Files.swap(Prepared); return true;
 }
 }}

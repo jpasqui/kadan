@@ -38,13 +38,18 @@ TArray<FString> ManifestLevels(const FP4ExportModResult& Exported, const FString
     TArray<FString> Levels;
     const auto Manifest = P4ExportDriverTest::ReadJson(
         Exported.Directory / TEXT("romfs/tsuchi/mods") / Id / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (!Manifest.IsValid() || !Manifest->TryGetArrayField(TEXT("maps"), Maps) || Maps->Num() != 1)
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    if (!Manifest.IsValid() || !Manifest->TryGetObjectField(TEXT("add"), AddObj))
         return Levels;
-    const TArray<TSharedPtr<FJsonValue>>* Named = nullptr;
-    if ((*Maps)[0]->AsObject()->TryGetArrayField(TEXT("levels"), Named))
-        for (const TSharedPtr<FJsonValue>& Level : *Named)
-            Levels.Add(Level->AsString());
+    for (const auto& Pair : (*AddObj)->Values)
+    {
+        const TSharedPtr<FJsonObject>* Entry = nullptr;
+        FString Kind, Pkg;
+        if (Pair.Value.IsValid() && Pair.Value->TryGetObject(Entry) &&
+            (*Entry)->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("level") &&
+            (*Entry)->TryGetStringField(TEXT("package"), Pkg))
+            Levels.Add(Pkg);
+    }
     return Levels;
 }
 } // namespace

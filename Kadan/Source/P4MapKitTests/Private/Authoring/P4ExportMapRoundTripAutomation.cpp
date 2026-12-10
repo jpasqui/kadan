@@ -143,9 +143,11 @@ bool FP4UnchangedMapExport::RunTest(const FString&)
     TestEqual(TEXT("Descriptor retains the persisted name"), Manifest->GetStringField(TEXT("name")), Request.Mod.Name);
     TestEqual(TEXT("Descriptor retains the persisted version"), Manifest->GetStringField(TEXT("version")),
         Request.Mod.Version);
-    TestFalse(TEXT("No map edit is invented"), Manifest->HasField(TEXT("maps")));
-    TestFalse(TEXT("No table edit is invented"), Manifest->HasField(TEXT("tables")));
-    TestFalse(TEXT("No new content is invented"), Manifest->HasField(TEXT("content")));
+    TestFalse(TEXT("No add section is invented"), Manifest->HasField(TEXT("add")));
+    TestFalse(TEXT("No change section is invented"), Manifest->HasField(TEXT("change")));
+    TestFalse(TEXT("No legacy maps section exists"), Manifest->HasField(TEXT("maps")));
+    TestFalse(TEXT("No legacy tables section exists"), Manifest->HasField(TEXT("tables")));
+    TestFalse(TEXT("No legacy content section exists"), Manifest->HasField(TEXT("content")));
     Request.Roots.Reset();
     FP4ExportModResult Empty;
     TestFalse(TEXT("A genuinely empty selection is still refused"), P4ExportMod(Request, Empty, Error));
