@@ -142,6 +142,12 @@ bool P4KadanReadSourceCatalog(
     FString Paks;
     if (!P4KadanNormalizeGamePaks(GameFolder, Paks, Error) || !ToolReady(Retoc, Error))
         return false;
+    const FString Unsupported = P4GameBuildUnsupported(Paks);
+    if (!Unsupported.IsEmpty())
+    {
+        Error = Unsupported;
+        return false;
+    }
     FP4KadanImportSettings Settings;
     Settings.GamePaks = Paks;
     Settings.Retoc = FullPath(Retoc);

@@ -12,7 +12,7 @@
 //   none, carry SHA-1 of nothing, as the game's do;
 // - word 3 is the handle table size (OwnSage::HandleTableBytes), the control section the game's common one for the
 //   stage with the fitted fields set and the two hashes 0 (the game does not check them).
-// Refused for now: compute programs, loose parameters of more than one type, storage images.
+// Refused for now: compute programs, storage images.
 #pragma once
 #include "own_sage_payload.h"
 #include "own_game_layouts_sage.h"
@@ -123,8 +123,10 @@ inline Bytes SageControlTemplate(Stage stage) {
     return out;
 }
 
-// A resource table with each row's slot replaced.
-template <class F> std::vector<std::uint32_t> RenumberSlots(const std::vector<std::uint32_t>& table, F slot) {
+// A resource table with each row's resource index (for buffers whose layout moved) and slot replaced.
+template <class F> std::vector<std::uint32_t> RemapResourceTable(const std::vector<std::uint32_t>& table,
+                                                                 const std::vector<std::uint32_t>& oldLayoutHashes,
+                                                                 F slot) {
     std::vector<std::uint32_t> out = table;
     std::size_t head = out.size();
     for (std::size_t i = 0; i < out.size(); ++i) {
@@ -132,9 +134,28 @@ template <class F> std::vector<std::uint32_t> RenumberSlots(const std::vector<st
         if (out[i]) { head = out[i]; break; }
     }
     for (std::size_t i = head; i < out.size() && out[i] != 0xffffffffu; ++i) {
-        const unsigned n = slot(out[i]);
+        const std::uint32_t row = out[i];
+        const unsigned buf = (row >> 24) & 0xffu;
+        unsigned res = (row >> 8) & 0xffffu;
+        if (buf < oldLayoutHashes.size()) {
+            const std::uint32_t oldHash = oldLayoutHashes[buf];
+            for (const auto& moved : SageMovedLayouts()) {
+                if (moved.old_hash == oldHash) {
+                    for (const auto& mr : moved.resources) {
+                        if (mr.old_index == res) {
+                            if (mr.new_index < 0)
+                                throw std::runtime_error("sage conversion: a uniform buffer resource was removed in 2.0.0");
+                            res = unsigned(mr.new_index);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        const unsigned n = slot(row);
         if (n > 255) throw std::runtime_error("sage conversion: more than 256 resource slots");
-        out[i] = (out[i] & ~0xffu) | n;
+        out[i] = (buf << 24) | ((res & 0xffffu) << 8) | n;
     }
     return out;
 }
@@ -161,17 +182,49 @@ inline SageConversion ConvertSwitchPayloadToSage(const Bytes& switchPayload) {
         throw std::runtime_error("sage conversion: only vertex, geometry and pixel programs are converted");
     if (in.packed_buffers)
         throw std::runtime_error("sage conversion: packed uniform buffers are not converted yet");
-    // Loose parameters: Switch 1 packs them into one array per type, bound as a uniform buffer; Switch 2 keeps them in
-    // one buffer (payload globals_buffer, globals_bytes). One array, of floats ('h'), carries over as that buffer.
+    // Loose parameters: Switch 1 packs them into one array per type ('h' floats, 'u' uints); Switch 2 keeps them in
+    // one buffer (payload globals_buffer, globals_bytes).
+    // - Unified Sage $Globals (type_name == 0) or single-type 'h'/'u': carries over directly.
+    // - Two-type Switch 1 ('h' + 'u', e.g. own_shaders/instanced_vs*): merged into one $Globals buffer at the lower
+    //   slot, with 'h' at offset 0 and 'u' appended after 'h', remapping the second constant bank via bank_remap.
     std::int32_t globalsBuffer = -1;
     std::uint32_t globalsBytes = 0;
+    std::map<std::uint32_t, nvasm::AmpereOptions::BankRemap> looseRemap;
     if (!in.packed_globals.empty() || !in.packed_slots.empty()) {
-        if (in.packed_globals.size() != 1 || in.packed_slots.size() != 1 ||
-            in.packed_slots[0].first != in.packed_globals[0].type_index || in.packed_globals[0].type_name != 'h' ||
-            in.packed_slots[0].second > 13)
-            throw std::runtime_error("sage conversion: loose parameters of more than one type are not converted yet");
-        globalsBuffer = std::int32_t(in.packed_slots[0].second);
-        globalsBytes = in.packed_globals[0].bytes;
+        if (in.packed_globals.size() != in.packed_slots.size())
+            throw std::runtime_error("sage conversion: loose parameter counts disagree");
+        const auto slotOf = [&](std::uint8_t typeIndex) -> std::uint32_t {
+            for (const auto& s : in.packed_slots)
+                if (s.first == typeIndex) return s.second;
+            throw std::runtime_error("sage conversion: loose parameter type missing slot");
+        };
+        if (in.packed_globals.size() == 1) {
+            const auto& g = in.packed_globals[0];
+            const std::uint32_t slot = slotOf(g.type_index);
+            if ((g.type_name != 0 && g.type_name != 'h' && g.type_name != 'u') || slot > 13)
+                throw std::runtime_error("sage conversion: unsupported loose parameter type or slot");
+            globalsBuffer = std::int32_t(slot);
+            globalsBytes = g.bytes;
+        } else if (in.packed_globals.size() == 2) {
+            const SwitchPayload::PackedArray *gh = nullptr, *gu = nullptr;
+            for (const auto& g : in.packed_globals) {
+                if (g.type_name == 'h') gh = &g;
+                else if (g.type_name == 'u') gu = &g;
+            }
+            if (!gh || !gu)
+                throw std::runtime_error("sage conversion: unsupported multi-type loose parameters");
+            const std::uint32_t sh = slotOf(gh->type_index), su = slotOf(gu->type_index);
+            if (sh > 13 || su > 13 || sh == su)
+                throw std::runtime_error("sage conversion: invalid multi-type loose parameter slots");
+            const std::uint32_t targetSlot = std::min(sh, su);
+            const std::uint32_t uOffset = (std::uint32_t(gh->bytes) + 3u) & ~3u;
+            globalsBuffer = std::int32_t(targetSlot);
+            globalsBytes = uOffset + std::uint32_t(gu->bytes);
+            if (sh != targetSlot) looseRemap[3u + sh] = {3u + targetSlot, 0u};
+            looseRemap[3u + su] = {3u + targetSlot, uOffset};
+        } else {
+            throw std::runtime_error("sage conversion: more than two loose parameter arrays are not converted");
+        }
     }
     if (!TableSlots(in.uav).empty()) throw std::runtime_error("sage conversion: storage images are not converted");
     const std::string assembly = EmbeddedAssembly(in.control);
@@ -192,19 +245,26 @@ inline SageConversion ConvertSwitchPayloadToSage(const Bytes& switchPayload) {
         else if (handleRead(s) && !has(textureSlots, s))
             throw std::runtime_error("sage conversion: a resource slot is both a storage buffer and a buffer view");
     }
-    unsigned textures = 0, samplerSlots = 0;
+    unsigned textures = in.counts[0];
     for (unsigned s : textureSlots) textures = std::max(textures, s + 1);
     for (unsigned s : views) textures = std::max(textures, s + 1);
     const auto samplers = TableSlots(in.samplers);
+    // Switch 1's synthetic default_sampler (for TXF texel fetches without a sampler) occupies the last slot of
+    // counts[1] when it is not a real sampler; Switch 2's TLD reads no sampler so it maps to ZeroHandle and is
+    // excluded from Switch 2's sampler count.
+    const bool syntheticDefault =
+        in.default_sampler >= 0 && !has(samplers, unsigned(in.default_sampler)) &&
+        unsigned(in.default_sampler) + 1 == in.counts[1];
+    unsigned samplerSlots = syntheticDefault ? unsigned(in.default_sampler) : unsigned(in.counts[1]);
     for (unsigned s : samplers) samplerSlots = std::max(samplerSlots, s + 1);
     const unsigned storageBase = 2 + textures + samplerSlots;
     nvasm::AmpereOptions options;
-    for (unsigned s : textureSlots) options.handles[328 + 8 * s] = 0x10 * (2 + s);
-    for (unsigned s : views) options.handles[328 + 8 * s] = 0x10 * (2 + s);
-    for (unsigned s : samplers) options.handles[1352 + 8 * s] = 0x10 * (2 + textures + s);
+    for (unsigned s = 0; s < textures; ++s) options.handles[328 + 8 * s] = 0x10 * (2 + s);
+    for (unsigned s = 0; s < samplerSlots; ++s) options.handles[1352 + 8 * s] = 0x10 * (2 + textures + s);
     // Switch 1's default sampler (no table row) goes with texel fetches (TXF: buffer views, Load), which use no
     // sampler; Switch 2's fetch from the texture handle alone (TLD, as the game's programs do), so it reads as 0.
-    if (in.default_sampler >= 0 && !has(samplers, unsigned(in.default_sampler)))
+    if (in.default_sampler >= 0 && !has(samplers, unsigned(in.default_sampler)) &&
+        unsigned(in.default_sampler) >= samplerSlots)
         options.handles[1352 + 8 * unsigned(in.default_sampler)] = nvasm::AmpereOptions::ZeroHandle;
     // Storage buffer n's address: c[0][table + 16n] (nvasm_maxwell.cpp's storage_table) to its slot's handle words.
     const std::uint32_t table = stage == Stage::Pixel ? 0x510 : stage == Stage::Geometry ? 0x910 : 0x110;
@@ -214,6 +274,7 @@ inline SageConversion ConvertSwitchPayloadToSage(const Bytes& switchPayload) {
     }
 
     // Layouts that moved.
+    options.bank_remap = looseRemap;
     Payload out;
     auto& b = out.bindings;
     b.layout_hashes = in.layout_hashes;
@@ -236,12 +297,13 @@ inline SageConversion ConvertSwitchPayloadToSage(const Bytes& switchPayload) {
 
     b.stage = stage;
     b.resource_bits = in.resource_bits;
-    b.srv = RenumberSlots(in.srv, [&](std::uint32_t row) {
+    b.srv = RemapResourceTable(in.srv, in.layout_hashes, [&](std::uint32_t row) {
         const unsigned s = row & 0xff;
         return isStorage(s) ? storageBase + s : 2 + s;
     });
-    b.textures = RenumberSlots(in.textures, [](std::uint32_t row) { return 2 + (row & 0xff); });
-    b.samplers = RenumberSlots(in.samplers, [&](std::uint32_t row) { return 2 + textures + (row & 0xff); });
+    b.textures = RemapResourceTable(in.textures, in.layout_hashes, [](std::uint32_t row) { return 2 + (row & 0xff); });
+    b.samplers = RemapResourceTable(in.samplers, in.layout_hashes,
+                                    [&](std::uint32_t row) { return 2 + textures + (row & 0xff); });
     b.uav = in.uav;
     b.attribute_mask = stage == Stage::Vertex ? in.inout_mask : 0;
     b.globals_buffer = globalsBuffer;
@@ -252,9 +314,13 @@ inline SageConversion ConvertSwitchPayloadToSage(const Bytes& switchPayload) {
     b.name = "Kadan";
     out.code = compiled.code;
     b.word3 = HandleTableBytes(b, out.code, true);
+    // Empirical 2.0.0 local-memory sizing (verified on all 4,514 local-memory shaders in Carrot4_Chunk0):
+    // SPH[1] = local_bytes per thread (16B aligned), control word 20 = tail[8] = local_bytes * 32 (per warp),
+    // tail[7] = warpLocal * 576 (12 SMs * 48 warps/SM).
+    const std::uint32_t warpLocal = compiled.local_bytes * 32u;
     out.control = SageControl(SageControlTemplate(stage), std::uint32_t(out.code.size()), compiled.table_offset,
-                              compiled.registers, 0);
-    out.tail.words = {{0, 1, 0, 0, 0, 0, 0xffffffffu, 0, 0, 0, 4}};
+                              compiled.registers, warpLocal);
+    out.tail.words = {{0, 1, 0, 0, 0, 0, 0xffffffffu, warpLocal * 576u, warpLocal, 0, 4}};
     SageConversion result;
     result.payload = WritePayload(out);
     (void)ReadPayload(result.payload);

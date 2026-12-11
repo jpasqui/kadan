@@ -52,6 +52,14 @@ bool EditorTextureGroup(P4MapKit::FDecodedValue& Value, FP4TexturePropertyDocume
         }
     return true;
 }
+// UE 4.27 (Switch 2 Edition) renamed TextureCompressionSettings::TC_ReflectionCapture (13) to
+// TC_EncodedReflectionCapture (13). Map it back to UE 4.26's name so Switch 2 built reflection cubemaps import.
+bool EditorCompressionSettings(P4MapKit::FDecodedValue& Value)
+{
+    if (Value.Kind == P4MapKit::FDecodedValue::EKind::String && Value.Text == "TC_EncodedReflectionCapture")
+        Value.Text = "TC_ReflectionCapture";
+    return true;
+}
 bool EnvelopeSchema(FProperty* Field, const P4MapKit::FPropertyEnvelope& Tag, FString& Error)
 {
     const FString Name = Native(Tag.Name);
@@ -255,8 +263,11 @@ bool P4InspectTextureProperties(const P4MapKit::FPackageInventory& Package, cons
         Document, Error,
         [](const FString& Key, P4MapKit::FDecodedValue& Value, FP4TexturePropertyDocument& Pending, FString& Issue)
         {
-            return !Key.Equals(TEXT("LODGroup"), ESearchCase::CaseSensitive) ||
-                EditorTextureGroup(Value, Pending, Issue);
+            if (Key.Equals(TEXT("LODGroup"), ESearchCase::CaseSensitive))
+                return EditorTextureGroup(Value, Pending, Issue);
+            if (Key.Equals(TEXT("CompressionSettings"), ESearchCase::CaseSensitive))
+                return EditorCompressionSettings(Value);
+            return true;
         });
 }
 

@@ -288,6 +288,10 @@ const UClass* P4DrawnAsEngineClass(const UClass* Type)
         const FString Package = Type->GetOutermost()->GetName();
         if (Package == TEXT("/Script/Engine"))
             return Type;
+        // UFoliageInstancedStaticMeshComponent inherits UHierarchicalInstancedStaticMeshComponent's scene proxy and
+        // FInstancedStaticMeshVertexFactory directly without replacing the renderer.
+        if (Type->GetPathName() == TEXT("/Script/Foliage.FoliageInstancedStaticMeshComponent"))
+            continue;
         if (Type->HasAnyClassFlags(CLASS_Native) && Package != TEXT(P4_GAME_SCRIPT_PACKAGE))
             return nullptr;
     }

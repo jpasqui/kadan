@@ -22,11 +22,16 @@ struct AmpereOptions {
     // storage_table); Switch 2 at c[0x10][0x10 * slot]. Byte offset in bank 0 -> byte offset in c[0x10]. Any other read
     // of bank 0 (the driver's) is refused.
     std::map<uint32_t, uint32_t> storage;
+    // Constant bank remapping (e.g. merging Switch 1's split 'h' and 'u' loose-parameter banks into Switch 2's
+    // single $Globals bank): old bank -> (new bank, byte offset added).
+    struct BankRemap { uint32_t new_bank = 0, offset_add = 0; };
+    std::map<uint32_t, BankRemap> bank_remap;
 };
 struct AmpereResult {
     std::vector<uint8_t> code;      // program header, instructions, branch to itself, NOPs, zeroed 128-byte tail
     uint32_t table_offset = 0;      // where the tail starts: the control section's word 14
     uint32_t registers = 0;         // highest register + 1 (the control section's word 19 is this + 2)
+    uint32_t local_bytes = 0;       // local memory per thread (aligned to 16; SPH word 1)
     uint32_t instructions = 0;
     std::string listing;
 };

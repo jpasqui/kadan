@@ -6,6 +6,7 @@
 #include "P4GamePaths.h"
 #include "P4OriginalBuiltLighting.h"
 #include "P4OriginalNavigationMesh.h"
+#include "Components/PostProcessComponent.h"
 
 namespace P4LevelContent
 {
@@ -561,6 +562,32 @@ FP4OriginalLevelImportResult ImportGameBacked(const FString& HeaderFile, const F
                 UClass* Kind = LoadObject<UClass>(nullptr, *Node.Class, nullptr, LOAD_NoWarn | LOAD_Quiet);
                 Safe = Node.Undecoded.IsEmpty() && SupportedClass(Kind) && ProjectionFinite(Node.Values) &&
                     (!Game.Brushes.Contains(Index) || Bounds) && !Game.Instanced.Contains(Index);
+                if (Safe && Kind && Kind->IsChildOf(UPostProcessComponent::StaticClass()))
+                {
+                    UClass* RecoveredPP =
+                        FindObject<UClass>(nullptr, TEXT("/Script/P4StubsCore.P4RecoveredPostProcessComponent"));
+                    FP4RecoveredPostProcessStorage Storage;
+                    FString StorageError;
+                    if (RecoveredPP && P4GetRecoveredPostProcessStorage(RecoveredPP, Storage, StorageError))
+                    {
+                        if (const FDecodedValue* Settings = Node.Values.Field("Settings"))
+                        {
+                            for (const auto& Member : Settings->Fields)
+                            {
+                                FP4RecoveredPostProcessMember Resolved;
+                                if (!P4ResolveRecoveredPostProcessMember(
+                                        Storage, FName(*Text(Member.first)), Resolved))
+                                {
+                                    Safe = false;
+                                    ChildError = FString::Printf(
+                                        TEXT("PostProcess Settings member %s is not in recovered native storage"),
+                                        *Text(Member.first));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 if (Safe && Kind->IsChildOf(UChildActorComponent::StaticClass()))
                 {
                     const FDecodedValue* Child = Node.Values.Field("ChildActor");
@@ -852,6 +879,9 @@ FP4OriginalLevelImportResult ImportGameBacked(const FString& HeaderFile, const F
     // importer does. Comparing source deltas directly after Return would confuse a default
     // difference with an instance change, so retain the source-proven instance's editor cook.
     Lent.Return();
+    // Every imported game-backed level carries its original lighting record (even when every actor stays in the game),
+    // so lighting rebakes across the parent area can validate every visible sublevel.
+    World->GetOutermost()->GetMetaData()->SetValue(World, LightingKey, *Pack(OriginalLightingLines(Game)));
     bool HasAdmittedActor = false;
     for (const int32 Index : Projection.Actors)
         HasAdmittedActor |= !Omitted.Contains(Index);
@@ -882,7 +912,6 @@ FP4OriginalLevelImportResult ImportGameBacked(const FString& HeaderFile, const F
                 Actor->RerunConstructionScripts();
             }
         // The game's built lighting as the game's editor held the level after loading it.
-        World->GetOutermost()->GetMetaData()->SetValue(World, LightingKey, *Pack(OriginalLightingLines(Game)));
         P4HoldOriginalBuiltLighting(World);
         // And its navigation build's meshes.
         P4HoldOriginalNavigationMeshes(World, Game);

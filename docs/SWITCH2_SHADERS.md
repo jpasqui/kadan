@@ -322,13 +322,19 @@ pixel programs, the form Kadan's material emitter writes, into Switch 2 code:
    aligned. `OwnSage::SageControl` (core/own_sage_payload.h) writes the control section from a game program's of the
    same stage: words 14, 16, 17, 19 and 20 as fitted in section 2.
 
-Creator materials take another step. `core/sage_convert.h` compiles each of their Switch 1 programs again from the
-NV assembly kept in its payload, and moves its bindings. `core/sage_own_map.h` then updates the shader platform and
-library name in the frozen map. The type layouts it depends on matched in all 22 entries checked on Area001's
-materials. Both headers list the details. The converter refuses compute programs, loose parameters of more than
-one type and storage images.
+Creator materials take another step. When compiling for `SF_GLSL_SAGE`, `KadanShaderFormat` compiles with unified
+`$Globals` at `BufferIndex = 0` (`KADAN_SAGE_LOOSE_GLOBALS = 1`, matching `2.0.0-switch2`'s frozen loose parameter
+buffers). `core/sage_convert.h` compiles each program again from the NV assembly kept in its payload, merges any
+multi-type loose parameters into one `$Globals` buffer, remaps moved uniform offsets and resource table indices
+(`core/own_game_layouts_sage.h`), and records local-memory scratch sizing (`control[20] = tail[8] = local_bytes * 32`,
+`tail[7] = warp_local * 576`, fitted across all 4,514 local-memory shaders in `2.0.0-switch2` Carrot4).
+`core/sage_own_map.h` updates the shader platform (`25` -> `40`) across shader maps, shaders, and shader pipelines, and
+updates the library hash. The converter still refuses compute programs and storage images.
 
-The material code can make this format, but Kadan refuses Switch 2 game files for now (`P4GameBuild.cpp`).
+`P4GameBuild.cpp` admits `2.0.0-switch2` (`pakchunk0-Sage`, `UE4_27`, `SF_GLSL_SAGE`) while refusing `demo-switch2`
+(`Carrot4-Sage`) and unknown Switch 2 builds. For material recovery from `2.0.0-switch2`, `core/sage_decompile.h` lifts
+`SF_GLSL_SAGE` SM86 pixel programs back into Switch 1-equivalent bindings (reverse-mapping `2.0.0` layout hashes,
+resource indices, and uniform offsets to `1.1.1`) and NV_gpu_program5 instructions for Kadan's material decompiler.
 
 ### In game
 
@@ -344,8 +350,8 @@ tables; Sage tables have Switch 1's row format), and the handle words move to `c
 `ALD`, `AST`, `S2R`, `LDC`, `TLD`, `SHL`/`SHR` (`SHF`), `FSET` (the integer-mask form through `FSET.BF`, `>> 29` and
 a negation), `IMNMX`, `F2I`, `I2F` (`I2FP`, fixed latency as in the game) and `XMAD` (emulated exactly with masks,
 `IMAD` and `IADD3` through two registers above the allocation) translate. The vertex program header is word 0
-`0x000c0481` with the input and output maps at the bytes the Maxwell header uses (docs/SWITCH2_VERTEX_NOTES.md). All 17
-of Kadan's own vertex programs (`own_shaders/*.payload`) compile, and the three largest disassemble cleanly. A store
+`0x000c0481` with the input and output maps at the bytes the Maxwell header uses (docs/SWITCH2_VERTEX_NOTES.md). All 18
+of Kadan's own programs (`own_shaders/*.payload`, including `instanced_vs*`) convert cleanly, and the three largest disassemble cleanly. A store
 (`AST`) takes a read scoreboard but no write scoreboard; giving it one made nvdisasm refuse the program.
 Geometry programs compile too (`VMAD`, `ISBERD`, `OUT`). Converted vertex and geometry payloads haven't been confirmed in the game.
 

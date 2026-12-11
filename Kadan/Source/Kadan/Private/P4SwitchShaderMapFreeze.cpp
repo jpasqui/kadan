@@ -937,6 +937,13 @@ FP4CreatorMaterialCompileResult P4CompileCreatorMaterialSwitch(const FP4CreatorM
     FMaterialResource* Resource = nullptr;
     bool bCompileCanceled = false;
     {
+        if (IKadanSwitchCompileContext* Context = SwitchCompileContext())
+            Context->SetSwitch2Target(Request.bSwitch2);
+        ON_SCOPE_EXIT
+        {
+            if (IKadanSwitchCompileContext* Context = SwitchCompileContext())
+                Context->SetSwitch2Target(false);
+        };
         TArray<TSharedRef<FShaderCommonCompileJob, ESPMode::ThreadSafe>> SwitchJobs;
         bool bUsedFallbackLocal = false;
         TOptional<FCompileInEditorProcess> FallbackLocal;

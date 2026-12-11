@@ -10,12 +10,13 @@
 
 namespace
 {
-FString FindQtEmulatorOutput(const FString& RoamingDirectory, const TCHAR* ProfileName)
+FString FindQtEmulatorOutput(
+    const FString& RoamingDirectory, const TCHAR* ProfileName, const TCHAR* TitleIdText = TEXT("0100B7C00933A000"))
 {
     if (RoamingDirectory.IsEmpty() || FPaths::IsRelative(RoamingDirectory))
         return FString();
     const FString Profile = RoamingDirectory / ProfileName;
-    const FString TitleId = TEXT("0100B7C00933A000");
+    const FString TitleId = TitleIdText;
     TArray<FString> Candidates;
     FConfigFile Config;
     const FString ConfigFile = Profile / TEXT("config/qt-config.ini");
@@ -69,7 +70,7 @@ FString P4KadanFindEdenOutput(const FString& RoamingDirectory)
     return FindQtEmulatorOutput(RoamingDirectory, TEXT("eden"));
 }
 
-TArray<FP4KadanEmulatorOutput> P4KadanFindEmulatorOutputs(const FString& RoamingDirectory)
+TArray<FP4KadanEmulatorOutput> P4KadanFindEmulatorOutputs(const FString& RoamingDirectory, bool bSwitch2)
 {
     TArray<FP4KadanEmulatorOutput> Out;
     if (RoamingDirectory.IsEmpty() || FPaths::IsRelative(RoamingDirectory))
@@ -85,6 +86,11 @@ TArray<FP4KadanEmulatorOutput> P4KadanFindEmulatorOutputs(const FString& Roaming
         Seen.Add(Key);
         Out.Add({Name, Dir});
     };
+    if (bSwitch2)
+    {
+        AddIfFound(TEXT("Lichii"), FindQtEmulatorOutput(RoamingDirectory, TEXT("lichii"), TEXT("0400B7C00933A000")));
+        return Out;
+    }
     AddIfFound(TEXT("Lichii"), FindQtEmulatorOutput(RoamingDirectory, TEXT("lichii")));
     AddIfFound(TEXT("Eden"), FindQtEmulatorOutput(RoamingDirectory, TEXT("eden")));
     AddIfFound(TEXT("Ryujinx"), FindRyujinxOutput(RoamingDirectory));

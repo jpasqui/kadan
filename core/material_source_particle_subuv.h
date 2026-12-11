@@ -23,6 +23,8 @@ inline CustomMaterial::ShaderBindings ReadOriginalParticleVertexBindings(const C
     if (payload.size() < 6 || payload.size() > (1u << 20) || CustomMaterial::Read32(payload, 0) != 0x474c534c ||
         payload[4] != 0x53 || payload[5] != 0x56)
         throw Refused("original particle vertex payload marker mismatch", "material particle vertex payload");
+    if (SageDecompile::IsSagePayload(payload))
+        throw Refused("Switch 2 particle vertex binding recovery is not supported", "material particle vertex payload");
     // The stock GL header and optional tail grammar are shared by VS and PS.
     // Use the qualified bounded structural parser with its PS marker locally.
     auto structural = payload;

@@ -312,8 +312,9 @@ void FP4KadanImportRun::ImportWorld(FAssetImport& Item)
             Imported.Error == EP4OriginalLevelImportError::BuildFailed ||
             Imported.Error == EP4OriginalLevelImportError::CookDiffers ||
             (Imported.Error == EP4OriginalLevelImportError::CookFailed &&
-                Imported.ErrorDetail.StartsWith(
-                    TEXT("level-file-level-script-variable-type-not-read: "), ESearchCase::CaseSensitive))))
+                (Imported.ErrorDetail.StartsWith(
+                     TEXT("level-file-level-script-variable-type-not-read: "), ESearchCase::CaseSensitive) ||
+                 Imported.ErrorDetail == TEXT("postprocess-cook-source-native-member-set-differs")))))
     {
         // A reconstructed script can cook a variable layout this reader cannot
         // prove. The projection independently validates original source data

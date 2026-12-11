@@ -421,6 +421,12 @@ FP4KadanProjectSetupResult P4KadanSetupProject(const FString& GamePaks, const FS
     }
     if (!DeclarationsReady(Result.Message))
         return Result;
+    const FString Unsupported = P4GameBuildUnsupported(GamePaks);
+    if (!Unsupported.IsEmpty())
+    {
+        Result.Message = Unsupported;
+        return Result;
+    }
     const FString Pak = FPaths::Combine(GamePaks, P4GameContainerIn(GamePaks) + TEXT(".pak"));
     if (!IFileManager::Get().FileExists(*Pak))
     {

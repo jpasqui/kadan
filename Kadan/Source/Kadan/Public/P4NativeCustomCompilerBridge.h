@@ -13,6 +13,7 @@ struct KADAN_API FP4CreatorMaterialCompileRequest {
     UMaterialInstanceConstant* CreatorInstance = nullptr;
     FString RuntimeObjectPath;
     bool Instanced = false;     // the material is also drawn by instanced static meshes
+    bool bSwitch2 = false;      // Switch 2 (SF_GLSL_SAGE): unified $Globals loose parameters at BufferIndex 0
     // Through UE's shaders (P4UseSwitchShaderRoute): the vertex factories the mod draws it with (the hashed names
     // P4ValidateMaterialFactoryConsumers reports), each compiled with its usage (P4ApplyMaterialFactoryUsage).
     TArray<uint64> Factories;
@@ -36,6 +37,8 @@ KADAN_API FString P4CreatorMaterialGraphIssue(UMaterial* Material);
 // UI only: reads transient MaterialEditor previews, without origin admission.
 KADAN_API FString P4CreatorMaterialEditorGraphIssue(UMaterial* Material);
 KADAN_API FP4CreatorMaterialCompileResult P4CompileCreatorMaterial(const FP4CreatorMaterialCompileRequest& Request);
+KADAN_API bool P4ConvertCreatorShaderMapToSage(const FP4CreatorMaterialCompileResult& SwitchResult,
+    FP4CreatorMaterialCompileResult& OutSage, FString& Error);
 // Why an instance's own map cannot be compiled from this game master, or empty when it can (or the master
 // is not the game's). Export availability and the compiler ask the same check.
 KADAN_API FString P4GameParentCompileIssue(UMaterial* Master);

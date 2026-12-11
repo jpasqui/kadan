@@ -1,4 +1,5 @@
 #include "P4KadanPanelModsPage.h"
+#include "P4GameBuild.h"
 #include "Containers/Ticker.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SHyperlink.h"
@@ -15,7 +16,8 @@ FKadanModsPage::FKadanModsPage(SKadanPanel& InHost) : Host(InHost)
 void FKadanModsPage::Prepare()
 {
     ExportReceipt->ProjectDirectory = FPaths::ProjectDir();
-    SuggestedOutputs = P4KadanFindEmulatorOutputs(FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")));
+    SuggestedOutputs = P4KadanFindEmulatorOutputs(
+        FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")), P4IsSwitch2Build(Host.GamePaks));
     // When an emulator's Pikmin 4 mod folder is detected, default to it until the creator chooses another.
     if (Host.ExportFolder.IsEmpty() && SuggestedOutputs.Num())
     {

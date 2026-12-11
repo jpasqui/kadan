@@ -219,6 +219,37 @@ inline bool OriginalShadowUsesCameraMask(const MaterialPreparedProgram& camera, 
     }
     return true;
 }
+inline bool OriginalShadowHasEquivalentMask(const MaterialOriginalOwnerSource& owner,
+                                            const MaterialPreparedProgram& camera,
+                                            const MaterialPreparedProgram& shadow, double clip)
+{
+    try
+    {
+        auto recoverMask = [&](const MaterialPreparedProgram& prog) {
+            const auto runtime = PrepareOriginalMaterialRuntimeTextures(owner.User, owner.Map, prog);
+            const auto fixed = owner.Fixed;
+            const auto binding = [fixed, runtime](SymbolicArena& arena, BindingContext& context) {
+                ApplyOriginalMaterialFixedTextures(context, fixed);
+                InstallOriginalMaterialRuntimeTextures(arena, context, runtime);
+            };
+            const auto plan = PlanOriginalMaterialPixelRecovery(prog, owner.User.Settings,
+                                                                OriginalMaterialGraphDefaults(owner), binding);
+            return RecoverMaterialDepthMaskInputs(plan.Recovery, clip);
+        };
+        const auto camMask = recoverMask(camera);
+        const auto shdMask = recoverMask(shadow);
+        if (camMask.Bound.Values.size() != 1 || camMask.Bound.Values[0].size() != 1 ||
+            shdMask.Bound.Values.size() != 1 || shdMask.Bound.Values[0].size() != 1)
+            return false;
+        MaterialImportMemo memo;
+        const auto imported = ImportMaterialValue(*camMask.Bound.Arena, shdMask.Bound.Values[0][0], memo);
+        return same(camMask.Bound.Values[0][0], imported);
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
 inline void CertifyOriginalFullShadowCoverage(const MaterialPreparedProgram& camera,
                                               const MaterialPreparedProgram& shadow, double clip)
 {
@@ -324,14 +355,16 @@ RecoverOriginalMaterialComplements(const MaterialOriginalOwnerSource& owner,
         const auto camera =
             PrepareOriginalMaterialComplement(owner, SelectOriginalMaterialDepthProgram(owner, primary), archive);
         std::size_t same = 0, full = 0;
+        const double clip = owner.User.Settings.At("clip").Numeric();
         for (const auto& ref : shadow)
         {
             auto program = PrepareOriginalMaterialComplement(owner, ref, archive);
-            if (OriginalShadowUsesCameraMask(camera, program))
+            if (OriginalShadowUsesCameraMask(camera, program) ||
+                OriginalShadowHasEquivalentMask(owner, camera, program, clip))
                 ++same;
             else
             {
-                CertifyOriginalFullShadowCoverage(camera, program, owner.User.Settings.At("clip").Numeric());
+                CertifyOriginalFullShadowCoverage(camera, program, clip);
                 ++full;
             }
             result.Programs.push_back(std::move(program));

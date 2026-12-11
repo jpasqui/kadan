@@ -25,6 +25,38 @@ inline MaterialRetainedStageProgram ReadOriginalRetainedStageProgram(const Custo
     if (payload.size() < 10 || payload.size() > (1u << 20))
         throw Refused("retained program payload is outside its bound", name);
     MaterialRetainedStageProgram result;
+    if (SageDecompile::IsSagePayload(payload))
+    {
+        try
+        {
+            namespace Own = CustomMaterial::OwnSage;
+            const auto sp = Own::ReadPayload(payload);
+            const auto prog = Own::ReadNativeProgram(sp.code, sp.bindings.stage);
+            if (prog.has_header)
+            {
+                const auto facts = Own::ReadHeaderFacts(prog.header);
+                if (facts.kills)
+                    result.Text += "KIL;\n";
+                if (facts.writes_sample_mask)
+                    result.Outputs.push_back("samplemask");
+                if (facts.shader_type != 5 && (prog.header[18] & 0xffu) != 0)
+                    result.Outputs.push_back("clip");
+            }
+            for (const auto& ins : prog.instructions)
+            {
+                if (ins.Opcode() == Own::Op::Kill)
+                {
+                    result.Text += "KIL;\n";
+                    break;
+                }
+            }
+            return result;
+        }
+        catch (const std::exception& error)
+        {
+            throw Refused(error.what(), name);
+        }
+    }
     std::string failure;
     std::size_t at = 0;
     try

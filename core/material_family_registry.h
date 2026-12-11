@@ -207,7 +207,7 @@ class FMaterialParentRegistry
             const std::string Prefix = "Registry Version: ";
             if (Text.compare(0, Prefix.size(), Prefix) == 0)
             {
-                if (Version || Text != Prefix + "AddedDependencyFlags")
+                if (Version || (Text != Prefix + "AddedDependencyFlags" && Text != Prefix + "FixedTags"))
                     return Fail("material-registry-version-unsupported");
                 Version = true;
             }

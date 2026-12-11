@@ -85,11 +85,11 @@ inline std::string LayoutMissName(const LayoutMiss& miss) {
 
 // The game's struct layouts by member name: blocks it lays out differently from stock UE 4.26 (View). With misses,
 // each member of a block the game lays out that its table does not list is added to them; its offset stays stock's.
-inline spirv_front::Options GameOptions(std::set<LayoutMiss>* misses = nullptr) {
+inline spirv_front::Options GameOptions(std::set<LayoutMiss>* misses = nullptr, bool split_loose_integers = true) {
     spirv_front::Options o;
     o.drop_clip_distance = true;            // the game's renderer uses no clip distances
     o.vertex_attribute_semantics = true;    // ATTRIBUTEn is vertex attribute n in the game's vertex declarations
-    o.split_loose_integers = true;          // loose uints in a 'u' array of their own, as the game's compiler packs them
+    o.split_loose_integers = split_loose_integers; // Switch 1 splits uints into 'u'; Switch 2 keeps one $Globals
     o.resources_by_first_use = true;        // texture and sampler slots in the order the code reads them, as HLSLcc numbers them
     o.fmod_truncates = true;                // HLSL's fmod truncates; DXC writes it as OpFMod
     o.remap = [misses](const std::string& block, const std::string& member, std::uint32_t) -> std::optional<std::uint32_t> {
@@ -104,9 +104,9 @@ inline spirv_front::Options GameOptions(std::set<LayoutMiss>* misses = nullptr) 
     return o;
 }
 
-inline Program Translate(const std::vector<std::uint32_t>& words) {
+inline Program Translate(const std::vector<std::uint32_t>& words, bool split_loose_integers = true) {
     std::set<LayoutMiss> misses;
-    const auto options = GameOptions(&misses);
+    const auto options = GameOptions(&misses, split_loose_integers);
     auto r = spirv_front::Translate(words, options);
     Program p;
     p.layout_misses.assign(misses.begin(), misses.end());

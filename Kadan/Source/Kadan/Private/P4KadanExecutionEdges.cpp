@@ -17,7 +17,9 @@ THIRD_PARTY_INCLUDES_END
 #include "P4OriginalRecord.h"
 #include "Engine/Texture.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "UObject/MetaData.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectHash.h"
 
 const FP4KadanExecutionEdges::FWitness* FP4KadanExecutionEdges::Find(const FP4KadanSourceAsset& Asset) const
 {
@@ -467,7 +469,19 @@ bool P4KadanMaterialResourceNeedsImport(
     if (!P4KadanMaterialResourceCanExecute(Request, Error))
         return false;
     const bool SavedPackage = FPackageName::DoesPackageExist(Request.Package);
-    const bool LoadedPackage = FindPackage(nullptr, *Request.Package) != nullptr;
+    UPackage* ExistingPkg = FindPackage(nullptr, *Request.Package);
+    bool LoadedPackage = false;
+    if (ExistingPkg)
+    {
+        TArray<UObject*> PackageObjects;
+        GetObjectsWithPackage(ExistingPkg, PackageObjects, false);
+        for (UObject* Obj : PackageObjects)
+            if (Obj && !Obj->IsA<UMetaData>())
+            {
+                LoadedPackage = true;
+                break;
+            }
+    }
     const bool LoadedObject = FindObject<UObject>(nullptr, *Request.Object) != nullptr;
     const bool Occupied = SavedPackage || LoadedPackage || LoadedObject;
     if (Occupied)

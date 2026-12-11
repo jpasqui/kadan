@@ -26,7 +26,7 @@ index 6f56942..2d8a66b 100644
      legacy_external_arc_fixup_data: Vec<ZenLegacyPackageExternalArcFixupData>,
      legacy_external_arc_counter: i32,
      legacy_export_bundle_mapping: Vec<ZenLegacyPackageExportBundleMapping>,
-+    // UE 4.26: a package converted on its own is one export bundle (see build_zen_dependency_bundles_legacy)
++    // UE 4.26/4.27: a package converted on its own is one export bundle (see build_zen_dependency_bundles_legacy)
 +    single_export_bundle: bool,
      // full names of package objects by their index, useful for debugging
      debug_full_package_object_names: HashMap<FPackageIndex, String>,
@@ -46,7 +46,7 @@ index 6f56942..2d8a66b 100644
 -        // Export bundles end at a public export with an export hash. So if this is a public export, close the current bundle
 -        if is_public_export {
 +        // Export bundles end at a public export with an export hash. So if this is a public export, close the current bundle.
-+        // UE 4.26 (no container header version) does not: its IoStore utility starts a bundle only where the load order
++        // UE 4.26/4.27 (no container header version) does not: its IoStore utility starts a bundle only where the load order
 +        // moves to another package (BuildBundles), so a package converted on its own is one bundle.
 +        if is_public_export && !builder.single_export_bundle {
              current_export_bundle_header_index = -1;
@@ -201,7 +201,7 @@ index df93f46..f4488c6 100644
                  needs_asset_import_fixup,
                  script_objects.clone(),
                  Some(script_cell_store.clone()),
-+                args.version == EngineVersion::UE4_26,
++                matches!(args.version, EngineVersion::UE4_26 | EngineVersion::UE4_27),
                  &log,
              )?;
  

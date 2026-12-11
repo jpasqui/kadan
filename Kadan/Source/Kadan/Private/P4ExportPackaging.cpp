@@ -3,6 +3,7 @@
 #include "P4ExportInternal.h"
 #include "P4GameBuild.h"
 #include "P4GameNames.h"
+#include "P4MapKitCore/ue427_cook_translate.h"
 
 using namespace P4Export;
 
@@ -283,12 +284,47 @@ bool FP4ExportRun::PackContainer()
         {
             return Fail(Error);
         }
+        const FString Engine = P4GameEngineFor(Request.GamePaksDirectory);
+        if (Engine == TEXT("UE4_27"))
+        {
+            TArray<FString> StagedAssets;
+            IFileManager::Get().FindFilesRecursive(StagedAssets, *Stage, TEXT("*.uasset"), true, false);
+            for (const FString& AssetFile : StagedAssets)
+            {
+                const FString BodyFile = FPaths::ChangeExtension(AssetFile, TEXT("uexp"));
+                if (!IFileManager::Get().FileExists(*BodyFile))
+                    continue;
+                std::vector<std::uint8_t> Head, Body, OutHead, OutBody;
+                if (!P4LoadFileBytes(AssetFile, Head) || !P4LoadFileBytes(BodyFile, Body))
+                    return Fail(TEXT("Cannot read staged package for Switch 2 translation: ") + AssetFile);
+                const FString UbulkFile = FPaths::ChangeExtension(AssetFile, TEXT("ubulk"));
+                const int64 UbulkSize = IFileManager::Get().FileExists(*UbulkFile)
+                    ? IFileManager::Get().FileSize(*UbulkFile)
+                    : -1;
+                bool Changed = false;
+                std::string TranslateWhy;
+                if (!P4MapKit::UE427::TranslateCookedPackageToUE427(
+                        Head, Body, UbulkSize, OutHead, OutBody, Changed, TranslateWhy))
+                    return Fail(TEXT("Cannot translate cooked package for Switch 2: ") +
+                        FPaths::GetCleanFilename(AssetFile) + TEXT(" (") + UTF8_TO_TCHAR(TranslateWhy.c_str()) +
+                        TEXT(")"));
+                if (Changed)
+                {
+                    TArray<uint8> HBytes, BBytes;
+                    HBytes.Append(OutHead.data(), int32(OutHead.size()));
+                    BBytes.Append(OutBody.data(), int32(OutBody.size()));
+                    if (!FFileHelper::SaveArrayToFile(HBytes, *AssetFile) ||
+                        !FFileHelper::SaveArrayToFile(BBytes, *BodyFile))
+                        return Fail(TEXT("Cannot write translated Switch 2 package: ") + AssetFile);
+                }
+            }
+        }
         const FString Paks = Metadata;
         const FString Utoc = Paks / (Names.Container + TEXT("_P.utoc"));
         TArray<uint8> Output;
         // With the game's containers as reference, a package's dependency on a game package names the game package's
         // own export bundle, as the game's own packing does (tools/retoc).
-        TArray<FString> Pack = {TEXT("to-zen"), Stage, Utoc, TEXT("--version"), P4GameEngineFor(Request.GamePaksDirectory)};
+        TArray<FString> Pack = {TEXT("to-zen"), Stage, Utoc, TEXT("--version"), Engine};
         if (!Request.GamePaksDirectory.IsEmpty())
             Pack.Append({TEXT("--reference"), Request.GamePaksDirectory});
         if (!IFileManager::Get().MakeDirectory(*Paks, true) ||

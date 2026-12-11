@@ -14,6 +14,7 @@
 #pragma once
 #include "sage_convert.h"
 #include "material_shader_map.h"
+#include <set>
 
 namespace P4MapKit { namespace CustomMaterial { namespace OwnSage {
 
@@ -66,26 +67,58 @@ inline void SetFrozenPlatform(Bytes& frozen, std::uint32_t from, std::uint32_t t
         if (present) contents.push_back(at);
     }
     unsigned shaders = 0;
+    std::set<std::size_t> patchedShaders, patchedContents;
+    const auto PatchShader = [&](std::size_t at) {
+        if (!patchedShaders.insert(at).second)
+            return;
+        if (at + 196 > frozen.size())
+            throw std::runtime_error("sage map: shader pointer");
+        std::uint32_t target = Get32(&frozen[at + 192]);
+        if ((target >> 4) != from)
+            throw std::runtime_error("sage map: a shader of another platform (" + std::to_string(target >> 4) +
+                                     " at " + std::to_string(at) + ")");
+        target = (target & 15u) | (to << 4);
+        std::memcpy(&frozen[at + 192], &target, 4);
+        ++shaders;
+    };
     for (std::size_t base : contents) {
+        if (!patchedContents.insert(base).second)
+            continue;
         if (base + 96 > frozen.size() || frozen[base + 88] != from)
             throw std::runtime_error("sage map: a shader map content of another platform");
         frozen[base + 88] = std::uint8_t(to);
         std::size_t list = 0, n = 0;
-        if (!r.Array(base + 56, 8, list, n)) {
-            if (r.Error.Code == "material-array-null") continue;
+        if (r.Array(base + 56, 8, list, n)) {
+            for (std::size_t k = 0; k < n; ++k) {
+                std::size_t at = 0;
+                bool present = false;
+                if (!r.Pointer(list + k * 8, at, present) || !present)
+                    throw std::runtime_error("sage map: shader pointer");
+                PatchShader(at);
+            }
+        } else if (r.Error.Code != "material-array-null") {
             throw std::runtime_error("sage map: shader list");
         }
-        for (std::size_t k = 0; k < n; ++k) {
-            std::size_t at = 0;
-            bool present = false;
-            if (!r.Pointer(list + k * 8, at, present) || !present || at + 196 > frozen.size())
-                throw std::runtime_error("sage map: shader pointer");
-            std::uint32_t target = Get32(&frozen[at + 192]);
-            if ((target >> 4) != from) throw std::runtime_error("sage map: a shader of another platform");
-            target = (target & 15u) | (to << 4);
-            std::memcpy(&frozen[at + 192], &target, 4);
-            ++shaders;
+        r.Error = {};
+        std::size_t pipes = 0, pn = 0;
+        if (r.Array(base + 72, 8, pipes, pn)) {
+            for (std::size_t k = 0; k < pn; ++k) {
+                std::size_t pat = 0;
+                bool pp = false;
+                if (!r.Pointer(pipes + k * 8, pat, pp) || !pp)
+                    throw std::runtime_error("sage map: pipeline pointer");
+                for (std::size_t st = 0; st < 5; ++st) {
+                    std::size_t sat = 0;
+                    bool sp = false;
+                    if (!r.Pointer(pat + 8 + st * 8, sat, sp))
+                        throw std::runtime_error("sage map: pipeline shader pointer");
+                    if (sp) PatchShader(sat);
+                }
+            }
+        } else if (r.Error.Code != "material-array-null") {
+            throw std::runtime_error("sage map: shader pipeline list");
         }
+        r.Error = {};
     }
     if (!shaders) throw std::runtime_error("sage map: no shaders");
 }

@@ -843,8 +843,15 @@ void P4PrestageMissingMaterialFamilies(const FP4MaterialFamilyAcquireContextPtr&
             if (RegisteredSet.Contains(Key))
                 continue;
             FString Relative, ResolveError;
-            if (!C.FreshIndex.Resolve(Package, Relative, ResolveError) ||
-                !P4ExactNativeString(FPaths::GetExtension(Relative), TEXT("uasset")))
+            if (!C.FreshIndex.Resolve(Package, Relative, ResolveError))
+            {
+                if (ResolveError == TEXT("This package is absent from the game's container index.") &&
+                    Key != MasterKey && Key != FName(*Selection))
+                    continue;
+                Valid = false;
+                break;
+            }
+            if (!P4ExactNativeString(FPaths::GetExtension(Relative), TEXT("uasset")))
             {
                 Valid = false;
                 break;

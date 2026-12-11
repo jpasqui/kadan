@@ -23,7 +23,8 @@ public:
     // The game build family's shader format the maps are for (core/game_builds.h): GLSL_SWITCH, or SF_GLSL_SAGE, for
     // which each compiled map is converted (core/sage_own_map.h). Set before Prepare.
     void SetShaderFormat(const FString& Format) { ShaderFormat = Format; }
-    bool Prepare(const FString& Root, const TArray<UObject*>& Assets, FString& Error);
+    bool Prepare(const FString& Root, const TArray<UObject*>& Assets, FString& Error,
+        const TArray<UObject*>& ExtraConsumers = {});
     // A private object/package closure only. Concrete UMaterial references are
     // refused before changing anything; only MaterialInterface slots are remapped.
     bool Remap(UObject* Asset, FString& Error, bool KeepEditorState = true);

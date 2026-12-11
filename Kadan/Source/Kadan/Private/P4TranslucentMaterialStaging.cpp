@@ -413,7 +413,8 @@ FString FP4TranslucentMaterialStaging::RendererIssue(
             " draws this material with a renderer that materials of your own do not cover yet (skeletal meshes, spline meshes, particles). Use it on a static mesh.");
 }
 
-bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UObject*>& Assets, FString& Error)
+bool FP4TranslucentMaterialStaging::Prepare(
+    const FString& Root, const TArray<UObject*>& Assets, FString& Error, const TArray<UObject*>& ExtraConsumers)
 {
     if (!IsInGameThread() || Materials.Num() || Fields.Num() || !Compiled.empty() || Positions.Num())
     {
@@ -468,6 +469,10 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
         for (UObject* Asset : Assets)
             if (!Asset->IsA<UMaterial>() && !P4ValidateMaterialFactoryConsumers(Asset, All, Collect, Error))
                 return false;
+        for (UObject* Consumer : ExtraConsumers)
+            if (IsValid(Consumer) && !Consumer->IsA<UMaterial>() &&
+                !P4ValidateMaterialFactoryConsumers(Consumer, All, Collect, Error))
+                return false;
         // A static child owns the nearest map, but renderer usage is still a master property.
         // Keep the runtime master usable by every renderer reached through its children.
         const auto Collected = Uses;
@@ -519,6 +524,7 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
         // An opaque material's map also holds the instanced mesh versions, so it draws on an instanced mesh wherever
         // one uses it.
         Request.Instanced = Graph->GetBlendMode() == BLEND_Opaque;
+        Request.bSwitch2 = (ShaderFormat == TEXT("SF_GLSL_SAGE"));
         Request.Factories = Uses.FindRef(Graph);
         FPlan Plan;
         Plan.Graph = Graph;
@@ -582,9 +588,14 @@ bool FP4TranslucentMaterialStaging::Prepare(const FString& Root, const TArray<UO
         return false;
     };
     if (Plans.Num())
+    {
         for (UObject* Asset : Assets)
             if (!P4ValidateMaterialFactoryConsumers(Asset, PlannedGraphs, PlannedLookup, Error))
                 return false;
+        for (UObject* Consumer : ExtraConsumers)
+            if (IsValid(Consumer) && !P4ValidateMaterialFactoryConsumers(Consumer, PlannedGraphs, PlannedLookup, Error))
+                return false;
+    }
     for (FPlan& Plan : Plans)
     {
         // A game instance keeps its package/object instead of a generated duplicate.
@@ -954,6 +965,27 @@ bool FP4TranslucentMaterialStaging::ShaderLibrary(TArray<uint8>& Out, FString& E
         const auto Library = P4MapKit::CustomMaterial::OwnMap::Library(Maps);
         Out.Reset();
         Out.Append(Library.data(), int32(Library.size()));
+        Error.Reset();
+        return true;
+    }
+    catch (const std::exception& Why)
+    {
+        Error = UTF8_TO_TCHAR(Why.what());
+        return false;
+    }
+}
+
+bool P4ConvertCreatorShaderMapToSage(const FP4CreatorMaterialCompileResult& SwitchResult,
+    FP4CreatorMaterialCompileResult& OutSage, FString& Error)
+{
+    try
+    {
+        auto Sage = P4MapKit::CustomMaterial::OwnSage::ConvertOwnMapToSage(
+            SwitchResult.Block, SwitchResult.MapHash, SwitchResult.Programs);
+        OutSage = SwitchResult;
+        OutSage.Block = MoveTemp(Sage.block);
+        OutSage.MapHash = MoveTemp(Sage.map_hash);
+        OutSage.Programs = MoveTemp(Sage.programs);
         Error.Reset();
         return true;
     }
