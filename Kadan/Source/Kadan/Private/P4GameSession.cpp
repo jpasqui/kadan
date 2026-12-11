@@ -432,7 +432,7 @@ void FGameSession::Pause(bool bPause)
 void FGameSession::PrepareController()
 {
     bPreviewWaiting = true;
-    Link->Eval(FString(TEXT("if not kadan_preview or kadan_preview.version ~= 12 then ")) +
+    Link->Eval(FString(TEXT("if not kadan_preview or kadan_preview.version ~= 13 then ")) +
             TEXT("if kadan_preview and kadan_preview.shutdown then kadan_preview.shutdown() end ") +
             TEXT("kadan_preview=(function()\n") + P4Kadan::GamePreviewScript +
             TEXT("\nend)() end return kadan_preview.version"),

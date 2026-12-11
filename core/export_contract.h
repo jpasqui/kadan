@@ -168,8 +168,14 @@ inline std::string StringList(const std::vector<std::string>& Values) {
     std::string Out = "[";
     for (std::size_t I = 0; I < Values.size(); ++I) { if (I) Out += ','; Out += Quote(Values[I]); } return Out + ']';
 }
-inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Entry,
-    std::map<std::string,std::string>& Files, std::string& Error, const std::string& FileStem = {}) {
+inline std::string Vec3Obj(const std::array<double,3>& Values, const char* A, const char* B, const char* C) {
+    std::ostringstream Out; Out.imbue(std::locale::classic()); Out << std::setprecision(17);
+    Out << "{\"" << A << "\":" << Values[0] << ",\"" << B << "\":" << Values[1] << ",\"" << C << "\":" << Values[2] << '}';
+    return Out.str();
+}
+inline bool MapUnifiedEntries(const Descriptor& Mod, const MapEdit& Map,
+    std::vector<std::pair<std::string, std::string>>& Adds, std::vector<std::string>& Changes,
+    std::string& Error, const std::string& FileStem = {}) {
     // Build privately. A failed conversion never returns half a manifest.
     if (!Validate(Mod, Error) || !PackageName(Map.Package)) { Error = "Invalid mod descriptor or map package"; return false; }
     if (!Map.Mode.empty() && (Map.Mode != "night" || Map.Placements.empty() || !Map.Levels.empty() || !Map.Changes.empty() ||
@@ -178,31 +184,59 @@ inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Ent
         return false;
     }
     Names Naming; if (!DerivedNames(Mod, Naming, Error)) return false;
-    // A creator's level ships at the path it has (Tsuchi loads any package path), except in Kadan's live preview folder.
+    const auto Leaf = FileStem.empty() ? Map.Package.substr(Map.Package.rfind('/') + 1) : FileStem;
+    if (!Plain(Leaf)) { Error = "Invalid map output name"; return false; }
+    const std::string ModeTag = Map.Mode.empty() ? "" : "_" + Map.Mode;
+    const std::string ModeJson = Map.Mode.empty() ? "" : ",\"mode\":" + Quote(Map.Mode);
+    const std::string ToMap = "{\"map\":" + Quote(Map.Package) + ModeJson + '}';
+
+    std::vector<std::pair<std::string, std::string>> LocalAdds;
+    std::vector<std::string> LocalChanges;
+
+    // Added sublevels
     std::vector<std::string> SeenLevels;
-    for (const auto& Level : Map.Levels) {
+    for (std::size_t I = 0; I < Map.Levels.size(); ++I) {
+        const auto& Level = Map.Levels[I];
         if (!PackageName(Level) || PreviewFolderPackage(Level)) {
             Error = "A mod level must be a package outside Kadan's live preview folder";
             return false;
         }
         std::string Lower = Level;
-        for (char& C : Lower)
-            if (C >= 'A' && C <= 'Z')
-                C = char(C + 32);
+        for (char& C : Lower) if (C >= 'A' && C <= 'Z') C = char(C + 32);
         if (std::find(SeenLevels.begin(), SeenLevels.end(), Lower) != SeenLevels.end()) {
             Error = "A mod level is named twice";
             return false;
         }
         SeenLevels.push_back(Lower);
+        LocalAdds.emplace_back(Leaf + ModeTag + "_level_" + std::to_string(I),
+            "{\"kind\":\"level\",\"to\":" + ToMap + ",\"package\":" + Quote(Level) + '}');
     }
+
+    // Added placement lists
     std::vector<std::string> SeenLists;
-    for (const auto& List : Map.Placements) {
-        if (!PackageName(List) || List.compare(0, Naming.Root.size() + 1, Naming.Root + '/') != 0) { Error = "A placement list must be inside its identity root"; return false; }
+    for (std::size_t I = 0; I < Map.Placements.size(); ++I) {
+        const auto& List = Map.Placements[I];
+        if (!PackageName(List) || List.compare(0, Naming.Root.size() + 1, Naming.Root + '/') != 0) {
+            Error = "A placement list must be inside its identity root";
+            return false;
+        }
         std::string Lower = List; for (char& C : Lower) if (C >= 'A' && C <= 'Z') C = char(C + 32);
-        if (std::find(SeenLists.begin(), SeenLists.end(), Lower) != SeenLists.end()) { Error = "A placement list is named twice"; return false; }
+        if (std::find(SeenLists.begin(), SeenLists.end(), Lower) != SeenLists.end()) {
+            Error = "A placement list is named twice";
+            return false;
+        }
         SeenLists.push_back(Lower);
+        LocalAdds.emplace_back(Leaf + ModeTag + "_placements_" + std::to_string(I),
+            "{\"kind\":\"placements\",\"to\":" + ToMap + ",\"package\":" + Quote(List) + '}');
     }
-    std::string Changes = "{\"levels\":{"; bool HasChanges = false;
+
+    // Navigation (.nav file referenced by path)
+    if (Map.Navigation) {
+        LocalAdds.emplace_back(Leaf + ModeTag + "_nav",
+            "{\"kind\":\"navigation\",\"to\":" + ToMap + ",\"file\":" + Quote("maps/" + Leaf + ".nav") + '}');
+    }
+
+    // Inline level actor changes (no separate maps/<Leaf>.json file; moves are transform sets)
     for (const auto& Pair : Map.Changes) {
         if (!Plain(Pair.first)) { Error = "Invalid changed sublevel name"; return false; }
         const auto& Edit = Pair.second;
@@ -212,46 +246,46 @@ inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Ent
             if (!Plain(Actor.first) || Actor.second.empty()) { Error = "Invalid actor value change"; return false; }
             for (const auto& Value : Actor.second) if (!FieldPath(Value.first) || !ValidSetValue(Value.second)) { Error = "Invalid actor value change"; return false; }
         }
-        if (Edit.Remove.empty() && Edit.Move.empty() && Edit.Set.empty()) continue;
-        if (HasChanges) Changes += ','; HasChanges = true;
-        Changes += Quote(Pair.first) + ":{"; bool Part = false;
-        if (!Edit.Remove.empty()) { Changes += "\"remove\":" + StringList(Edit.Remove); Part = true; }
-        if (!Edit.Move.empty()) {
-            if (Part) Changes += ',';
-            Changes += "\"move\":{"; bool First = true; Part = true;
-            for (const auto& Move : Edit.Move) {
-                if (!First) Changes += ','; First = false;
-                Changes += Quote(Move.first) + ":{\"location\":" + Vector(Move.second.Location) + ",\"rotation\":" + Vector(Move.second.Rotation) + ",\"scale\":" + Vector(Move.second.Scale) + '}';
-            }
-            Changes += '}';
+        for (const auto& Actor : Edit.Remove) {
+            LocalChanges.push_back("{\"target\":{\"map\":" + Quote(Map.Package) + ModeJson +
+                ",\"level\":" + Quote(Pair.first) + ",\"actor\":" + Quote(Actor) + "},\"remove\":true}");
         }
-        if (!Edit.Set.empty()) {
-            if (Part) Changes += ',';
-            Changes += "\"set\":{"; bool First = true;
-            for (const auto& Actor : Edit.Set) {
-                if (!First) Changes += ','; First = false;
-                Changes += Quote(Actor.first) + ":{"; bool FirstValue = true;
-                for (const auto& Value : Actor.second) {
-                    if (!FirstValue) Changes += ','; FirstValue = false;
-                    Changes += Quote(Value.first) + ':' + ValueJson(Value.second);
+        // Collect all actors that have a move and/or set in deterministic sorted order.
+        std::vector<std::string> Actors;
+        for (const auto& M : Edit.Move) Actors.push_back(M.first);
+        for (const auto& S : Edit.Set)
+            if (std::find(Actors.begin(), Actors.end(), S.first) == Actors.end()) Actors.push_back(S.first);
+        std::sort(Actors.begin(), Actors.end());
+        for (const auto& Actor : Actors) {
+            std::string Fields;
+            bool First = true;
+            const auto M = Edit.Move.find(Actor);
+            if (M != Edit.Move.end()) {
+                Fields += "\"RootComponent.RelativeLocation\":" + Vec3Obj(M->second.Location, "X", "Y", "Z") +
+                    ",\"RootComponent.RelativeRotation\":" + Vec3Obj(M->second.Rotation, "Pitch", "Yaw", "Roll") +
+                    ",\"RootComponent.RelativeScale3D\":" + Vec3Obj(M->second.Scale, "X", "Y", "Z");
+                First = false;
+            }
+            const auto S = Edit.Set.find(Actor);
+            if (S != Edit.Set.end()) {
+                for (const auto& Value : S->second) {
+                    if (!First) Fields += ','; First = false;
+                    Fields += Quote(Value.first) + ':' + ValueJson(Value.second);
                 }
-                Changes += '}';
             }
-            Changes += '}';
+            LocalChanges.push_back("{\"target\":{\"map\":" + Quote(Map.Package) + ModeJson +
+                ",\"level\":" + Quote(Pair.first) + ",\"actor\":" + Quote(Actor) + "},\"set\":{" + Fields + "}}");
         }
-        Changes += '}';
     }
-    Changes += "}}\n";
-    // Rows of the game's lists: the list is the game's (never the mod's), an AP_ asset, and a row is
-    // moved or removed once. A row given new blobs ("set") keeps the game's row otherwise; the blobs are hex.
-    // The numbers are written as decimal text, as Tsuchi reads them.
-    std::string RowChanges; std::vector<std::string> SeenGameLists;
+
+    // Placement row changes
+    std::vector<std::string> SeenGameLists;
     for (const auto& Pair : Map.PlacementChanges) {
         const auto& List = Pair.first; const auto& Edit = Pair.second;
-        const auto Leaf = List.substr(List.rfind('/') + 1);
+        const auto ListLeaf = List.substr(List.rfind('/') + 1);
         std::string Lower = List; for (char& C : Lower) if (C >= 'A' && C <= 'Z') C = char(C + 32);
         if (!PackageName(List) || List.compare(0, Naming.Root.size() + 1, Naming.Root + '/') == 0 || Lower.compare(0, 11, "/game/mods/") == 0 ||
-            Leaf.compare(0, 3, "AP_") != 0) { Error = "A placement change must name one of the game's placement lists"; return false; }
+            ListLeaf.compare(0, 3, "AP_") != 0) { Error = "A placement change must name one of the game's placement lists"; return false; }
         if (std::find(SeenGameLists.begin(), SeenGameLists.end(), Lower) != SeenGameLists.end()) { Error = "A placement list is named twice"; return false; }
         SeenGameLists.push_back(Lower);
         if (Edit.Remove.empty() && Edit.Move.empty() && Edit.Set.empty()) continue;
@@ -266,62 +300,77 @@ inline bool MapFiles(const Descriptor& Mod, const MapEdit& Map, std::string& Ent
             for (const auto& Blob : Row.second)
                 if (!BlobName(Blob.first) || Blob.second.empty() || Blob.second.size() > MostBlobBytes) { Error = "Invalid placement row blob"; return false; }
         }
-        if (!RowChanges.empty()) RowChanges += ',';
-        RowChanges += Quote(List) + ":{"; bool Part = false;
-        if (!Edit.Move.empty()) {
-            RowChanges += "\"move\":{"; bool First = true; Part = true;
-            for (const auto& Move : Edit.Move) {
-                if (!First) RowChanges += ','; First = false;
-                RowChanges += Quote(std::to_string(Move.first)) + ":{\"location\":" + Vector(Move.second.Location) + ",\"rotation\":" + Vector(Move.second.Rotation) + ",\"scale\":" + Vector(Move.second.Scale) + '}';
+        std::vector<std::uint64_t> Removed(Edit.Remove);
+        std::sort(Removed.begin(), Removed.end());
+        for (std::uint64_t RowId : Removed) {
+            LocalChanges.push_back("{\"target\":{\"map\":" + Quote(Map.Package) + ModeJson +
+                ",\"placements\":" + Quote(List) + ",\"row\":" + Quote(std::to_string(RowId)) + "},\"remove\":true}");
+        }
+        std::vector<std::uint64_t> Edited;
+        for (const auto& M : Edit.Move) Edited.push_back(M.first);
+        for (const auto& S : Edit.Set)
+            if (std::find(Edited.begin(), Edited.end(), S.first) == Edited.end()) Edited.push_back(S.first);
+        std::sort(Edited.begin(), Edited.end());
+        for (std::uint64_t RowId : Edited) {
+            std::string Fields;
+            bool First = true;
+            const auto M = Edit.Move.find(RowId);
+            if (M != Edit.Move.end()) {
+                Fields += "\"RelativeLocation\":" + Vec3Obj(M->second.Location, "X", "Y", "Z") +
+                    ",\"RelativeRotation\":" + Vec3Obj(M->second.Rotation, "Pitch", "Yaw", "Roll") +
+                    ",\"RelativeScale3D\":" + Vec3Obj(M->second.Scale, "X", "Y", "Z");
+                First = false;
             }
-            RowChanges += '}';
-        }
-        if (!Edit.Remove.empty()) {
-            if (Part) RowChanges += ',';
-            std::vector<std::uint64_t> Removed(Edit.Remove); std::sort(Removed.begin(), Removed.end());
-            RowChanges += "\"remove\":[";
-            for (std::size_t I = 0; I < Removed.size(); ++I) { if (I) RowChanges += ','; RowChanges += Quote(std::to_string(Removed[I])); }
-            RowChanges += ']';
-        }
-        if (!Edit.Set.empty()) {
-            if (Part || !Edit.Remove.empty()) RowChanges += ',';
-            RowChanges += "\"set\":{"; bool First = true;
-            for (const auto& Row : Edit.Set) {
-                if (!First) RowChanges += ','; First = false;
-                RowChanges += Quote(std::to_string(Row.first)) + ":{"; bool FirstBlob = true;
-                for (const auto& Blob : Row.second) {
-                    if (!FirstBlob) RowChanges += ','; FirstBlob = false;
+            const auto S = Edit.Set.find(RowId);
+            if (S != Edit.Set.end()) {
+                for (const auto& Blob : S->second) {
+                    if (!First) Fields += ','; First = false;
                     static const char Digits[] = "0123456789abcdef";
                     std::string Hex; Hex.reserve(Blob.second.size() * 2);
                     for (std::uint8_t Byte : Blob.second) { Hex += Digits[Byte >> 4]; Hex += Digits[Byte & 15]; }
-                    RowChanges += Quote(Blob.first) + ':' + Quote(Hex);
+                    Fields += Quote(Blob.first) + ':' + Quote(Hex);
                 }
-                RowChanges += '}';
             }
-            RowChanges += '}';
+            LocalChanges.push_back("{\"target\":{\"map\":" + Quote(Map.Package) + ModeJson +
+                ",\"placements\":" + Quote(List) + ",\"row\":" + Quote(std::to_string(RowId)) + "},\"set\":{" + Fields + "}}");
         }
-        RowChanges += '}';
     }
-    if (!HasChanges && RowChanges.empty() && Map.Levels.empty() && Map.Placements.empty() && !Map.Navigation) { Error = "Nothing of the map was changed"; return false; }
-    std::map<std::string,std::string> Prepared;
-    const auto Leaf = FileStem.empty() ? Map.Package.substr(Map.Package.rfind('/') + 1) : FileStem;
-    if (!Plain(Leaf)) { Error = "Invalid map output name"; return false; }
-    std::string Candidate = "{\"map\":" + Quote(Map.Package);
-    if (!Map.Mode.empty()) Candidate += ",\"mode\":" + Quote(Map.Mode);
-    if (!Map.Levels.empty()) Candidate += ",\"levels\":" + StringList(Map.Levels);
-    if (!Map.Placements.empty()) Candidate += ",\"placements\":" + StringList(Map.Placements);
-    if (!RowChanges.empty()) Candidate += ",\"placement_changes\":{" + RowChanges + '}';
-    if (HasChanges) { const std::string Path = "maps/" + Leaf + ".json"; Candidate += ",\"changes\":" + Quote(Path); Prepared[Path] = Changes; }
-    if (Map.Navigation) Candidate += ",\"navigation\":" + Quote("maps/" + Leaf + ".nav");
-    Candidate += '}'; Entry.swap(Candidate);
-    Files.swap(Prepared); return true;
+
+    if (LocalAdds.empty() && LocalChanges.empty()) { Error = "Nothing of the map was changed"; return false; }
+    for (auto& A : LocalAdds) Adds.push_back(std::move(A));
+    for (auto& C : LocalChanges) Changes.push_back(std::move(C));
+    return true;
+}
+inline std::string BuildUnifiedManifest(const Descriptor& Mod,
+    const std::vector<std::pair<std::string, std::string>>& Adds,
+    const std::vector<std::string>& Changes, bool IncludeFramework = true) {
+    std::string Manifest = "{\"id\":" + Quote(Mod.Id) + ",\"name\":" + Quote(Mod.Name) + ",\"version\":" + Quote(Mod.Version);
+    if (IncludeFramework) Manifest += ",\"framework\":" + std::to_string(MinimumFrameworkApi);
+    if (!Adds.empty()) {
+        Manifest += ",\"add\":{";
+        for (std::size_t I = 0; I < Adds.size(); ++I) {
+            if (I) Manifest += ',';
+            Manifest += Quote(Adds[I].first) + ':' + Adds[I].second;
+        }
+        Manifest += '}';
+    }
+    if (!Changes.empty()) {
+        Manifest += ",\"change\":[";
+        for (std::size_t I = 0; I < Changes.size(); ++I) {
+            if (I) Manifest += ',';
+            Manifest += Changes[I];
+        }
+        Manifest += ']';
+    }
+    Manifest += "}\n";
+    return Manifest;
 }
 inline bool FrameworkFiles(const Descriptor& Mod, const std::vector<MapEdit>& Maps,
     std::map<std::string,std::string>& Files, std::string& Error) {
     if (Maps.empty() || Maps.size() > 256) { Error = "Choose between one and 256 edited maps"; return false; }
     std::vector<std::string> Seen;
-    std::map<std::string,std::string> Prepared;
-    std::string Entries;
+    std::vector<std::pair<std::string, std::string>> Adds;
+    std::vector<std::string> Changes;
     for (std::size_t Index = 0; Index < Maps.size(); ++Index) {
         const auto& Map = Maps[Index];
         std::string Key = Map.Package;
@@ -329,17 +378,12 @@ inline bool FrameworkFiles(const Descriptor& Mod, const std::vector<MapEdit>& Ma
         Key += '\n' + Map.Mode; // a map can have an entry for the night beside its own
         if (std::find(Seen.begin(), Seen.end(), Key) != Seen.end()) { Error = "An edited map is selected twice"; return false; }
         Seen.push_back(Key);
-        // Multi-map outputs have disjoint filenames even when two maps have the same asset name.
         const auto Leaf = Map.Package.substr(Map.Package.rfind('/') + 1);
         const std::string Stem = Maps.size() == 1 ? Leaf : std::to_string(Index + 1) + '_' + Leaf;
-        std::string Entry; std::map<std::string,std::string> Parts;
-        if (!MapFiles(Mod, Map, Entry, Parts, Error, Stem)) return false;
-        for (const auto& Part : Parts) if (!Prepared.emplace(Part).second) { Error = "Map output filenames collide"; return false; }
-        if (!Entries.empty()) Entries += ',';
-        Entries += Entry;
+        if (!MapUnifiedEntries(Mod, Map, Adds, Changes, Error, Stem)) return false;
     }
-    Prepared["mod.json"] = "{\"id\":" + Quote(Mod.Id) + ",\"name\":" + Quote(Mod.Name) + ",\"version\":" + Quote(Mod.Version) +
-        ",\"framework\":" + std::to_string(MinimumFrameworkApi) + ",\"maps\":[" + Entries + "]}\n";
+    std::map<std::string,std::string> Prepared;
+    Prepared["mod.json"] = BuildUnifiedManifest(Mod, Adds, Changes, true);
     Files.swap(Prepared); return true;
 }
 inline bool FrameworkFiles(const Descriptor& Mod, const MapEdit& Map,
@@ -390,7 +434,7 @@ inline bool AllowedFile(const Descriptor& Mod, const std::string& Relative, std:
     const std::string Maps = Own + "maps/";
     if (Relative.compare(0, Maps.size(), Maps) == 0) {
         const auto File = Relative.substr(Maps.size()); const auto Dot = File.rfind('.');
-        if (Dot != std::string::npos && Plain(File.substr(0,Dot)) && (File.substr(Dot) == ".json" || File.substr(Dot) == ".nav")) return true;
+        if (Dot != std::string::npos && Plain(File.substr(0,Dot)) && File.substr(Dot) == ".nav") return true;
     }
     for (const char* Extension : {".pak", ".ucas", ".utoc"})
         if (Relative == Own + Naming.Container + "_P" + Extension) return true;

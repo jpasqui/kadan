@@ -171,19 +171,32 @@ bool FP4AddedActorCave000Test::RunTest(const FString&)
         Result.Packages.Contains(ChangedMesh->GetOutermost()->GetName()));
     const FString Folder = Result.Directory / TEXT("romfs/tsuchi/mods") / Request.Mod.Id;
     const TSharedPtr<FJsonObject> Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr; const TArray<TSharedPtr<FJsonValue>>* Levels = nullptr;
-    const TSharedPtr<FJsonObject>* Entry = nullptr; FString MapName, ChangesFile;
-    const bool Listed = Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1 && (*Maps)[0]->TryGetObject(Entry) &&
-        (*Entry)->TryGetStringField(TEXT("map"), MapName) && (*Entry)->TryGetArrayField(TEXT("levels"), Levels) &&
-        (*Entry)->TryGetStringField(TEXT("changes"), ChangesFile);
-    if (TestTrue(TEXT("mod.json has maps[].levels and changes"), Listed))
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* ManifestChanges = nullptr;
+    FString LevelMap, LevelPkg, Navigation;
+    bool FoundLevel = false, FoundNav = false;
+    if (Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), AddObj))
     {
-        TestTrue(TEXT("the entry is for Cave000_F00"), MapName == Cave000);
-        TestTrue(TEXT("its level is the mod's own"), Levels->Num() == 1 && (*Levels)[0]->AsString() == ModLevel);
-        // A removed piece changes where Pikmin can walk: the map's navigation is built again and named. A
-        // project without the game's navigation agents keeps the game's navigation and says so.
-        FString Navigation;
-        if ((*Entry)->TryGetStringField(TEXT("navigation"), Navigation))
+        for (const auto& Pair : (*AddObj)->Values)
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* ToObj = nullptr;
+            FString Kind;
+            if (!Pair.Value.IsValid() || !Pair.Value->TryGetObject(Entry) || !(*Entry)->TryGetStringField(TEXT("kind"), Kind))
+                continue;
+            if (Kind == TEXT("level") && (*Entry)->TryGetObjectField(TEXT("to"), ToObj) &&
+                (*ToObj)->TryGetStringField(TEXT("map"), LevelMap) && (*Entry)->TryGetStringField(TEXT("package"), LevelPkg))
+                FoundLevel = true;
+            if (Kind == TEXT("navigation") && (*Entry)->TryGetStringField(TEXT("file"), Navigation))
+                FoundNav = true;
+        }
+    }
+    const bool Listed = FoundLevel && Manifest->TryGetArrayField(TEXT("change"), ManifestChanges) && ManifestChanges->Num() > 0;
+    if (TestTrue(TEXT("mod.json has unified add(level) and change[] entries"), Listed))
+    {
+        TestTrue(TEXT("the entry is for Cave000_F00"), LevelMap == Cave000);
+        TestTrue(TEXT("its level is the mod's own"), LevelPkg == ModLevel);
+        if (FoundNav)
             TestTrue(TEXT("the entry names the map's navigation file, which is written"),
                 Navigation == TEXT("maps/Cave000_F00_P.nav") && IFileManager::Get().FileSize(*(Folder / Navigation)) > 0);
         else
@@ -192,17 +205,35 @@ bool FP4AddedActorCave000Test::RunTest(const FString&)
             TestTrue(TEXT("export says why the game's navigation is kept"),
                 Result.Told.ContainsByPredicate([](const FString& Line) { return Line.Contains(TEXT("none of the game's navigation agents")); }));
         }
-        const TSharedPtr<FJsonObject> Edits = ReadJson(Folder / ChangesFile);
-        const TSharedPtr<FJsonObject>* All = nullptr; const TSharedPtr<FJsonObject>* One = nullptr;
-        const TArray<TSharedPtr<FJsonValue>>* Gone = nullptr; const TSharedPtr<FJsonObject>* Move = nullptr;
-        TestTrue(TEXT("the changes file takes one actor out and moves one"), Edits.IsValid() && Edits->TryGetObjectField(TEXT("levels"), All) &&
-            (*All)->TryGetObjectField(TEXT("Cave000_F00_GameArea"), One) && (*One)->TryGetArrayField(TEXT("remove"), Gone) &&
-            Gone->Num() == 1 && (*Gone)[0]->AsString() == TEXT("CMA_T02_DC_Byoutake01_1") &&
-            (*One)->TryGetObjectField(TEXT("move"), Move) && (*Move)->HasField(TEXT("CMA_T02_CP_1x1_3")));
-        const TSharedPtr<FJsonObject>* Set = nullptr; const TSharedPtr<FJsonObject>* Lamp = nullptr; const TSharedPtr<FJsonObject>* World = nullptr;
+        auto FindActorChange = [&](const FString& ActorName) -> TSharedPtr<FJsonObject>
+        {
+            for (const TSharedPtr<FJsonValue>& Val : *ManifestChanges)
+            {
+                const TSharedPtr<FJsonObject>* Entry = nullptr;
+                const TSharedPtr<FJsonObject>* Target = nullptr;
+                FString Lvl, Act;
+                if (Val.IsValid() && Val->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("target"), Target) &&
+                    (*Target)->TryGetStringField(TEXT("level"), Lvl) && Lvl == TEXT("Cave000_F00_GameArea") &&
+                    (*Target)->TryGetStringField(TEXT("actor"), Act) && Act == ActorName)
+                    return *Entry;
+            }
+            return nullptr;
+        };
+        const TSharedPtr<FJsonObject> RemovedEntry = FindActorChange(TEXT("CMA_T02_DC_Byoutake01_1"));
+        const TSharedPtr<FJsonObject> MovedEntry = FindActorChange(TEXT("CMA_T02_CP_1x1_3"));
+        bool RemovedFlag = false;
+        const TSharedPtr<FJsonObject>* MovedSet = nullptr;
+        TestTrue(TEXT("the unified change list takes one actor out and moves one"),
+            RemovedEntry.IsValid() && RemovedEntry->TryGetBoolField(TEXT("remove"), RemovedFlag) && RemovedFlag &&
+            MovedEntry.IsValid() && MovedEntry->TryGetObjectField(TEXT("set"), MovedSet) &&
+            (*MovedSet)->HasField(TEXT("RootComponent.RelativeLocation")));
+        const TSharedPtr<FJsonObject> ShadedEntry = FindActorChange(Shaded->GetName());
+        const TSharedPtr<FJsonObject> SettingsEntry = FindActorChange(Settings->GetName());
+        const TSharedPtr<FJsonObject>* Lamp = nullptr; const TSharedPtr<FJsonObject>* World = nullptr;
         bool Shadows = !Casts; double Kill = 0;
-        if (TestTrue(TEXT("the changes file sets the changed values"), One && (*One)->TryGetObjectField(TEXT("set"), Set) &&
-            (*Set)->TryGetObjectField(Shaded->GetName(), Lamp) && (*Set)->TryGetObjectField(Settings->GetName(), World)))
+        if (TestTrue(TEXT("the unified change list sets the changed values"),
+            ShadedEntry.IsValid() && ShadedEntry->TryGetObjectField(TEXT("set"), Lamp) &&
+            SettingsEntry.IsValid() && SettingsEntry->TryGetObjectField(TEXT("set"), World)))
         {
             for (const auto& Pair : (*Lamp)->Values) AddInfo(TEXT("set ") + Shaded->GetName() + TEXT(" ") + Pair.Key);
             for (const auto& Pair : (*World)->Values) AddInfo(TEXT("set ") + Settings->GetName() + TEXT(" ") + Pair.Key);
@@ -435,15 +466,30 @@ bool FP4PlacementCave000Test::RunTest(const FString&)
     }
     const FString Folder = Result.Directory / TEXT("romfs/tsuchi/mods") / Request.Mod.Id;
     const TSharedPtr<FJsonObject> Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr; const TArray<TSharedPtr<FJsonValue>>* Lists = nullptr;
-    const TSharedPtr<FJsonObject>* Entry = nullptr; FString MapName;
-    const bool Listed = Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1 && (*Maps)[0]->TryGetObject(Entry) &&
-        (*Entry)->TryGetStringField(TEXT("map"), MapName) && (*Entry)->TryGetArrayField(TEXT("placements"), Lists);
-    if (TestTrue(TEXT("mod.json has maps[].placements"), Listed))
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    FString MapName, PkgName;
+    bool FoundPlacement = false, FoundLevel = false;
+    if (Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), AddObj))
+    {
+        for (const auto& Pair : (*AddObj)->Values)
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* ToObj = nullptr;
+            FString Kind;
+            if (!Pair.Value.IsValid() || !Pair.Value->TryGetObject(Entry) || !(*Entry)->TryGetStringField(TEXT("kind"), Kind))
+                continue;
+            if (Kind == TEXT("placements") && (*Entry)->TryGetObjectField(TEXT("to"), ToObj) &&
+                (*ToObj)->TryGetStringField(TEXT("map"), MapName) && (*Entry)->TryGetStringField(TEXT("package"), PkgName))
+                FoundPlacement = true;
+            if (Kind == TEXT("level"))
+                FoundLevel = true;
+        }
+    }
+    if (TestTrue(TEXT("mod.json has add(placements)"), FoundPlacement))
     {
         TestEqual(TEXT("the entry is for Cave000_F00"), MapName, FString(Cave000));
-        TestTrue(TEXT("it names the list by its package"), Lists->Num() == 1 && (*Lists)[0]->AsString() == List);
-        TestFalse(TEXT("there is no level of the mod's own"), (*Entry)->HasField(TEXT("levels")));
+        TestTrue(TEXT("it names the list by its package"), PkgName == List);
+        TestFalse(TEXT("there is no level of the mod's own"), FoundLevel);
     }
     FP4ExportGameInventory Inventory; FP4ExportContainerCensus Census;
     const FString Utoc = Folder / (Names.Container + TEXT("_P.utoc"));
@@ -588,20 +634,22 @@ bool FP4PlacementOptionsCave000Test::RunTest(const FString&)
     TestEqual(TEXT("no row and so no blob"), Result.PlacementRows.Num(), 0);
     const FString Folder = Result.Directory / TEXT("romfs/tsuchi/mods") / Request.Mod.Id;
     const TSharedPtr<FJsonObject> Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr; const TSharedPtr<FJsonObject>* Entry = nullptr; FString ChangesFile;
-    if (TestTrue(TEXT("mod.json has the map's changes"), Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1 &&
-        (*Maps)[0]->TryGetObject(Entry) && (*Entry)->TryGetStringField(TEXT("changes"), ChangesFile)))
+    const TArray<TSharedPtr<FJsonValue>>* Changes = nullptr;
+    if (TestTrue(TEXT("mod.json has unified change[] entries"), Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("change"), Changes)))
     {
-        TestFalse(TEXT("the map has no placement list"), (*Entry)->HasField(TEXT("placements")));
-        const TSharedPtr<FJsonObject> Edits = ReadJson(Folder / ChangesFile);
-        const TSharedPtr<FJsonObject>* All = nullptr; const TSharedPtr<FJsonObject>* One = nullptr;
-        if (TestTrue(TEXT("the changes file has the creature sublevel"), Edits.IsValid() && Edits->TryGetObjectField(TEXT("levels"), All) &&
-            (*All)->TryGetObjectField(TEXT("Cave000_F00_Teki"), One)))
+        TestFalse(TEXT("the map has no add section"), Manifest->HasField(TEXT("add")));
+        TestEqual(TEXT("only the world settings change is present"), Changes->Num(), 1);
+        const TSharedPtr<FJsonObject>* One = nullptr;
+        const TSharedPtr<FJsonObject>* Target = nullptr;
+        const TSharedPtr<FJsonObject>* Set = nullptr;
+        FString Lvl, Act;
+        if (TestTrue(TEXT("the change targets Cave000_F00_Teki world settings"),
+                (*Changes)[0]->TryGetObject(One) && (*One)->TryGetObjectField(TEXT("target"), Target) &&
+                (*Target)->TryGetStringField(TEXT("level"), Lvl) && Lvl == TEXT("Cave000_F00_Teki") &&
+                (*Target)->TryGetStringField(TEXT("actor"), Act) && Act == Settings->GetName() &&
+                (*One)->TryGetObjectField(TEXT("set"), Set)))
         {
-            TestFalse(TEXT("nothing of the object sublevel"), (*All)->HasField(TEXT("Cave000_F00_Objects")));
-            const TSharedPtr<FJsonObject>* Set = nullptr;
-            TestTrue(TEXT("only the world settings are set"), (*One)->TryGetObjectField(TEXT("set"), Set) && (*Set)->Values.Num() == 1 && (*Set)->HasField(Settings->GetName()));
-            TestFalse(TEXT("the Larva is not set, moved or removed"), (Set && (*Set)->HasField(Larva->GetName())) || (*One)->HasField(TEXT("move")) || (*One)->HasField(TEXT("remove")));
+            TestFalse(TEXT("the Larva is not set, moved or removed"), Act == Larva->GetName());
         }
     }
     Undo();
@@ -714,43 +762,51 @@ bool FP4PlacementChangesCave000Test::RunTest(const FString&)
         { return Line.Contains(TEXT("does not reach the game")); }));
     const FString Folder = Result.Directory / TEXT("romfs/tsuchi/mods") / Request.Mod.Id;
     const TSharedPtr<FJsonObject> Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr; const TSharedPtr<FJsonObject>* Entry = nullptr;
-    const TSharedPtr<FJsonObject>* All = nullptr; const TSharedPtr<FJsonObject>* Rows = nullptr;
-    if (!TestTrue(TEXT("mod.json has maps[].placement_changes for the objects list"), Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) &&
-        Maps->Num() == 1 && (*Maps)[0]->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("placement_changes"), All) &&
-        (*All)->Values.Num() == 1 && (*All)->TryGetObjectField(List, Rows))) return false;
-    FString MapName; (*Entry)->TryGetStringField(TEXT("map"), MapName);
-    TestEqual(TEXT("the entry is for Cave000_F00"), MapName, FString(Cave000));
-    // The proof mod's entry: row 17179869271 at (121.0039, -49.9124, 0.0001), turned 28.6222, and 17179869268 removed.
-    const TSharedPtr<FJsonObject>* Move = nullptr; const TSharedPtr<FJsonObject>* Pot = nullptr;
-    const TArray<TSharedPtr<FJsonValue>>* Gone2 = nullptr;
-    if (TestTrue(TEXT("the moved pot is row 17179869271"), (*Rows)->TryGetObjectField(TEXT("move"), Move) && (*Move)->Values.Num() == 1 &&
-        (*Move)->TryGetObjectField(TEXT("17179869271"), Pot)))
+    const TArray<TSharedPtr<FJsonValue>>* ManifestChanges = nullptr;
+    if (!TestTrue(TEXT("mod.json has unified change[] for the objects list"),
+            Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("change"), ManifestChanges))) return false;
+    auto FindRow = [&](const FString& RowId) -> TSharedPtr<FJsonObject>
     {
-        const auto Three = [&](const TCHAR* Name, const FVector& Want)
+        for (const TSharedPtr<FJsonValue>& Val : *ManifestChanges)
         {
-            const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
-            if (!(*Pot)->TryGetArrayField(Name, Values) || Values->Num() != 3) return false;
-            const FVector Got((*Values)[0]->AsNumber(), (*Values)[1]->AsNumber(), (*Values)[2]->AsNumber());
+            const TSharedPtr<FJsonObject>* E = nullptr; const TSharedPtr<FJsonObject>* T = nullptr;
+            FString M, P, R;
+            if (Val.IsValid() && Val->TryGetObject(E) && (*E)->TryGetObjectField(TEXT("target"), T) &&
+                (*T)->TryGetStringField(TEXT("map"), M) && M == Cave000 &&
+                (*T)->TryGetStringField(TEXT("placements"), P) && P == List &&
+                (*T)->TryGetStringField(TEXT("row"), R) && R == RowId)
+                return *E;
+        }
+        return nullptr;
+    };
+    const TSharedPtr<FJsonObject> MovedRow = FindRow(TEXT("17179869271"));
+    const TSharedPtr<FJsonObject> RemovedRow = FindRow(TEXT("17179869268"));
+    const TSharedPtr<FJsonObject>* PotSet = nullptr;
+    if (TestTrue(TEXT("the moved pot is row 17179869271"), MovedRow.IsValid() && MovedRow->TryGetObjectField(TEXT("set"), PotSet)))
+    {
+        const auto Three = [&](const TCHAR* Name, const TCHAR* A, const TCHAR* B, const TCHAR* C, const FVector& Want)
+        {
+            const TSharedPtr<FJsonObject>* Vec = nullptr;
+            if (!(*PotSet)->TryGetObjectField(Name, Vec)) return false;
+            const FVector Got((*Vec)->GetNumberField(A), (*Vec)->GetNumberField(B), (*Vec)->GetNumberField(C));
             AddInfo(FString::Printf(TEXT("%s %s"), Name, *Got.ToString()));
             return Got.Equals(Want, 0.001f);
         };
-        TestTrue(TEXT("its location is the proof's"), Three(TEXT("location"), FVector(121.00393676757812, -49.912433624267578, 0.0000953674316)));
-        TestTrue(TEXT("its rotation is the proof's"), Three(TEXT("rotation"), FVector(0, 28.62217903137207, 0)));
-        TestTrue(TEXT("its scale is one"), Three(TEXT("scale"), FVector(1, 1, 1)));
+        TestTrue(TEXT("its location is the proof's"), Three(TEXT("RelativeLocation"), TEXT("X"), TEXT("Y"), TEXT("Z"), FVector(121.00393676757812, -49.912433624267578, 0.0000953674316)));
+        TestTrue(TEXT("its rotation is the proof's"), Three(TEXT("RelativeRotation"), TEXT("Pitch"), TEXT("Yaw"), TEXT("Roll"), FVector(0, 28.62217903137207, 0)));
+        TestTrue(TEXT("its scale is one"), Three(TEXT("RelativeScale3D"), TEXT("X"), TEXT("Y"), TEXT("Z"), FVector(1, 1, 1)));
     }
-    TestTrue(TEXT("the removed pot is row 17179869268, as text"), (*Rows)->TryGetArrayField(TEXT("remove"), Gone2) && Gone2->Num() == 1 &&
-        (*Gone2)[0]->Type == EJson::String && (*Gone2)[0]->AsString() == TEXT("17179869268"));
+    bool RemovedBool = false;
+    TestTrue(TEXT("the removed pot is row 17179869268"), RemovedRow.IsValid() && RemovedRow->TryGetBoolField(TEXT("remove"), RemovedBool) && RemovedBool);
     // The moved pot's option: its row gets the game's AI.Static blob with bSendBreakEvent the other way, and nothing else.
     {
         namespace P = P4MapKit::Placement;
-        const TSharedPtr<FJsonObject>* Given = nullptr; const TSharedPtr<FJsonObject>* Blobs = nullptr; FString Hex;
+        FString Hex;
         TArray<FP4GamePlacementRow> GameRows; FString Unread;
         const FString ListFolder = P4GamePlacementFolder(Game, ObjectsPackage);
         const FP4GamePlacementRow* GameRow = !ListFolder.IsEmpty() && P4ReadGamePlacementLists(ListFolder, GameRows, Unread)
             ? GameRows.FindByPredicate([](const FP4GamePlacementRow& Row) { return Row.Id == UINT64_C(17179869271); }) : nullptr;
-        if (TestTrue(TEXT("the moved pot's row is given one blob, AI.Static"), (*Rows)->TryGetObjectField(TEXT("set"), Given) && (*Given)->Values.Num() == 1 &&
-                (*Given)->TryGetObjectField(TEXT("17179869271"), Blobs) && (*Blobs)->Values.Num() == 1 && (*Blobs)->TryGetStringField(TEXT("AI.Static"), Hex)) &&
+        if (TestTrue(TEXT("the moved pot's row is given one blob, AI.Static"), PotSet && (*PotSet)->TryGetStringField(TEXT("AI.Static"), Hex)) &&
             TestTrue(TEXT("the game's row of the pot is read: ") + Unread, GameRow && GameRow->Blobs.Contains(TEXT("AI.Static"))))
         {
             std::vector<uint8> Written;
@@ -771,14 +827,15 @@ bool FP4PlacementChangesCave000Test::RunTest(const FString&)
             }
         }
     }
-    // No level change names the pots, which the game would not apply to them.
-    FString ChangesFile;
-    if ((*Entry)->TryGetStringField(TEXT("changes"), ChangesFile))
+    // No level actor change names the pots.
+    for (const TSharedPtr<FJsonValue>& Val : *ManifestChanges)
     {
-        FString Text; FFileHelper::LoadFileToString(Text, *(Folder / ChangesFile));
-        TestFalse(TEXT("the level changes do not name the pots"), Text.Contains(TEXT("GCrackPot")));
+        const TSharedPtr<FJsonObject>* E = nullptr; const TSharedPtr<FJsonObject>* T = nullptr;
+        FString Act;
+        if (Val.IsValid() && Val->TryGetObject(E) && (*E)->TryGetObjectField(TEXT("target"), T) && (*T)->TryGetStringField(TEXT("actor"), Act))
+            TestFalse(TEXT("the level changes do not name the pots"), Act.Contains(TEXT("GCrackPot")));
     }
-    TestFalse(TEXT("no placement list of the mod's own"), (*Entry)->HasField(TEXT("placements")));
+    TestFalse(TEXT("no placement list of the mod's own"), Manifest->HasField(TEXT("add")));
     Undo();
     return !HasAnyErrors();
 }

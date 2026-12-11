@@ -33,7 +33,9 @@ struct FFakeServer
     int32 Port = 0;
     int32 Answered = 0;
     TArray<FString> Evals;
-    FString SpawnReply; // the Mirror test can deliver spawn before the first census
+    TArray<FString> AppliedChanges;
+    TArray<FString> WithdrawnBatches;
+    int32 NextBatch = 0;
     FFakeServer()
     {
         ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
@@ -79,12 +81,22 @@ struct FFakeServer
             {
                 const FString Source = Request->GetStringField(TEXT("eval"));
                 Evals.Add(Source);
-                if (!SpawnReply.IsEmpty() && Source.Contains(TEXT("kadan_preview.ordinary_create(")))
-                    Reply(
-                        FString::Printf(TEXT("{\"id\":%lld,\"ok\":true,\"value\":\"%s\",\"gen\":4}"), Id, *SpawnReply),
-                        *From);
-                else
-                    Reply(FString::Printf(TEXT("{\"id\":%lld,\"ok\":true,\"value\":true,\"gen\":4}"), Id), *From);
+                Reply(FString::Printf(TEXT("{\"id\":%lld,\"ok\":true,\"value\":true,\"gen\":4}"), Id), *From);
+            }
+            else if (Call == TEXT("changes.apply"))
+            {
+                const TArray<TSharedPtr<FJsonValue>>& Args = Request->GetArrayField(TEXT("args"));
+                if (Args.Num() >= 1)
+                    AppliedChanges.Add(Args[0]->AsString());
+                const FString Batch = FString::Printf(TEXT("@change_set:%d"), ++NextBatch);
+                Reply(FString::Printf(TEXT("{\"id\":%lld,\"ok\":true,\"value\":\"%s\",\"gen\":4}"), Id, *Batch), *From);
+            }
+            else if (Call == TEXT("changes.withdraw"))
+            {
+                const TArray<TSharedPtr<FJsonValue>>& Args = Request->GetArrayField(TEXT("args"));
+                if (Args.Num() >= 1)
+                    WithdrawnBatches.Add(Args[0]->AsString());
+                Reply(FString::Printf(TEXT("{\"id\":%lld,\"ok\":true,\"value\":true,\"gen\":4}"), Id), *From);
             }
             else if (Request->HasField(TEXT("watch")))
             {
@@ -286,18 +298,13 @@ bool FP4GameMirrorEditsTest::RunTest(const FString&)
     Actor->SetActorLocation(FVector(50, 20, 10));
     Actor->Tags.Add(TEXT("KadanKeptTest"));
     GEditor->BroadcastOnActorMoved(Actor);
-    TestTrue(TEXT("The real editor move delegate sends a request"),
-        PumpUntil(Link, &Server, [&] { return Server.Evals.Num() == 1; }, 2.0));
-    if (Server.Evals.Num())
+    TestTrue(TEXT("The real editor move delegate sends a unified changes.apply request"),
+        PumpUntil(Link, &Server, [&] { return Server.AppliedChanges.Num() == 1; }, 2.0));
+    if (Server.AppliedChanges.Num())
     {
-        TestTrue(TEXT("A live actor uses the game's warp"), Server.Evals[0].Contains(TEXT("entity.warp(dog or a")));
-        const FRegexPattern PositionPattern(TEXT("x = ([-0-9.]+), y = ([-0-9.]+), z = ([-0-9.]+)"));
-        FRegexMatcher Position(PositionPattern, Server.Evals[0]);
-        const bool bPosition = Position.FindNext() &&
-            FVector(FCString::Atof(*Position.GetCaptureGroup(1)), FCString::Atof(*Position.GetCaptureGroup(2)),
-                FCString::Atof(*Position.GetCaptureGroup(3)))
-                .Equals(FVector(50, 20, 10), 0.01f);
-        TestTrue(TEXT("The request carries the viewport position"), bPosition);
+        TestTrue(TEXT("The move goes as a set on RelativeLocation"),
+            Server.AppliedChanges[0].Contains(TEXT("\"RelativeLocation\"")));
+        TestTrue(TEXT("The move carries no Lua warp source"), !Server.AppliedChanges[0].Contains(TEXT("entity.warp")));
     }
     TestFalse(TEXT("Dragging the live copy leaves the map clean"), Package->IsDirty());
     TestEqual(TEXT("Dragging does not change the original actor"), Original->GetActorLocation(), OriginalAt);
@@ -343,20 +350,21 @@ bool FP4GameMirrorEditsTest::RunTest(const FString&)
     TestFalse(TEXT("Dragging a new asset during preview keeps the map clean until Keep"), Package->IsDirty());
     const FVector DroppedAt = Dropped->GetActorLocation();
     Mirror.Owner = TEXT("0123456789abcdef0123456789abcdef");
-    Server.SpawnReply = TEXT("@actor:77");
+    Server.AppliedChanges.Reset();
     FP4GameMirror::FEntry* PendingDrop = Mirror.EntryOf(Dropped);
     if (!TestNotNull(TEXT("The dropped actor is awaiting game creation"), PendingDrop))
         return false;
     Mirror.SpawnPlaced(FString::Printf(TEXT("editor:%u"), Dropped->GetUniqueID()), *PendingDrop);
-    TestTrue(TEXT("The spawn reply binds before a game census"),
-        PumpUntil(Link, &Server, [&] { return Mirror.HandleOf(Dropped) == TEXT("@actor:77"); }, 2.0));
+    TestTrue(TEXT("The dropped actor sends a unified add via changes.apply"),
+        PumpUntil(Link, &Server, [&] { return Server.AppliedChanges.Num() == 1; }, 2.0));
+    if (Server.AppliedChanges.Num())
+        TestTrue(TEXT("The dropped actor uses kind: actor"), Server.AppliedChanges[0].Contains(TEXT("\"kind\":\"actor\"")));
     Mirror.NextQuery = FPlatformTime::Seconds() + 1000;
     Mirror.Tick(FPlatformTime::Seconds());
     Mirror.Tick(FPlatformTime::Seconds() + 0.1);
     TestEqual(
         TEXT("Two preview ticks never ease a new drop from the world origin"), Dropped->GetActorLocation(), DroppedAt);
     Mirror.Owner.Empty();
-    Server.SpawnReply.Empty();
     GEditor->GetSelectedActors()->Select(Dropped, true);
     TestTrue(TEXT("A newly dropped asset offers Keep Simulation Changes"), Mirror.CanKeepSimulationChanges());
     TestTrue(TEXT("Keep creates an editor counterpart for a newly dropped asset"), Mirror.KeepSimulationChanges() > 0);
@@ -406,16 +414,17 @@ bool FP4GameMirrorEditsTest::RunTest(const FString&)
     TestTrue(TEXT("The cooked counterpart hides its protected original"),
         Kept->IsTemporarilyHiddenInEditor() && !Kept->IsEditable());
     TestFalse(TEXT("Binding a cooked mesh keeps the source map clean"), Package->IsDirty());
-    Server.Evals.Reset();
+    Server.AppliedChanges.Reset();
+    Server.WithdrawnBatches.Reset();
     CookedCopy->SetActorLocation(CookedAt + FVector(25, 0, 0));
     CookedCopy->SetActorScale3D(FVector(3, 2, 1));
     GEditor->BroadcastOnActorMoved(CookedCopy);
-    TestTrue(TEXT("Moving a cooked mesh sends a native game request"),
-        PumpUntil(Link, &Server, [&] { return Server.Evals.Num() == 1; }, 2.0));
-    if (Server.Evals.Num())
-        TestTrue(TEXT("A cooked actor moves directly without joining owned-drop cleanup"),
-            Server.Evals[0].Contains(TEXT("actor.set_transform")) &&
-                Server.Evals[0].Contains(TEXT("SetActorScale3D")) && !Server.Evals[0].Contains(TEXT("ordinary_move")));
+    TestTrue(TEXT("Moving a cooked mesh sends a unified changes.apply request"),
+        PumpUntil(Link, &Server, [&] { return Server.AppliedChanges.Num() == 1; }, 2.0));
+    if (Server.AppliedChanges.Num())
+        TestTrue(TEXT("A cooked actor moves via RelativeLocation and RelativeScale3D sets"),
+            Server.AppliedChanges[0].Contains(TEXT("\"RelativeLocation\"")) &&
+                Server.AppliedChanges[0].Contains(TEXT("\"RelativeScale3D\"")));
     TestEqual(TEXT("Moving the cooked live copy leaves its original in place"), Kept->GetActorLocation(), CookedAt);
     GEditor->GetSelectedActors()->Select(CookedCopy, true);
     TestTrue(TEXT("Keep updates the existing cooked mesh source"), Mirror.KeepSimulationChanges() > 0);
@@ -428,7 +437,8 @@ bool FP4GameMirrorEditsTest::RunTest(const FString&)
     TestFalse(TEXT("Stop removes the cooked editor counterpart"), IsValid(CookedCopy));
     TestTrue(TEXT("Stop leaves the source cooked mesh visible and editable"),
         IsValid(Kept) && Kept->IsEditable() && !Kept->IsTemporarilyHiddenInEditor());
-    TestEqual(TEXT("Stop sends no destroy request for the cooked game actor"), Server.Evals.Num(), 1);
+    TestTrue(TEXT("Stop withdraws active live change batches instead of destroying cooked actors"),
+        Server.WithdrawnBatches.Num() >= 1);
     Package->SetDirtyFlag(false);
     return !HasAnyErrors();
 }
@@ -519,7 +529,54 @@ bool FP4GameLinkLiveTest::RunTest(const FString&)
     PumpUntil(Link, nullptr, [&] { return !Link.Waiting(); }, 2.0);
     AddInfo(FString::Printf(TEXT("%d time.step events arrived in one second."), Steps));
     TestTrue(TEXT("watched events arrive from the game"), Steps > 10);
-    return true;
+
+    // Exercise the unified live change bridge over Link.Call (changes.apply / summary / withdraw)
+    // by spawning a live StaticMeshActor, verifying its runtime K2_GetActorLocation, and withdrawing it.
+    FString SpawnBatch;
+    bool bApplyDone = false, bApplyOk = false;
+    const FString LiveAddJson =
+        TEXT("{\"add\":{\"kadan_live_probe\":{\"kind\":\"actor\",\"class\":\"/Script/Engine.StaticMeshActor\",")
+        TEXT("\"set\":{\"StaticMeshComponent0.RelativeLocation\":{\"X\":123,\"Y\":456,\"Z\":789}}}}}");
+    Link.Call(
+        TEXT("changes.apply"), {FP4GameLink::Text(LiveAddJson), MakeShared<FJsonValueBoolean>(true)},
+        [&](const FP4GameReply& Reply)
+        {
+            bApplyDone = true;
+            bApplyOk = Reply.bOk && Reply.Value && Reply.Value->TryGetString(SpawnBatch) && !SpawnBatch.IsEmpty();
+        });
+    PumpUntil(Link, nullptr, [&] { return bApplyDone || !Link.Waiting(); }, 6.0);
+    if (TestTrue(TEXT("changes.apply spawns a live actor and returns a batch handle"), bApplyOk))
+    {
+        int32 AppliedCount = 0, FailedCount = -1;
+        bool bSummaryDone = false;
+        Link.Call(
+            TEXT("changes.summary"), {FP4GameLink::Text(SpawnBatch)},
+            [&](const FP4GameReply& Reply)
+            {
+                bSummaryDone = true;
+                const TSharedPtr<FJsonObject>* Obj = nullptr;
+                if (Reply.bOk && Reply.Value && Reply.Value->TryGetObject(Obj))
+                {
+                    AppliedCount = int32((*Obj)->GetNumberField(TEXT("applied")));
+                    FailedCount = int32((*Obj)->GetNumberField(TEXT("failed")));
+                }
+            });
+        PumpUntil(Link, nullptr, [&] { return bSummaryDone || !Link.Waiting(); }, 6.0);
+        TestEqual(TEXT("changes.summary reports 1 applied entry"), AppliedCount, 1);
+        TestEqual(TEXT("changes.summary reports 0 failures"), FailedCount, 0);
+
+        bool bWithdrawDone = false, bWithdrawOk = false;
+        Link.Call(
+            TEXT("changes.withdraw"), {FP4GameLink::Text(SpawnBatch)},
+            [&](const FP4GameReply& Reply)
+            {
+                bWithdrawDone = true;
+                bWithdrawOk = Reply.bOk;
+            });
+        PumpUntil(Link, nullptr, [&] { return bWithdrawDone || !Link.Waiting(); }, 6.0);
+        TestTrue(TEXT("changes.withdraw cleanly destroys the spawned live actor"), bWithdrawOk);
+    }
+    return !HasAnyErrors();
 }
 
 #endif

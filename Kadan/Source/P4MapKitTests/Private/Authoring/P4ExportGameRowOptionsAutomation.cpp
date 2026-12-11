@@ -93,27 +93,35 @@ bool FP4GameRowOptionsCave000Test::RunTest(const FString&)
     const FString List = TEXT("/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects");
     const FString Folder = Result.Directory / TEXT("romfs/tsuchi/mods") / Request.Mod.Id;
     const TSharedPtr<FJsonObject> Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr; const TSharedPtr<FJsonObject>* Entry = nullptr;
-    const TSharedPtr<FJsonObject>* All = nullptr; const TSharedPtr<FJsonObject>* Rows = nullptr;
-    if (!TestTrue(TEXT("mod.json has maps[].placement_changes for the objects list"), Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) &&
-        Maps->Num() == 1 && (*Maps)[0]->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("placement_changes"), All) &&
-        (*All)->Values.Num() == 1 && (*All)->TryGetObjectField(List, Rows))) return false;
-    const TSharedPtr<FJsonObject>* Moves = nullptr; const TArray<TSharedPtr<FJsonValue>>* Removes = nullptr;
-    TestFalse(TEXT("the pot is not moved or removed"), ((*Rows)->TryGetObjectField(TEXT("move"), Moves) && (*Moves)->HasField(TEXT("17179869271"))) ||
-        ((*Rows)->TryGetArrayField(TEXT("remove"), Removes) && Removes->ContainsByPredicate([](const TSharedPtr<FJsonValue>& V) { return V->AsString() == TEXT("17179869271"); })));
-    FString ChangesFile;
-    if ((*Entry)->TryGetStringField(TEXT("changes"), ChangesFile))
+    const TArray<TSharedPtr<FJsonValue>>* ManifestChanges = nullptr;
+    const TSharedPtr<FJsonObject>* PotChange = nullptr;
+    const TSharedPtr<FJsonObject>* PotSet = nullptr;
+    if (Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("change"), ManifestChanges))
     {
-        FString Text; FFileHelper::LoadFileToString(Text, *(Folder / ChangesFile));
-        AddInfo(TEXT("changes file: ") + Text.Left(400));
+        for (const TSharedPtr<FJsonValue>& Val : *ManifestChanges)
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* Target = nullptr;
+            FString PList, RowId;
+            if (Val.IsValid() && Val->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("target"), Target) &&
+                (*Target)->TryGetStringField(TEXT("placements"), PList) && PList == List &&
+                (*Target)->TryGetStringField(TEXT("row"), RowId) && RowId == TEXT("17179869271"))
+            {
+                PotChange = Entry;
+                break;
+            }
+        }
     }
-    const TSharedPtr<FJsonObject>* Given = nullptr; const TSharedPtr<FJsonObject>* Blobs = nullptr; FString Hex;
+    if (!TestTrue(TEXT("mod.json has a unified change entry for the pot placement row"), PotChange != nullptr)) return false;
+    bool Removed = false;
+    TestFalse(TEXT("the pot is not removed"), (*PotChange)->TryGetBoolField(TEXT("remove"), Removed) && Removed);
+    FString Hex;
     TArray<FP4GamePlacementRow> GameRows; FString Unread;
     const FString ListFolder = P4GamePlacementFolder(Game, ObjectsPackage);
     const FP4GamePlacementRow* GameRow = !ListFolder.IsEmpty() && P4ReadGamePlacementLists(ListFolder, GameRows, Unread)
         ? GameRows.FindByPredicate([](const FP4GamePlacementRow& Row) { return Row.Id == UINT64_C(17179869271); }) : nullptr;
-    if (TestTrue(TEXT("the pot's row is given one blob, AI.Static"), (*Rows)->TryGetObjectField(TEXT("set"), Given) &&
-            (*Given)->TryGetObjectField(TEXT("17179869271"), Blobs) && (*Blobs)->Values.Num() == 1 && (*Blobs)->TryGetStringField(TEXT("AI.Static"), Hex)) &&
+    if (TestTrue(TEXT("the pot's row is given one blob, AI.Static"), (*PotChange)->TryGetObjectField(TEXT("set"), PotSet) &&
+            (*PotSet)->Values.Num() == 1 && (*PotSet)->TryGetStringField(TEXT("AI.Static"), Hex)) &&
         TestTrue(TEXT("the game's row of the pot is read: ") + Unread, GameRow && GameRow->Blobs.Contains(TEXT("AI.Static"))))
     {
         std::vector<uint8> Written;

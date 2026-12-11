@@ -1246,15 +1246,18 @@ bool P4MapNavigationPath(const FString& Manifest, const FString& MapPackage, FSt
 {
     Relative.Reset();
     TSharedPtr<FJsonObject> Json;
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (!P4ParseJson(Manifest, Json) || !Json->TryGetArrayField(TEXT("maps"), Maps))
+    const TSharedPtr<FJsonObject>* Adds = nullptr;
+    if (!P4ParseJson(Manifest, Json) || !Json->TryGetObjectField(TEXT("add"), Adds) || !Adds || !(*Adds).IsValid())
         return false;
-    for (const TSharedPtr<FJsonValue>& Value : *Maps)
+    for (const auto& Pair : (*Adds)->Values)
     {
         const TSharedPtr<FJsonObject>* Entry = nullptr;
-        FString Map;
-        if (Value->TryGetObject(Entry) && (*Entry)->TryGetStringField(TEXT("map"), Map) && Map == MapPackage)
-            return (*Entry)->TryGetStringField(TEXT("navigation"), Relative) && !Relative.IsEmpty();
+        const TSharedPtr<FJsonObject>* To = nullptr;
+        FString Kind, Map;
+        if (Pair.Value->TryGetObject(Entry) && (*Entry)->TryGetStringField(TEXT("kind"), Kind) &&
+            Kind == TEXT("navigation") && (*Entry)->TryGetObjectField(TEXT("to"), To) &&
+            (*To)->TryGetStringField(TEXT("map"), Map) && Map == MapPackage)
+            return (*Entry)->TryGetStringField(TEXT("file"), Relative) && !Relative.IsEmpty();
     }
     return false;
 }

@@ -7,12 +7,14 @@
 #include "P4GameLink.h"
 #include "Editor.h"
 #include "Editor/TransBuffer.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/Texture.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInterface.h"
 #include "Sound/SoundBase.h"
 #include "EngineUtils.h"
@@ -27,16 +29,29 @@
 #include "GameFramework/WorldSettings.h"
 #include "JsonObjectConverter.h"
 #include "Misc/PackageName.h"
+#include "Misc/ITransaction.h"
 #include "ScopedTransaction.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectHash.h"
 #include "UObject/Package.h"
+#include "UObject/SoftObjectPtr.h"
+#include "UObject/UnrealType.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
 namespace
 {
 constexpr double QueryEvery = 0.25;
+constexpr double DragPreviewInterval = 0.05;
+constexpr int32 MaxPropertyDepth = 6;
+
+using P4MapKit::Changes::ActorSnapshot;
+using P4MapKit::Changes::AddEntry;
+using P4MapKit::Changes::ChangeDocument;
+using P4MapKit::Changes::ChangeEntry;
+using P4MapKit::Changes::ChangeTarget;
+using P4MapKit::Changes::ChangeValue;
+using P4MapKit::Changes::ComponentSnapshot;
 
 UWorld* EditorWorld()
 {
@@ -45,7 +60,6 @@ UWorld* EditorWorld()
 
 void SetEditable(AActor* Actor, bool Value)
 {
-    // UE4 exposes the getter but keeps the reflected editor flag protected.
     if (FBoolProperty* Property = FindFProperty<FBoolProperty>(AActor::StaticClass(), TEXT("bEditable")))
         Property->SetPropertyValue_InContainer(Actor, Value);
 }
@@ -67,8 +81,6 @@ EditorUtilities::FCopyOptions KeepOptions(bool bPreview = false)
     EditorUtilities::FCopyOptions Options(Flags);
     Options.PropertyFilter = [](FProperty& Property, UObject&)
     {
-        // Content references are shared with the editor. Preview actors and components
-        // have no PIE remapping table and must never be persisted into the real level.
         TArray<const FStructProperty*> Encountered;
         const FProperty* ContentProperty = &Property;
         if (const FArrayProperty* Array = CastField<FArrayProperty>(ContentProperty))
@@ -104,54 +116,6 @@ FString LuaText(const FString& Value)
     return TEXT("\"") + Value.Replace(TEXT("\\"), TEXT("\\\\")).Replace(TEXT("\""), TEXT("\\\"")) + TEXT("\"");
 }
 
-FString LuaPlace(const FVector& At, const FRotator& Turn)
-{
-    return FString::Printf(TEXT("{x = %f, y = %f, z = %f}, {pitch = %f, yaw = %f, roll = %f}"), At.X, At.Y, At.Z,
-        Turn.Pitch, Turn.Yaw, Turn.Roll);
-}
-
-// Lua that sizes the just spawned `made` as the actor is, when it is not at its natural size.
-FString LuaScale(const AActor* Actor)
-{
-    const FVector Scale = Actor->GetActorScale3D();
-    if (Scale.Equals(FVector::OneVector, 0.0001f))
-        return FString();
-    return FString::Printf(TEXT("local _,scaled=reflection.call(made,'SetActorScale3D',{['NewScale3D.X']=%.9g,")
-                               TEXT("['NewScale3D.Y']=%.9g,['NewScale3D.Z']=%.9g}) ")
-                                   TEXT("if type(scaled)=='string' then error(scaled) end "),
-        Scale.X, Scale.Y, Scale.Z);
-}
-
-FString LuaPose(const AActor* Actor)
-{
-    const FVector L = Actor->GetActorLocation(), S = Actor->GetActorScale3D();
-    const FRotator R = Actor->GetActorRotation();
-    const FQuat Q = Actor->GetActorQuat();
-    return FString::Printf(
-        TEXT(
-            "{location={x=%.9g,y=%.9g,z=%.9g},rotation={pitch=%.9g,yaw=%.9g,roll=%.9g},quaternion={x=%.9g,y=%.9g,z=%.9g,w=%.9g},scale={x=%.9g,y=%.9g,z=%.9g}}"),
-        L.X, L.Y, L.Z, R.Pitch, R.Yaw, R.Roll, Q.X, Q.Y, Q.Z, Q.W, S.X, S.Y, S.Z);
-}
-
-// Fields of the game's own classes that hold plain values: what the Details panel shows and the game can take.
-bool Mirrored(const FProperty* Property)
-{
-    // Placement identity stays exact in the original/template. JSON numbers cannot carry
-    // every 64-bit DebugUniqueId, and a preview must never replace an actor's identity.
-    if (Property->GetFName() == TEXT("GenerateInfo") || Property->GetFName() == TEXT("DebugUniqueId"))
-        return false;
-    if (Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) ||
-        !Property->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible))
-        return false;
-    if (Property->IsA<FObjectPropertyBase>() || Property->IsA<FInterfaceProperty>() ||
-        Property->IsA<FDelegateProperty>() || Property->IsA<FMulticastDelegateProperty>())
-        return false;
-    const UClass* Owner = Property->GetOwnerClass();
-    const FString Package = Owner ? Owner->GetOutermost()->GetName() : FString();
-    return !Package.StartsWith(TEXT("/Script/Engine")) && !Package.StartsWith(TEXT("/Script/CoreUObject"));
-}
-
-// A class that is or derives from one the game has: one of its native classes or a Blueprint of its own.
 bool GameClass(const UClass* Class)
 {
     for (const UClass* Each = Class; Each; Each = Each->GetSuperClass())
@@ -160,8 +124,172 @@ bool GameClass(const UClass* Class)
     return false;
 }
 
-// Keeps the open map's packages as they were: preview never leaves the level changed. Spawning, naming, moving
-// and removing the live actors would otherwise mark the map as having unsaved changes.
+// Generic filter: skips transient, deprecated, editor-only, delegate, and internal identity fields.
+// Never branches on game classes. Any editor-only property absent from the game is skipped by Tsuchi.
+bool SyncableProperty(const FProperty* Property)
+{
+    if (!Property)
+        return false;
+    if (Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated | CPF_EditorOnly))
+        return false;
+    if (!Property->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible))
+        return false;
+    if (Property->IsA<FDelegateProperty>() || Property->IsA<FMulticastDelegateProperty>() ||
+        Property->IsA<FInterfaceProperty>())
+        return false;
+    const FName Name = Property->GetFName();
+    return Name != TEXT("ActorLabel") && Name != TEXT("FolderPath") && Name != TEXT("bEditable") &&
+        Name != TEXT("bHiddenEd") && Name != TEXT("bHiddenEdTemporary") && Name != TEXT("bHiddenEdLayer") &&
+        Name != TEXT("bListedInSceneOutliner") && Name != TEXT("GenerateInfo") && Name != TEXT("DebugUniqueId") &&
+        Name != TEXT("AttachParent") && Name != TEXT("AttachChildren") && Name != TEXT("AttachSocketName") &&
+        Name != TEXT("RootComponent") && Name != TEXT("InstanceComponents") && Name != TEXT("BlueprintCreatedComponents");
+}
+
+bool PropertyToChangeValue(const FProperty* Property, const void* ValuePtr, ChangeValue& Out, int32 Depth = 0)
+{
+    if (!Property || !ValuePtr || Depth >= MaxPropertyDepth)
+        return false;
+    if (const FBoolProperty* BoolProp = CastField<FBoolProperty>(Property))
+    {
+        Out = ChangeValue::Bool(BoolProp->GetPropertyValue(ValuePtr));
+        return true;
+    }
+    if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Property))
+    {
+        const UEnum* Enum = EnumProp->GetEnum();
+        const int64 Val = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(ValuePtr);
+        if (Enum)
+        {
+            const FString Name = Enum->GetNameStringByValue(Val);
+            if (!Name.IsEmpty())
+            {
+                Out = ChangeValue::String(TCHAR_TO_UTF8(*Name));
+                return true;
+            }
+        }
+        Out = ChangeValue::Int(Val);
+        return true;
+    }
+    if (const FByteProperty* ByteProp = CastField<FByteProperty>(Property))
+    {
+        const uint8 Val = ByteProp->GetPropertyValue(ValuePtr);
+        if (ByteProp->Enum)
+        {
+            const FString Name = ByteProp->Enum->GetNameStringByValue(Val);
+            if (!Name.IsEmpty())
+            {
+                Out = ChangeValue::String(TCHAR_TO_UTF8(*Name));
+                return true;
+            }
+        }
+        Out = ChangeValue::Int(Val);
+        return true;
+    }
+    if (const FNumericProperty* NumProp = CastField<FNumericProperty>(Property))
+    {
+        if (NumProp->IsFloatingPoint())
+            Out = ChangeValue::Number(NumProp->GetFloatingPointPropertyValue(ValuePtr));
+        else
+            Out = ChangeValue::Int(NumProp->GetSignedIntPropertyValue(ValuePtr));
+        return true;
+    }
+    if (const FStrProperty* StrProp = CastField<FStrProperty>(Property))
+    {
+        Out = ChangeValue::String(TCHAR_TO_UTF8(*StrProp->GetPropertyValue(ValuePtr)));
+        return true;
+    }
+    if (const FNameProperty* NameProp = CastField<FNameProperty>(Property))
+    {
+        Out = ChangeValue::String(TCHAR_TO_UTF8(*NameProp->GetPropertyValue(ValuePtr).ToString()));
+        return true;
+    }
+    if (const FTextProperty* TextProp = CastField<FTextProperty>(Property))
+    {
+        Out = ChangeValue::String(TCHAR_TO_UTF8(*TextProp->GetPropertyValue(ValuePtr).ToString()));
+        return true;
+    }
+    if (const FSoftObjectProperty* SoftProp = CastField<FSoftObjectProperty>(Property))
+    {
+        const FSoftObjectPath Path = SoftProp->GetPropertyValue(ValuePtr).ToSoftObjectPath();
+        Out = Path.IsNull() ? ChangeValue::Null() : ChangeValue::String(TCHAR_TO_UTF8(*Path.ToString()));
+        return true;
+    }
+    if (const FObjectPropertyBase* ObjProp = CastField<FObjectPropertyBase>(Property))
+    {
+        UObject* Obj = ObjProp->GetObjectPropertyValue(ValuePtr);
+        if (!Obj)
+        {
+            Out = ChangeValue::Null();
+            return true;
+        }
+        // Only send asset/class references (never transient actor/component pointers that don't exist by path in-game).
+        if (Obj->IsAsset() || Obj->IsA<UClass>())
+        {
+            Out = ChangeValue::String(TCHAR_TO_UTF8(*Obj->GetPathName()));
+            return true;
+        }
+        return false;
+    }
+    if (const FArrayProperty* ArrayProp = CastField<FArrayProperty>(Property))
+    {
+        FScriptArrayHelper Helper(ArrayProp, ValuePtr);
+        std::vector<ChangeValue> Items;
+        Items.reserve(Helper.Num());
+        for (int32 I = 0; I < Helper.Num(); ++I)
+        {
+            ChangeValue Elem;
+            if (!PropertyToChangeValue(ArrayProp->Inner, Helper.GetRawPtr(I), Elem, Depth + 1))
+                return false;
+            Items.push_back(MoveTemp(Elem));
+        }
+        Out = ChangeValue::Array(MoveTemp(Items));
+        return true;
+    }
+    if (const FStructProperty* StructProp = CastField<FStructProperty>(Property))
+    {
+        std::map<std::string, ChangeValue> Fields;
+        for (TFieldIterator<FProperty> It(StructProp->Struct); It; ++It)
+        {
+            if (It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated | CPF_EditorOnly))
+                continue;
+            ChangeValue FieldVal;
+            if (PropertyToChangeValue(*It, It->ContainerPtrToValuePtr<void>(ValuePtr), FieldVal, Depth + 1))
+                Fields[TCHAR_TO_UTF8(*It->GetName())] = MoveTemp(FieldVal);
+        }
+        Out = ChangeValue::Object(MoveTemp(Fields));
+        return true;
+    }
+    return false;
+}
+
+void CollectObjectProperties(const UObject* Object, std::map<std::string, ChangeValue>& Out)
+{
+    if (!Object)
+        return;
+    const UObject* Defaults = Object->GetClass()->GetDefaultObject();
+    for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
+    {
+        const FProperty* Prop = *It;
+        if (!SyncableProperty(Prop) || Prop->ArrayDim != 1)
+            continue;
+        if (Defaults && Prop->Identical_InContainer(Object, Defaults))
+            continue;
+        ChangeValue Val;
+        if (PropertyToChangeValue(Prop, Prop->ContainerPtrToValuePtr<void>(Object), Val))
+            Out[TCHAR_TO_UTF8(*Prop->GetName())] = MoveTemp(Val);
+    }
+    // Always capture scene component relative transform explicitly so moves always diff cleanly.
+    if (const USceneComponent* Scene = Cast<USceneComponent>(Object))
+    {
+        const FVector Loc = Scene->GetRelativeLocation();
+        const FRotator Rot = Scene->GetRelativeRotation();
+        const FVector Scale = Scene->GetRelativeScale3D();
+        Out["RelativeLocation"] = ChangeValue::Vec3(Loc.X, Loc.Y, Loc.Z);
+        Out["RelativeRotation"] = ChangeValue::Rotator(Rot.Pitch, Rot.Yaw, Rot.Roll);
+        Out["RelativeScale3D"] = ChangeValue::Vec3(Scale.X, Scale.Y, Scale.Z);
+    }
+}
+
 struct FKeepClean
 {
     TArray<UPackage*> Clean;
@@ -184,22 +312,20 @@ struct FKeepClean
 };
 
 // Every entity with its kind, placement and pose, in one round trip.
-const TCHAR* Query = TEXT(
+const TCHAR* EntityCensusQuery = TEXT(
     "local rows = {} "
     "for _, a in ipairs(entity.list() or {}) do "
     "  local p = entity.pose(a) "
     "  if p then local l, r = p.location, p.rotation "
     "    rows[#rows + 1] = {a, tostring(entity.kind(a)), tostring(entity.placement(a) or 0), l.x, l.y, l.z, r.pitch, r.yaw, r.roll} end "
-    "end "
-    " ");
-} //namespace
+    "end return rows");
+} // namespace
 
 FP4GameMirror::FP4GameMirror(FP4GameLink& InLink, const FString& InOwner) : Link(InLink), Owner(InOwner)
 {
     SelectionHandle = USelection::SelectionChangedEvent.AddRaw(this, &FP4GameMirror::OnSelection);
+    TransactedHandle = FCoreUObjectDelegates::OnObjectTransacted.AddRaw(this, &FP4GameMirror::OnObjectTransacted);
     PropertyHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddRaw(this, &FP4GameMirror::OnPropertyChanged);
-    // Saving kept edits during preview must serialize the originals' real editor flags.
-    // Restore preview presentation after both successful and failed world saves.
     PreSaveHandle = FEditorDelegates::PreSaveWorld.AddLambda([this](uint32, UWorld*) { OriginalPresentation(false); });
     PostSaveHandle = FEditorDelegates::PostSaveWorld.AddLambda(
         [this](uint32, UWorld*, bool) { OriginalPresentation(true); });
@@ -209,10 +335,8 @@ FP4GameMirror::FP4GameMirror(FP4GameLink& InLink, const FString& InOwner) : Link
     {
         BeforeUndoHandle = Buffer->OnBeforeRedoUndo().AddLambda(
             [this](const FTransactionContext&) { OriginalPresentation(false); });
-        UndoHandle = Buffer->OnUndo().AddLambda(
-            [this](const FTransactionContext&, bool) { OriginalPresentation(true); });
-        RedoHandle = Buffer->OnRedo().AddLambda(
-            [this](const FTransactionContext&, bool) { OriginalPresentation(true); });
+        UndoHandle = Buffer->OnUndo().AddRaw(this, &FP4GameMirror::OnUndoTransaction);
+        RedoHandle = Buffer->OnRedo().AddRaw(this, &FP4GameMirror::OnRedoTransaction);
     }
     if (GEditor)
         MovedHandle = GEditor->OnActorMoved().AddRaw(this, &FP4GameMirror::OnActorMoved);
@@ -226,6 +350,7 @@ FP4GameMirror::FP4GameMirror(FP4GameLink& InLink, const FString& InOwner) : Link
 FP4GameMirror::~FP4GameMirror()
 {
     USelection::SelectionChangedEvent.Remove(SelectionHandle);
+    FCoreUObjectDelegates::OnObjectTransacted.Remove(TransactedHandle);
     FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(PropertyHandle);
     FEditorDelegates::PreSaveWorld.Remove(PreSaveHandle);
     FEditorDelegates::PostSaveWorld.Remove(PostSaveHandle);
@@ -263,8 +388,28 @@ void FP4GameMirror::Forget(FEntry& Entry)
     Entry.Anchor.Reset();
 }
 
+void FP4GameMirror::WithdrawPreviewBatch()
+{
+    if (PreviewBatchHandle.IsEmpty())
+        return;
+    const FString Handle = PreviewBatchHandle;
+    PreviewBatchHandle.Empty();
+    Link.Call(TEXT("changes.withdraw"), {FP4GameLink::Text(Handle)}, [](const FP4GameReply&) {});
+}
+
 void FP4GameMirror::Clear()
 {
+    WithdrawPreviewBatch();
+    for (const std::string& Handle : Ledger.ActiveHandles())
+        Link.Call(TEXT("changes.withdraw"), {FP4GameLink::Text(UTF8_TO_TCHAR(Handle.c_str()))}, [](const FP4GameReply&) {});
+    Ledger.Clear();
+    StateTracker.Reset();
+    LiveAssets.Clear();
+    TransactedActors.Reset();
+    DragPreviewActors.Reset();
+    PendingTxId.Empty();
+    GameWorldPath.Empty();
+
     Lifetime = MakeShared<uint8>(0);
     bWaiting = bClassesWaiting = false;
     bBindCooked = bCookedWaiting = false;
@@ -279,7 +424,6 @@ void FP4GameMirror::Clear()
     Entries.Reset();
     if (ULevel* Level = LiveLevel.Get())
     {
-        // Includes actors dropped during preview that aren't supported by the game.
         const TArray<AActor*> Actors = Level->Actors;
         for (AActor* Actor : Actors)
             if (Actor)
@@ -333,7 +477,6 @@ void FP4GameMirror::Attach(UWorld* InWorld)
             Originals.Add({*It, It->IsEditable(), It->IsTemporarilyHiddenInEditor()});
             SetEditable(*It, false);
         }
-    // ULevel requires a world outer. World::Levels is transient, so this extra level is never saved.
     ULevel* Level = NewObject<ULevel>(InWorld, NAME_None, RF_Transient);
     Level->Initialize(FURL(nullptr));
     Level->OwningWorld = InWorld;
@@ -349,8 +492,7 @@ void FP4GameMirror::Attach(UWorld* InWorld)
     Level->SetWorldSettings(Settings);
     ForEachObjectWithOuter(Level, [](UObject* Part) { Part->SetFlags(RF_Transient); }, true);
     InWorld->SetCurrentLevel(Level);
-    // Actors kept from an earlier preview are ordinary authored actors now. Recreate their
-    // live counterparts on the next Play, without duplicating the imported game's actors.
+
     const TSet<FName> Imported = P4ImportedLevelActors(InWorld);
     if (!Owner.IsEmpty() && Imported.Num())
         for (const FOriginal& Saved : Originals)
@@ -366,6 +508,7 @@ void FP4GameMirror::Attach(UWorld* InWorld)
                 FEntry& Entry = Entries.Add(Key);
                 Entry.Kind = Original->GetActorLabel();
                 Entry.ClassPath = Original->GetClass()->GetPathName();
+                Entry.AddedName = UTF8_TO_TCHAR(StateTracker.AllocateAddName("actor").c_str());
                 Entry.LevelActor = Original;
                 Entry.At = Entry.Shown = Original->GetActorLocation();
                 Entry.Turn = Original->GetActorRotation();
@@ -380,7 +523,181 @@ void FP4GameMirror::Attach(UWorld* InWorld)
     NextCookedBind = 0;
 }
 
-bool FP4GameMirror::BindCookedActor(AActor* Original, const FString& Handle, const FVector& At, const FRotator& Turn)
+FString FP4GameMirror::CurrentMapPackage() const
+{
+    if (!GameWorldPath.IsEmpty())
+        return GameWorldPath;
+    if (const UWorld* LevelWorld = World.Get())
+        return LevelWorld->GetOutermost()->GetName();
+    return FString();
+}
+
+ChangeTarget FP4GameMirror::TargetForEntry(const FEntry& Entry) const
+{
+    if (Entry.Placement && !Entry.PlacementList.IsEmpty())
+        return ChangeTarget::Placement(
+            TCHAR_TO_UTF8(*Entry.PlacementList), std::to_string(Entry.Placement), TCHAR_TO_UTF8(*CurrentMapPackage()));
+    if (!Entry.AddedName.IsEmpty())
+        return ChangeTarget::ByAdded(TCHAR_TO_UTF8(*Entry.AddedName));
+    const FString ActorName = !Entry.ActorName.IsEmpty() ? Entry.ActorName
+        : Entry.LevelActor.IsValid()                     ? Entry.LevelActor->GetName()
+                                                         : Entry.Handle;
+    return ChangeTarget::LevelActor(
+        TCHAR_TO_UTF8(*CurrentMapPackage()), TCHAR_TO_UTF8(*Entry.LevelName), TCHAR_TO_UTF8(*ActorName));
+}
+
+ActorSnapshot FP4GameMirror::CaptureActorSnapshot(const FString& EntryKey, const FEntry& Entry, AActor* Actor) const
+{
+    ActorSnapshot Snap;
+    Snap.Key = TCHAR_TO_UTF8(*EntryKey);
+    Snap.IsAdded = !Entry.AddedName.IsEmpty();
+    Snap.AddedName = TCHAR_TO_UTF8(*Entry.AddedName);
+    Snap.Map = TCHAR_TO_UTF8(*CurrentMapPackage());
+    Snap.Level = TCHAR_TO_UTF8(*Entry.LevelName);
+    Snap.ActorName = TCHAR_TO_UTF8(*(!Entry.ActorName.IsEmpty() ? Entry.ActorName
+        : Entry.LevelActor.IsValid()                            ? Entry.LevelActor->GetName()
+                                                                : Actor->GetName()));
+    if (Entry.Placement && !Entry.PlacementList.IsEmpty())
+    {
+        Snap.PlacementList = TCHAR_TO_UTF8(*Entry.PlacementList);
+        Snap.PlacementRow = std::to_string(Entry.Placement);
+    }
+    Snap.ClassPath = TCHAR_TO_UTF8(*Actor->GetClass()->GetPathName());
+    CollectObjectProperties(Actor, Snap.Properties);
+
+    TInlineComponentArray<UActorComponent*> Components;
+    Actor->GetComponents(Components);
+    for (UActorComponent* Comp : Components)
+    {
+        if (!Comp || Comp->IsEditorOnly())
+            continue;
+        ComponentSnapshot CompSnap;
+        CompSnap.ObjectName = TCHAR_TO_UTF8(*Comp->GetName());
+        CompSnap.ClassPath = TCHAR_TO_UTF8(*Comp->GetClass()->GetPathName());
+        if (const USceneComponent* Scene = Cast<USceneComponent>(Comp))
+        {
+            if (const USceneComponent* Parent = Scene->GetAttachParent())
+            {
+                if (Parent->GetOwner() == Actor)
+                    CompSnap.AttachParent = TCHAR_TO_UTF8(*Parent->GetName());
+            }
+            if (!Scene->GetAttachSocketName().IsNone())
+                CompSnap.AttachSocket = TCHAR_TO_UTF8(*Scene->GetAttachSocketName().ToString());
+        }
+        CollectObjectProperties(Comp, CompSnap.Properties);
+        Snap.Components[CompSnap.ObjectName] = MoveTemp(CompSnap);
+    }
+    return Snap;
+}
+
+void FP4GameMirror::SendChangeDocument(const ChangeDocument& InDoc, const FString& TxId, bool bPreview)
+{
+    if (InDoc.Empty())
+        return;
+    ChangeDocument Doc = InDoc;
+    P4MapKit::Changes::RewritePathsInDocument(Doc, LiveAssets.ObjectAliases());
+    const std::string JsonUtf8 = Doc.ToJson();
+    const FString JsonText = UTF8_TO_TCHAR(JsonUtf8.c_str());
+
+    const TArray<TSharedPtr<FJsonValue>> Args = {
+        FP4GameLink::Text(JsonText),
+        MakeShared<FJsonValueBoolean>(true),
+    };
+    const FString EffectiveTxId = TxId.IsEmpty()
+        ? FString::Printf(TEXT("live:%llu"), ++FallbackTxSeq)
+        : TxId;
+
+    Link.Call(
+        TEXT("changes.apply"), Args,
+        [this, EffectiveTxId, JsonUtf8, bPreview, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
+        {
+            if (!Guard.IsValid())
+                return;
+            if (!Reply.bOk)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("Kadan live change refused: %s"), *Reply.Error);
+                Toast(FString::Printf(TEXT("The game didn't apply the edit (%s)."), *Reply.Error));
+                return;
+            }
+            FString BatchHandle;
+            if (Reply.Value)
+                Reply.Value->TryGetString(BatchHandle);
+            if (bPreview)
+            {
+                const FString OldPreview = PreviewBatchHandle;
+                PreviewBatchHandle = BatchHandle;
+                if (!OldPreview.IsEmpty() && OldPreview != BatchHandle)
+                    Link.Call(TEXT("changes.withdraw"), {FP4GameLink::Text(OldPreview)}, [](const FP4GameReply&) {});
+            }
+            else if (!BatchHandle.IsEmpty())
+            {
+                WithdrawPreviewBatch();
+                Ledger.RecordApplied(TCHAR_TO_UTF8(*EffectiveTxId), JsonUtf8, TCHAR_TO_UTF8(*BatchHandle));
+            }
+        },
+        true);
+}
+
+void FP4GameMirror::WithdrawTransaction(const FString& TxId)
+{
+    const std::string Handle = Ledger.MarkUndone(TCHAR_TO_UTF8(*TxId));
+    if (Handle.empty())
+        return;
+    Link.Call(TEXT("changes.withdraw"), {FP4GameLink::Text(UTF8_TO_TCHAR(Handle.c_str()))}, [](const FP4GameReply&) {});
+}
+
+void FP4GameMirror::RegisterLiveAssetAlias(const FString& SourceObjectPath, const FString& LiveObjectPath)
+{
+    LiveAssets.RegisterObjectAlias(TCHAR_TO_UTF8(*SourceObjectPath), TCHAR_TO_UTF8(*LiveObjectPath));
+    // Re-sync any mirrored actor referencing the updated asset so the live swap is one ordinary `set`.
+    ChangeDocument Doc;
+    for (const auto& Item : Entries)
+    {
+        AActor* Actor = Item.Value.Actor.Get();
+        if (!Actor)
+            continue;
+        const ActorSnapshot Next = CaptureActorSnapshot(Item.Key, Item.Value, Actor);
+        ChangeDocument ActorDoc = StateTracker.DiffSingleActor(Next, true);
+        for (auto& A : ActorDoc.Adds) Doc.Adds.push_back(MoveTemp(A));
+        for (auto& C : ActorDoc.Changes) Doc.Changes.push_back(MoveTemp(C));
+    }
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, FString());
+}
+
+void FP4GameMirror::RespawnBlueprintActors(const FString& SourceClassPath, const FString& LiveClassPath)
+{
+    LiveAssets.RegisterObjectAlias(TCHAR_TO_UTF8(*SourceClassPath), TCHAR_TO_UTF8(*LiveClassPath));
+    ChangeDocument Doc;
+    for (auto& Item : Entries)
+    {
+        AActor* Actor = Item.Value.Actor.Get();
+        if (!Actor || Actor->GetClass()->GetPathName() != SourceClassPath)
+            continue;
+        // Remove old instance and add a fresh instance of the live-cooked Blueprint class.
+        ChangeEntry Rm;
+        Rm.Target = TargetForEntry(Item.Value);
+        Rm.Remove = true;
+        Doc.Changes.push_back(MoveTemp(Rm));
+
+        Item.Value.AddedName = UTF8_TO_TCHAR(StateTracker.AllocateAddName("bp").c_str());
+        const ActorSnapshot Snap = CaptureActorSnapshot(Item.Key, Item.Value, Actor);
+        AddEntry Respawn;
+        Respawn.Name = Snap.AddedName;
+        Respawn.Kind = "actor";
+        Respawn.ClassPath = TCHAR_TO_UTF8(*LiveClassPath);
+        Respawn.Set = Snap.Properties;
+        for (const auto& CompPair : Snap.Components)
+            for (const auto& Prop : CompPair.second.Properties)
+                Respawn.Set[CompPair.first + "." + Prop.first] = Prop.second;
+        Doc.Adds.push_back(MoveTemp(Respawn));
+    }
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, FString());
+}
+
+bool FP4GameMirror::BindCookedActor(
+    AActor* Original, const FString& Handle, const FVector& At, const FRotator& Turn, const FString& InLevelName)
 {
     if (!World.IsValid() || !LiveLevel.IsValid() || !Original || !Original->IsA<AStaticMeshActor>() ||
         Original->GetWorld() != World.Get() || Original->GetLevel() != World->PersistentLevel ||
@@ -399,6 +716,8 @@ bool FP4GameMirror::BindCookedActor(AActor* Original, const FString& Handle, con
     Entry.Handle = Handle;
     Entry.Kind = Original->GetActorLabel();
     Entry.ClassPath = Original->GetClass()->GetPathName();
+    Entry.LevelName = InLevelName;
+    Entry.ActorName = Original->GetName();
     Entry.LevelActor = Original;
     Entry.At = Entry.Shown = At;
     Entry.Turn = Turn;
@@ -410,14 +729,13 @@ bool FP4GameMirror::BindCookedActor(AActor* Original, const FString& Handle, con
         Entries.Remove(Handle);
         return false;
     }
+    StateTracker.DiffSingleActor(CaptureActorSnapshot(Handle, Entry, Entry.Actor.Get()), true);
     Original->SetIsTemporarilyHiddenInEditor(true);
     return true;
 }
 
 void FP4GameMirror::BindCookedActors()
 {
-    // Only source actors from the scratch persistent level can correspond to its
-    // cooked GameArea. Batches and retries are bounded, including failed matches.
     const int32 Count = FMath::Min(Originals.Num(), 4096);
     if (!Count || CookedBindPasses >= 3)
         return;
@@ -452,20 +770,14 @@ void FP4GameMirror::BindCookedActors()
         return;
     bCookedWaiting = true;
     const FString Source = TEXT("local wanted={") + Names + TEXT("}; local found,counts={},{}; ") +
-        TEXT(
-            "local geometry=(game.world() or ''):gsub('_P$','_GameArea'); local level='.'..geometry..':PersistentLevel.'; ") +
+        TEXT("local geometry=(game.world() or ''):gsub('_P$','_GameArea'); local level='.'..geometry..':PersistentLevel.'; ") +
         TEXT("local class=reflection.find_class('StaticMeshActor'); if not class then return {} end ") +
-        TEXT(
-            "for i,a in ipairs(actor.list(class) or {}) do if i>4096 then break end local path=reflection.path(a) or ''; ") +
+        TEXT("for i,a in ipairs(actor.list(class) or {}) do if i>4096 then break end local path=reflection.path(a) or ''; ") +
         TEXT("local name=path:match('%.([^%.:]+)$'); local source=name and wanted[name]; ") +
-        TEXT(
-            "if source and path:sub(-#(level..name))==level..name then local c=reflection.class_of(a); local cp=c and reflection.path(c); ") +
-        TEXT(
-            "if cp==(kadan_preview.paths[source] or source) then counts[name]=(counts[name] or 0)+1; local p=actor.transform(a); ") +
-        TEXT(
-            "if p then local l,r=p.location,p.rotation; found[name]={name,a,l.x,l.y,l.z,r.pitch,r.yaw,r.roll} end end end end ") +
-        TEXT(
-            "local out={}; for name,row in pairs(found) do if counts[name]==1 then out[#out+1]=row end end return out");
+        TEXT("if source and path:sub(-#(level..name))==level..name then local c=reflection.class_of(a); local cp=c and reflection.path(c); ") +
+        TEXT("if cp==(kadan_preview.paths[source] or source) then counts[name]=(counts[name] or 0)+1; local p=actor.transform(a); ") +
+        TEXT("if p then local l,r=p.location,p.rotation; found[name]={name,a,l.x,l.y,l.z,r.pitch,r.yaw,r.roll,geometry} end end end end ") +
+        TEXT("local out={}; for name,row in pairs(found) do if counts[name]==1 then out[#out+1]=row end end return out");
     Link.Eval(Source,
         [this, Requested, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
         {
@@ -478,14 +790,15 @@ void FP4GameMirror::BindCookedActors()
             for (const auto& Row : *Rows)
             {
                 const TArray<TSharedPtr<FJsonValue>>* Cells = nullptr;
-                if (!Row->TryGetArray(Cells) || Cells->Num() != 8)
+                if (!Row->TryGetArray(Cells) || Cells->Num() < 8)
                     continue;
                 const auto& C = *Cells;
                 const TWeakObjectPtr<AActor>* Original = Requested.Find(C[0]->AsString());
+                const FString Sublevel = Cells->Num() >= 9 ? C[8]->AsString() : FString();
                 if (Original && Original->IsValid())
                     BindCookedActor(Original->Get(), C[1]->AsString(),
                         FVector(C[2]->AsNumber(), C[3]->AsNumber(), C[4]->AsNumber()),
-                        FRotator(C[5]->AsNumber(), C[6]->AsNumber(), C[7]->AsNumber()));
+                        FRotator(C[5]->AsNumber(), C[6]->AsNumber(), C[7]->AsNumber()), Sublevel);
             }
         });
 }
@@ -548,9 +861,7 @@ int32 FP4GameMirror::KeepSimulationChanges()
             continue;
         }
         if (Copy && Copy->IsSelected() && Original && Original->GetClass()->IsChildOf(Copy->GetClass()))
-        {
             Count += EditorUtilities::CopyActorProperties(Copy, Original, Options);
-        }
     }
     return Count;
 }
@@ -562,6 +873,8 @@ void FP4GameMirror::Tick(double Now)
         Attach(Current);
     if (!World.IsValid())
         return;
+    FlushPendingTransaction();
+    FlushDragPreview(Now);
     if (bBindCooked && !bCookedWaiting && CookedBindPasses < 3 && Now >= NextCookedBind)
     {
         NextCookedBind = Now + 0.5;
@@ -575,7 +888,6 @@ void FP4GameMirror::Tick(double Now)
         NextQuery = Now + QueryEvery;
         Query();
     }
-    // Ease the copies toward the game's places between answers, except one the user just moved.
     TGuardValue<bool> Applying(bApplying, true);
     FKeepClean Keep(World.Get());
     for (auto& Item : Entries)
@@ -592,35 +904,8 @@ void FP4GameMirror::Tick(double Now)
 void FP4GameMirror::Query()
 {
     bWaiting = true;
-    FString Source(::Query);
-    if (!Owner.IsEmpty())
-        Source = Source.Replace(TEXT("local rows = {} "),
-            *(TEXT("local rows = kadan_preview.ordinary_rows(") + LuaText(Owner) + TEXT(") ")));
-    TArray<FString> CookedHandles;
-    for (const auto& Item : Entries)
-        if (Item.Value.bCooked)
-            CookedHandles.Add(Item.Key);
-    FString Cooked;
-    TSet<FString> AskedCooked;
-    if (CookedHandles.Num())
-    {
-        CookedQueryCursor %= CookedHandles.Num();
-        for (int32 Count = 0; Count < FMath::Min(40, CookedHandles.Num()); ++Count)
-        {
-            const FString& Handle = CookedHandles[CookedQueryCursor];
-            Cooked += LuaText(Handle) + TEXT(",");
-            AskedCooked.Add(Handle);
-            CookedQueryCursor = (CookedQueryCursor + 1) % CookedHandles.Num();
-        }
-    }
-    if (!Cooked.IsEmpty())
-        Source += TEXT("for _,token in ipairs({") + Cooked +
-            TEXT("}) do local a=handle(token); if a and actor.alive(a) then local p=actor.transform(a); ") +
-            TEXT(
-                "if p then local l,r=p.location,p.rotation; rows[#rows+1]={a,'MESH','0',l.x,l.y,l.z,r.pitch,r.yaw,r.roll} end end end ");
-    Source += TEXT("return rows");
-    Link.Eval(Source,
-        [this, AskedCooked, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
+    Link.Eval(EntityCensusQuery,
+        [this, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
         {
             if (!Guard.IsValid())
                 return;
@@ -639,28 +924,6 @@ void FP4GameMirror::Query()
                 const auto& C = *Cells;
                 const FString Handle = C[0]->AsString();
                 Seen.Add(Handle);
-                // The census can arrive before the spawn reply. Match its client token to the
-                // actor already dragged in UE rather than creating a second editor copy.
-                if (C.Num() > 9)
-                {
-                    FString Token;
-                    if (C[9]->TryGetString(Token) && !Token.IsEmpty() && Token != Handle)
-                    {
-                        FEntry Before;
-                        if (Entries.RemoveAndCopyValue(Token, Before))
-                        {
-                            if (!Before.Actor.IsValid())
-                            {
-                                Link.Eval(TEXT("return kadan_preview.ordinary_remove(") + LuaText(Owner) +
-                                        TEXT(",handle(") + LuaText(Handle) + TEXT("))"),
-                                    [](const FP4GameReply&) {});
-                                Entries.Remove(Handle);
-                                continue;
-                            }
-                            Entries.Add(Handle, MoveTemp(Before));
-                        }
-                    }
-                }
                 FEntry& Entry = Entries.FindOrAdd(Handle);
                 if (Entry.Handle.IsEmpty())
                 {
@@ -676,7 +939,7 @@ void FP4GameMirror::Query()
             for (auto It = Entries.CreateIterator(); It; ++It)
             {
                 if (Seen.Contains(It.Key()) || (It.Value().bUserPlaced && It.Value().Actor.IsValid()) ||
-                    (It.Value().bCooked && !AskedCooked.Contains(It.Key())))
+                    It.Value().bCooked)
                     continue;
                 Forget(It.Value());
                 It.RemoveCurrent();
@@ -685,7 +948,6 @@ void FP4GameMirror::Query()
         });
 }
 
-// The class path of every new actor, a few dozen per round trip.
 void FP4GameMirror::AskClasses()
 {
     if (bClassesWaiting)
@@ -708,8 +970,12 @@ void FP4GameMirror::AskClasses()
     Link.Eval(
         FString::Printf(
             TEXT(
-                "local out = {} "
-                "for _, t in ipairs({%s}) do local a = handle(t) local c = a and reflection.class_of(a) out[#out + 1] = {t, c and reflection.path(c) or ''} end "
+                "local cap = player.captain(0) local gs_cls = reflection.find_class('GameplayStatics') "
+                "local gs = (cap and gs_cls) and reflection.call(gs_cls, 'GetGameState', {WorldContextObject = cap}) or nil "
+                "local wp = gs and (reflection.path(gs) or ''):match('^([^%%.]+)') or '' "
+                "local out = {world = wp, rows = {}} "
+                "for _, t in ipairs({%s}) do local a = handle(t) local c = a and reflection.class_of(a) "
+                "out.rows[#out.rows + 1] = {t, c and reflection.path(c) or '', a and reflection.path(a) or ''} end "
                 "return out"),
             *List),
         [this, Requested, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
@@ -719,14 +985,25 @@ void FP4GameMirror::AskClasses()
             TGuardValue<bool> Applying(bApplying, true);
             FKeepClean Keep(World.Get());
             bClassesWaiting = false;
+            const TSharedPtr<FJsonObject>* Obj = nullptr;
             const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
-            if (!Reply.bOk || !Reply.Value || !Reply.Value->TryGetArray(Rows))
+            if (!Reply.bOk || !Reply.Value || !Reply.Value->TryGetObject(Obj) ||
+                !(*Obj)->TryGetArrayField(TEXT("rows"), Rows))
             {
                 for (const FString& Handle : Requested)
                     if (FEntry* Entry = Entries.Find(Handle))
                         Entry->bAsked = false;
                 return;
             }
+            FString WorldPath;
+            if ((*Obj)->TryGetStringField(TEXT("world"), WorldPath) && !WorldPath.IsEmpty())
+            {
+                int32 Dot = INDEX_NONE;
+                if (WorldPath.FindChar(TEXT('.'), Dot))
+                    WorldPath = WorldPath.Left(Dot);
+                GameWorldPath = WorldPath;
+            }
+            const FString WorldLeaf = FPackageName::GetShortName(GameWorldPath);
             for (const auto& Row : *Rows)
             {
                 const TArray<TSharedPtr<FJsonValue>>* Cells = nullptr;
@@ -735,6 +1012,24 @@ void FP4GameMirror::AskClasses()
                 if (FEntry* Entry = Entries.Find((*Cells)[0]->AsString()))
                 {
                     Entry->ClassPath = (*Cells)[1]->AsString();
+                    if (Cells->Num() >= 3)
+                    {
+                        const FString ActorPath = (*Cells)[2]->AsString();
+                        int32 Colon = INDEX_NONE;
+                        if (ActorPath.FindChar(TEXT(':'), Colon))
+                        {
+                            const FString BeforeColon = ActorPath.Left(Colon);
+                            const FString AfterColon = ActorPath.Mid(Colon + 1);
+                            int32 LastDot = INDEX_NONE;
+                            if (AfterColon.FindLastChar(TEXT('.'), LastDot))
+                                Entry->ActorName = AfterColon.Mid(LastDot + 1);
+                            FString SublevelLeaf;
+                            if (BeforeColon.FindLastChar(TEXT('.'), LastDot))
+                                SublevelLeaf = BeforeColon.Mid(LastDot + 1);
+                            if (!SublevelLeaf.IsEmpty() && !SublevelLeaf.Equals(WorldLeaf, ESearchCase::IgnoreCase))
+                                Entry->LevelName = SublevelLeaf;
+                        }
+                    }
                     Place(*Entry);
                 }
             }
@@ -752,6 +1047,7 @@ void FP4GameMirror::Place(FEntry& Entry)
             if (!It->HasAnyFlags(RF_Transient) && P4GamePlacementOf(*It) == Entry.Placement)
             {
                 Entry.LevelActor = *It;
+                Entry.ActorName = It->GetName();
                 break;
             }
     }
@@ -786,7 +1082,6 @@ void FP4GameMirror::Spawn(FEntry& Entry)
     AActor* Actor = Level->SpawnActor<AActor>(bKnown ? Class : ANote::StaticClass(), Entry.At, Entry.Turn, Params);
     if (Actor)
     {
-        // Outliner folders aren't stored in the map (UE 4.26 rebuilds them from the actors), and these actors aren't saved.
         Actor->SetActorLabel(bKnown ? Entry.Kind : Entry.Kind + TEXT(" (class not in the project)"));
         Actor->SetFolderPath(TEXT("Game (live)"));
         SetEditable(Actor, true);
@@ -797,9 +1092,6 @@ void FP4GameMirror::Spawn(FEntry& Entry)
             if (USceneComponent* Parent = Original->GetRootComponent() ? Original->GetRootComponent()->GetAttachParent()
                                                                        : nullptr)
             {
-                // Actor::Modify also modifies its attachment parent. Use a transient anchor,
-                // never the original component. Keep the same parent space so UE4's native
-                // property copier transfers relative transforms correctly when changes are kept.
                 FActorSpawnParameters AnchorParams;
                 AnchorParams.OverrideLevel = LiveLevel.Get();
                 AnchorParams.ObjectFlags = RF_Transient;
@@ -817,18 +1109,14 @@ void FP4GameMirror::Spawn(FEntry& Entry)
                 Actor->AttachToComponent(Root, FAttachmentTransformRules::KeepWorldTransform);
                 Entry.Anchor = Anchor;
             }
-        // UE4 composes a template root's relative transform with the spawn
-        // transform. A placed source already carries its location and rotation;
-        // restore the requested world pose before a reseed can send it to game.
         Actor->SetActorLocationAndRotation(Entry.At, Entry.Turn);
         if (ANote* Note = Cast<ANote>(Actor))
             Note->Text = Entry.ClassPath;
-        // Actor::Modify also modifies its root and attachment component. RF_Transient on the actor
-        // alone does not protect the map when the viewport or Details panel modifies those objects.
-        // Set this after SetActorLabel, whose PostEditChange can rebuild Blueprint components.
         ForEachObjectWithOuter(Actor, &LiveObject, true);
         Entry.Actor = Actor;
         Entry.Shown = Entry.At;
+        if (const FString* Key = EntryKeyOf(Actor))
+            StateTracker.DiffSingleActor(CaptureActorSnapshot(*Key, Entry, Actor), true);
     }
 }
 
@@ -839,6 +1127,16 @@ FP4GameMirror::FEntry* FP4GameMirror::EntryOf(const AActor* Actor)
     for (auto& Item : Entries)
         if (Item.Value.Actor.Get() == Actor)
             return &Item.Value;
+    return nullptr;
+}
+
+const FString* FP4GameMirror::EntryKeyOf(const AActor* Actor) const
+{
+    if (!Actor)
+        return nullptr;
+    for (const auto& Item : Entries)
+        if (Item.Value.Actor.Get() == Actor)
+            return &Item.Key;
     return nullptr;
 }
 
@@ -856,39 +1154,15 @@ void FP4GameMirror::OnSelection(UObject*)
         return;
     AActor* Actor = GEditor->GetSelectedActors()->GetTop<AActor>();
     const FEntry* Entry = EntryOf(Actor);
-    // Only a live copy takes the game's values; the level's own actors keep what the level says.
     if (Entry && !Entry->Handle.IsEmpty() && Entry->Actor.Get() == Actor)
         PullFields(Actor, Entry->Handle);
-}
-
-void FP4GameMirror::PushFields(AActor* Actor, const FString& Handle)
-{
-    const AActor* Defaults = Actor->GetClass()->GetDefaultObject<AActor>();
-    for (TFieldIterator<FProperty> It(Actor->GetClass()); It; ++It)
-    {
-        if (!Mirrored(*It) || It->Identical_InContainer(Actor, Defaults))
-            continue;
-        const TSharedPtr<FJsonValue> Value = FJsonObjectConverter::UPropertyToJsonValue(
-            *It, It->ContainerPtrToValuePtr<void>(Actor), 0, 0);
-        if (!Value)
-            continue;
-        const FString Name = It->GetName();
-        Link.Call(
-            TEXT("reflection.set"), {FP4GameLink::Text(Handle), FP4GameLink::Text(Name), Value},
-            [Name](const FP4GameReply& Reply)
-            {
-                if (!Reply.bOk)
-                    Toast(FString::Printf(TEXT("The game didn't take %s (%s)."), *Name, *Reply.Error));
-            },
-            true);
-    }
 }
 
 void FP4GameMirror::PullFields(AActor* Actor, const FString& Handle)
 {
     TArray<FProperty*> Fields;
     for (TFieldIterator<FProperty> It(Actor->GetClass()); It && Fields.Num() < 200; ++It)
-        if (Mirrored(*It))
+        if (SyncableProperty(*It) && !It->IsA<FObjectPropertyBase>())
             Fields.Add(*It);
     if (!Fields.Num())
         return;
@@ -923,112 +1197,218 @@ void FP4GameMirror::PullFields(AActor* Actor, const FString& Handle)
                     FJsonObjectConverter::JsonValueToUProperty(
                         (*Cells)[1], Field, Field->ContainerPtrToValuePtr<void>(Target), 0, 0);
             }
+            if (const FString* Key = EntryKeyOf(Target))
+                if (const FEntry* Entry = Entries.Find(*Key))
+                    StateTracker.DiffSingleActor(CaptureActorSnapshot(*Key, *Entry, Target), true);
         });
 }
 
-// A field changed in the Details panel, on a live actor or a level actor the game placed.
-void FP4GameMirror::OnPropertyChanged(UObject* Object, FPropertyChangedEvent& Event)
+void FP4GameMirror::OnObjectTransacted(UObject* Object, const FTransactionObjectEvent& Event)
 {
-    if (bApplying)
+    if (bApplying || !Object)
         return;
+    if (UMaterialInstance* Material = Cast<UMaterialInstance>(Object))
+    {
+        if (Event.GetEventType() == ETransactionObjectEventType::Finalized ||
+            Event.GetEventType() == ETransactionObjectEventType::UndoRedo)
+            SyncMaterialInstanceParameters(Material);
+        return;
+    }
     AActor* Actor = Cast<AActor>(Object);
-    if (!Actor && Object)
+    if (!Actor)
         Actor = Object->GetTypedOuter<AActor>();
-    const FEntry* Entry = EntryOf(Actor);
-    if (Entry)
-        ForEachObjectWithOuter(Actor, &LiveObject, true);
-    if (Object != Actor)
+    if (!Actor || !EntryOf(Actor))
         return;
-    FProperty* Field = Event.MemberProperty ? Event.MemberProperty : Event.Property;
-    if (!Entry || Entry->Handle.IsEmpty() || !Field || !Mirrored(Field))
+    ForEachObjectWithOuter(Actor, &LiveObject, true);
+    if (Event.GetEventType() == ETransactionObjectEventType::Finalized)
+    {
+        PendingTxId = Event.GetTransactionId().ToString(EGuidFormats::Digits);
+        TransactedActors.Add(Actor);
+    }
+}
+
+void FP4GameMirror::FlushPendingTransaction()
+{
+    if (TransactedActors.Num() == 0)
         return;
-    const TSharedPtr<FJsonValue> Value = FJsonObjectConverter::UPropertyToJsonValue(
-        Field, Field->ContainerPtrToValuePtr<void>(Actor), 0, 0);
-    if (!Value)
+    ChangeDocument Doc;
+    for (const TWeakObjectPtr<AActor>& WeakActor : TransactedActors)
+    {
+        AActor* Actor = WeakActor.Get();
+        if (!Actor)
+            continue;
+        const FString* Key = EntryKeyOf(Actor);
+        const FEntry* Entry = Key ? Entries.Find(*Key) : nullptr;
+        if (!Key || !Entry || Entry->bPendingSpawn)
+            continue;
+        const ActorSnapshot Next = CaptureActorSnapshot(*Key, *Entry, Actor);
+        ChangeDocument Part = StateTracker.DiffSingleActor(Next, true);
+        for (auto& A : Part.Adds) Doc.Adds.push_back(MoveTemp(A));
+        for (auto& C : Part.Changes) Doc.Changes.push_back(MoveTemp(C));
+    }
+    const FString TxId = PendingTxId;
+    TransactedActors.Reset();
+    PendingTxId.Empty();
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, TxId, false);
+}
+
+void FP4GameMirror::FlushDragPreview(double Now)
+{
+    if (DragPreviewActors.Num() == 0 || Now < NextDragPreview)
         return;
-    const FString Name = Field->GetName();
+    NextDragPreview = Now + DragPreviewInterval;
+    ChangeDocument Doc;
+    for (const TWeakObjectPtr<AActor>& WeakActor : DragPreviewActors)
+    {
+        AActor* Actor = WeakActor.Get();
+        if (!Actor)
+            continue;
+        const FString* Key = EntryKeyOf(Actor);
+        const FEntry* Entry = Key ? Entries.Find(*Key) : nullptr;
+        if (!Key || !Entry || Entry->bPendingSpawn)
+            continue;
+        const ActorSnapshot Next = CaptureActorSnapshot(*Key, *Entry, Actor);
+        ChangeDocument Part = StateTracker.DiffSingleActor(Next, false); // preview only; do not commit baseline
+        for (auto& A : Part.Adds) Doc.Adds.push_back(MoveTemp(A));
+        for (auto& C : Part.Changes) Doc.Changes.push_back(MoveTemp(C));
+    }
+    DragPreviewActors.Reset();
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, TEXT("preview"), true);
+}
+
+void FP4GameMirror::OnUndoTransaction(const FTransactionContext& Context, bool bSucceeded)
+{
+    OriginalPresentation(true);
+    if (!bSucceeded)
+        return;
+    WithdrawTransaction(Context.TransactionId.ToString(EGuidFormats::Digits));
+}
+
+void FP4GameMirror::OnRedoTransaction(const FTransactionContext& Context, bool bSucceeded)
+{
+    OriginalPresentation(true);
+    if (!bSucceeded)
+        return;
+    const FString TxId = Context.TransactionId.ToString(EGuidFormats::Digits);
+    const std::string JsonUtf8 = Ledger.JsonForRedo(TCHAR_TO_UTF8(*TxId));
+    if (JsonUtf8.empty())
+        return;
+    const FString JsonText = UTF8_TO_TCHAR(JsonUtf8.c_str());
     Link.Call(
-        TEXT("reflection.set"), {FP4GameLink::Text(Entry->Handle), FP4GameLink::Text(Name), Value},
-        [Name](const FP4GameReply& Reply)
+        TEXT("changes.apply"), {FP4GameLink::Text(JsonText), MakeShared<FJsonValueBoolean>(true)},
+        [this, TxId, JsonUtf8, Guard = TWeakPtr<uint8>(Lifetime)](const FP4GameReply& Reply)
         {
-            if (!Reply.bOk)
-                Toast(FString::Printf(TEXT("The game didn't take %s (%s)."), *Name, *Reply.Error));
+            if (!Guard.IsValid() || !Reply.bOk || !Reply.Value)
+                return;
+            FString Handle;
+            if (Reply.Value->TryGetString(Handle) && !Handle.IsEmpty())
+                Ledger.RecordApplied(TCHAR_TO_UTF8(*TxId), JsonUtf8, TCHAR_TO_UTF8(*Handle));
         },
         true);
 }
 
-// Moved in the viewport. A live actor is warped the way the game warps one (a captain on the dog moves with
-// the dog); a level actor the game placed is put exactly where the level now has it.
+void FP4GameMirror::SyncMaterialInstanceParameters(UMaterialInstance* Material)
+{
+    if (!Material)
+        return;
+    ChangeDocument Doc;
+    for (const auto& Item : Entries)
+    {
+        AActor* Actor = Item.Value.Actor.Get();
+        if (!Actor)
+            continue;
+        TInlineComponentArray<UPrimitiveComponent*> Primitives;
+        Actor->GetComponents(Primitives);
+        for (UPrimitiveComponent* Prim : Primitives)
+        {
+            const int32 NumMats = Prim->GetNumMaterials();
+            for (int32 Slot = 0; Slot < NumMats; ++Slot)
+            {
+                if (Prim->GetMaterial(Slot) != Material)
+                    continue;
+                ChangeEntry Ch;
+                Ch.Target = !Item.Value.AddedName.IsEmpty()
+                    ? ChangeTarget::ByAdded(TCHAR_TO_UTF8(*Item.Value.AddedName), TCHAR_TO_UTF8(*Prim->GetName()))
+                    : ChangeTarget::ActorComponent(TCHAR_TO_UTF8(*CurrentMapPackage()),
+                          TCHAR_TO_UTF8(*Item.Value.LevelName),
+                          TCHAR_TO_UTF8(*(!Item.Value.ActorName.IsEmpty() ? Item.Value.ActorName : Actor->GetName())),
+                          TCHAR_TO_UTF8(*Prim->GetName()));
+                const std::string SlotPrefix = "MaterialParameters[" + std::to_string(Slot) + "].";
+                for (const FScalarParameterValue& Scalar : Material->ScalarParameterValues)
+                    Ch.Set[SlotPrefix + "Scalar." + TCHAR_TO_UTF8(*Scalar.ParameterInfo.Name.ToString())] =
+                        ChangeValue::Number(Scalar.ParameterValue);
+                for (const FVectorParameterValue& Vec : Material->VectorParameterValues)
+                    Ch.Set[SlotPrefix + "Vector." + TCHAR_TO_UTF8(*Vec.ParameterInfo.Name.ToString())] =
+                        ChangeValue::LinearColor(
+                            Vec.ParameterValue.R, Vec.ParameterValue.G, Vec.ParameterValue.B, Vec.ParameterValue.A);
+                for (const FTextureParameterValue& Tex : Material->TextureParameterValues)
+                    Ch.Set[SlotPrefix + "Texture." + TCHAR_TO_UTF8(*Tex.ParameterInfo.Name.ToString())] =
+                        Tex.ParameterValue ? ChangeValue::String(TCHAR_TO_UTF8(*Tex.ParameterValue->GetPathName()))
+                                           : ChangeValue::Null();
+                if (!Ch.Set.empty())
+                    Doc.Changes.push_back(MoveTemp(Ch));
+            }
+        }
+    }
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, FString(), false);
+}
+
+void FP4GameMirror::OnPropertyChanged(UObject* Object, FPropertyChangedEvent& Event)
+{
+    if (bApplying || !Object)
+        return;
+    if (UMaterialInstance* Material = Cast<UMaterialInstance>(Object))
+    {
+        SyncMaterialInstanceParameters(Material);
+        return;
+    }
+    AActor* Actor = Cast<AActor>(Object);
+    if (!Actor)
+        Actor = Object->GetTypedOuter<AActor>();
+    const FString* Key = EntryKeyOf(Actor);
+    FEntry* Entry = Key ? Entries.Find(*Key) : nullptr;
+    if (!Entry)
+        return;
+    ForEachObjectWithOuter(Actor, &LiveObject, true);
+    if (Entry->bPendingSpawn)
+        return;
+    if (Event.ChangeType == EPropertyChangeType::Interactive)
+    {
+        DragPreviewActors.Add(Actor);
+        return;
+    }
+    // Non-transactional property change: diff actor + all components immediately.
+    if (!GIsTransacting)
+    {
+        const ActorSnapshot Next = CaptureActorSnapshot(*Key, *Entry, Actor);
+        const ChangeDocument Doc = StateTracker.DiffSingleActor(Next, true);
+        if (!Doc.Empty())
+            SendChangeDocument(Doc, FString(), false);
+    }
+}
+
 void FP4GameMirror::OnActorMoved(AActor* Actor)
 {
-    if (bApplying)
+    if (bApplying || !Actor)
         return;
-    FEntry* Entry = EntryOf(Actor);
+    const FString* Key = EntryKeyOf(Actor);
+    FEntry* Entry = Key ? Entries.Find(*Key) : nullptr;
     if (!Entry)
         return;
     const FVector At = Actor->GetActorLocation();
     const FRotator Turn = Actor->GetActorRotation();
-    if (Entry->Handle.IsEmpty())
-    {
-        Entry->MovedByUser = FPlatformTime::Seconds();
-        Entry->At = Entry->Shown = At;
-        Entry->Turn = Turn;
+    Entry->MovedByUser = FPlatformTime::Seconds();
+    Entry->At = Entry->Shown = At;
+    Entry->Turn = Turn;
+    if (Entry->bPendingSpawn)
         return;
-    }
-    FString Source;
-    if (Entry->bCooked)
-    {
-        Entry->MovedByUser = FPlatformTime::Seconds();
-        Entry->At = Entry->Shown = At;
-        Entry->Turn = Turn;
-        Source = TEXT("local a=handle(") + LuaText(Entry->Handle) + TEXT("); local p=") + LuaPose(Actor) +
-            TEXT(
-                "; local c=reflection.get(a,'StaticMeshComponent'); if c then local _,why=reflection.call(c,'SetMobility',{NewMobility=2}); ") +
-            TEXT(
-                "if type(why)=='string' then error(why) end end local ok,why=actor.set_transform(a,{location=p.location,rotation=p.rotation}); ") +
-            TEXT(
-                "if not ok then error(why) end local _,err=reflection.call(a,'SetActorScale3D',{['NewScale3D.X']=p.scale.x,['NewScale3D.Y']=p.scale.y,['NewScale3D.Z']=p.scale.z}); ") +
-            TEXT("if type(err)=='string' then error(err) end return true");
-    }
-    else if (Entry->bOrdinary)
-    {
-        Entry->MovedByUser = FPlatformTime::Seconds();
-        Entry->At = Entry->Shown = At;
-        Entry->Turn = Turn;
-        Source = TEXT("return kadan_preview.ordinary_move(") + LuaText(Owner) + TEXT(",handle(") +
-            LuaText(Entry->Handle) + TEXT("),") + LuaPose(Actor) + TEXT(")");
-    }
-    else if (Entry->Actor.Get() == Actor)
-    {
-        Entry->MovedByUser = FPlatformTime::Seconds();
-        Entry->At = Entry->Shown = At;
-        Entry->Turn = Turn;
-        Source = FString::Printf(TEXT("local a = handle(%s) local dog = captain.riding(a) "
-                                      "local done, why = entity.warp(dog or a, %s) "
-                                      "if not done then done, why = entity.set_pose(a, {location = %s}) end "
-                                      "if not done then error(why) end return true"),
-            *LuaText(Entry->Handle), *LuaPlace(At, Turn),
-            *LuaPlace(At, Turn).Replace(TEXT("}, {"), TEXT("}, rotation = {")));
-    }
-    else
-    {
-        Source = FString::Printf(
-            TEXT(
-                "local done, why = entity.set_pose(handle(%s), {location = %s}) if not done then error(why) end return true"),
-            *LuaText(Entry->Handle), *LuaPlace(At, Turn).Replace(TEXT("}, {"), TEXT("}, rotation = {")));
-    }
-    Link.Eval(Source,
-        [](const FP4GameReply& Reply)
-        {
-            if (!Reply.bOk)
-            {
-                FString Detail;
-                if (Reply.Whole)
-                    Reply.Whole->TryGetStringField(TEXT("detail"), Detail);
-                UE_LOG(LogTemp, Warning, TEXT("Kadan move refused: %s %s"), *Reply.Error, *Detail);
-                Toast(FString::Printf(TEXT("The game didn't move it (%s)."), *Reply.Error));
-            }
-        });
+    const ActorSnapshot Next = CaptureActorSnapshot(*Key, *Entry, Actor);
+    const ChangeDocument Doc = StateTracker.DiffSingleActor(Next, true);
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, FString(), false);
 }
 
 void FP4GameMirror::SetPlayContent(const TArray<FString>& Packages)
@@ -1044,13 +1424,17 @@ FString FP4GameMirror::NotInPlay(const AActor* Actor) const
     TArray<const UObject*> Used;
     const UClass* Class = Actor->GetClass();
     Used.Add(Class->ClassGeneratedBy ? static_cast<const UObject*>(Class->ClassGeneratedBy) : Class);
-    if (const AStaticMeshActor* Static = Cast<AStaticMeshActor>(Actor))
-        if (const UStaticMeshComponent* Component = Static->GetStaticMeshComponent())
+    TInlineComponentArray<UActorComponent*> Components;
+    Actor->GetComponents(Components);
+    for (const UActorComponent* Comp : Components)
+    {
+        if (const UStaticMeshComponent* SM = Cast<UStaticMeshComponent>(Comp))
         {
-            Used.Add(Component->GetStaticMesh());
-            for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
-                Used.Add(Component->GetMaterial(Slot));
+            Used.Add(SM->GetStaticMesh());
+            for (int32 Slot = 0; Slot < SM->GetNumMaterials(); ++Slot)
+                Used.Add(SM->GetMaterial(Slot));
         }
+    }
     for (const UObject* Object : Used)
     {
         if (!Object)
@@ -1064,7 +1448,6 @@ FString FP4GameMirror::NotInPlay(const AActor* Actor) const
     return FString();
 }
 
-// A game Blueprint placed in the level is spawned in the game too, and then stands for that game actor.
 void FP4GameMirror::OnActorAdded(AActor* Actor)
 {
     if (bApplying || !Actor || Actor->bIsEditorPreviewActor || Actor->GetLevel() != LiveLevel.Get() || GIsTransacting)
@@ -1075,6 +1458,7 @@ void FP4GameMirror::OnActorAdded(AActor* Actor)
     FEntry& Placed = Entries.FindOrAdd(EditorKey);
     Placed.Actor = Actor;
     Placed.ClassPath = Actor->GetClass()->GetPathName();
+    Placed.AddedName = UTF8_TO_TCHAR(StateTracker.AllocateAddName("actor").c_str());
     Placed.bAsked = Placed.bUserPlaced = true;
     Placed.bPendingSpawn = true;
     Placed.bOrdinary = !GameClass(Actor->GetClass());
@@ -1086,38 +1470,12 @@ void FP4GameMirror::SpawnPlaced(const FString& EditorKey, FEntry& Placed)
     AActor* Actor = Placed.Actor.Get();
     if (!Actor || Owner.IsEmpty())
         return;
-    FString Source;
-    if (Placed.bOrdinary)
+    // Actor factories assign their mesh after spawning; wait until it is set on StaticMeshActor.
+    if (const AStaticMeshActor* Static = Cast<AStaticMeshActor>(Actor))
     {
-        FString Mesh, Materials = TEXT("{");
-        if (const AStaticMeshActor* Static = Cast<AStaticMeshActor>(Actor))
-        {
-            const UStaticMeshComponent* Component = Static->GetStaticMeshComponent();
-            // Actor factories assign their asset after spawning the actor. Wait until it is ready.
-            if (!Component || !Component->GetStaticMesh())
-                return;
-            Mesh = TEXT(",mesh=") + LuaText(Component->GetStaticMesh()->GetPathName());
-            for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
-                if (const UMaterialInterface* Material = Component->GetMaterial(Slot))
-                    Materials += FString::Printf(TEXT("[%d]=%s,"), Slot + 1, *LuaText(Material->GetPathName()));
-        }
-        Materials += TEXT("}");
-        Source = TEXT("return kadan_preview.ordinary_create(") + LuaText(Owner) + TEXT(",{class_name=") +
-            LuaText(Actor->GetClass()->GetName()) + TEXT(",token=") + LuaText(EditorKey) + TEXT(",class_path=") +
-            LuaText(Actor->GetClass()->GetPathName()) + Mesh + TEXT(",materials=") + Materials + TEXT(",pose=") +
-            LuaPose(Actor) + TEXT("})");
-    }
-    else
-    {
-        const UClass* Class = Actor->GetClass();
-        Source = TEXT("local path=") + LuaText(Class->GetPathName()) +
-            TEXT(" local c=asset.load(kadan_preview.paths[path] or path) ") +
-            TEXT(
-                "if not c then error('The preview actor class could not be loaded.') end local made,why=entity.spawn(c,") +
-            LuaPlace(Actor->GetActorLocation(), Actor->GetActorRotation()) +
-            TEXT(") pcall(asset.release,c) if not made then error(why) end ") + LuaScale(Actor) +
-            TEXT("return kadan_preview.ordinary_track(") + LuaText(Owner) + TEXT(",made,") + LuaText(EditorKey) +
-            TEXT(")");
+        const UStaticMeshComponent* Component = Static->GetStaticMeshComponent();
+        if (!Component || !Component->GetStaticMesh())
+            return;
     }
     const FString Missing = NotInPlay(Actor);
     if (!Missing.IsEmpty())
@@ -1126,97 +1484,35 @@ void FP4GameMirror::SpawnPlaced(const FString& EditorKey, FEntry& Placed)
         Toast(Missing + TEXT(" is not in the game yet. Press Play again to send it."));
         return;
     }
-    // Actor factories finish placement after OnActorAdded. Initialize smoothing
-    // from the completed drop, before a reply can make its handle live.
     Placed.At = Placed.Shown = Actor->GetActorLocation();
     Placed.Turn = Actor->GetActorRotation();
-    const FTransform RequestedTransform = Actor->GetActorTransform();
-    const double RequestedAt = FPlatformTime::Seconds();
     Placed.bPendingSpawn = false;
-    const bool bOrdinary = Placed.bOrdinary;
-    const TWeakObjectPtr<AActor> Weak = Actor;
-    Link.Eval(Source,
-        [this, Weak, EditorKey, bOrdinary, RequestedTransform, RequestedAt, Guard = TWeakPtr<uint8>(Lifetime)](
-            const FP4GameReply& Reply)
-        {
-            if (!Guard.IsValid())
-                return;
-            FString Handle;
-            if (!Reply.bOk || !Reply.Value || !Reply.Value->TryGetString(Handle))
-            {
-                // A lost UDP reply can already have been recovered by the next census.
-                if (const FEntry* Recovered = EntryOf(Weak.Get()))
-                    if (!Recovered->Handle.IsEmpty())
-                        return;
-                Toast(TEXT("The game couldn't spawn that actor."));
-                return;
-            }
-            if (!Weak.IsValid())
-            {
-                Entries.Remove(EditorKey);
-                Link.Eval(TEXT("return kadan_preview.ordinary_remove(") + LuaText(Owner) + TEXT(",handle(") +
-                        LuaText(Handle) + TEXT("))"),
-                    [](const FP4GameReply&) {});
-                return;
-            }
-            FEntry& Entry = Entries.FindOrAdd(Handle);
-            FEntry Before;
-            if (Entries.RemoveAndCopyValue(EditorKey, Before))
-                Entry = MoveTemp(Before);
-            Entry.Handle = Handle;
-            Entry.Actor = Weak;
-            Entry.bAsked = true;
-            if (AActor* Made = Weak.Get())
-            {
-                // Before anything can read the copy's values back: the spawn gave it the class's.
-                if (!bOrdinary)
-                    PushFields(Made, Handle);
-                Entry.ClassPath = Made->GetClass()->GetPathName();
-                Entry.Shown = Made->GetActorLocation();
-                // A user can finish dragging while the game answers the initial
-                // spawn. Send that latest placement instead of easing it backward.
-                if (Entry.MovedByUser >= RequestedAt && !Made->GetActorTransform().Equals(RequestedTransform, 0.001f))
-                    OnActorMoved(Made);
-            }
-        });
+
+    const ActorSnapshot Snap = CaptureActorSnapshot(EditorKey, Placed, Actor);
+    const ChangeDocument Doc = StateTracker.DiffSingleActor(Snap, true);
+    if (!Doc.Empty())
+        SendChangeDocument(Doc, FString(), false);
 }
 
-// Deleted in the editor: gone from the game too.
 void FP4GameMirror::OnActorDeleted(AActor* Actor)
 {
-    if (bApplying || GIsTransacting)
+    if (bApplying || GIsTransacting || !Actor)
         return;
-    FEntry* Entry = EntryOf(Actor);
+    const FString* Key = EntryKeyOf(Actor);
+    FEntry* Entry = Key ? Entries.Find(*Key) : nullptr;
     if (!Entry)
         return;
-    const FString Handle = Entry->Handle;
+    const ChangeTarget Target = TargetForEntry(*Entry);
     if (Entry->LevelActor.Get() == Actor)
         Entry->LevelActor.Reset();
     if (Entry->Actor.Get() == Actor)
         Entry->Actor.Reset();
-    if (Handle.IsEmpty())
+    if (Target.Empty())
         return;
-    if (Entry->bCooked)
-    {
-        Link.Eval(TEXT("local a=handle(") + LuaText(Handle) +
-                TEXT("); if a and actor.alive(a) then local _,why=reflection.call(a,'K2_DestroyActor',{}); ") +
-                TEXT("if type(why)=='string' then error(why) end end return true"),
-            [](const FP4GameReply&) {});
-        return;
-    }
-    if (Entry->bOrdinary)
-    {
-        Link.Eval(TEXT("return kadan_preview.ordinary_remove(") + LuaText(Owner) + TEXT(",handle(") + LuaText(Handle) +
-                TEXT("))"),
-            [](const FP4GameReply&) {});
-        return;
-    }
-    Link.Call(
-        TEXT("entity.destroy"), {FP4GameLink::Text(Handle)},
-        [](const FP4GameReply& Reply)
-        {
-            if (!Reply.bOk && Reply.Error != TEXT("not_found"))
-                Toast(FString::Printf(TEXT("The game didn't remove it (%s)."), *Reply.Error));
-        },
-        true);
+    ChangeDocument Doc;
+    ChangeEntry Rm;
+    Rm.Target = Target;
+    Rm.Remove = true;
+    Doc.Changes.push_back(MoveTemp(Rm));
+    SendChangeDocument(Doc, FString(), false);
 }

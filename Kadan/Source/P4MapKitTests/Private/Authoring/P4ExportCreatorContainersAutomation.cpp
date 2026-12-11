@@ -363,13 +363,31 @@ bool FP4CreatorLevelScriptContainerTest::RunTest(const FString&)
         Exported.Packages == TArray<FString>{PackageName} && Exported.Levels == TArray<FString>{PackageName});
     const FString Folder = Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id;
     const auto Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (!TestTrue(TEXT("Manifest has the game map load entry"),
-            Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1))
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    FString LevelMap, LevelPkg;
+    bool FoundLevel = false;
+    if (Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), AddObj))
+    {
+        for (const auto& Pair : (*AddObj)->Values)
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* ToObj = nullptr;
+            FString Kind;
+            if (Pair.Value.IsValid() && Pair.Value->TryGetObject(Entry) &&
+                (*Entry)->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("level") &&
+                (*Entry)->TryGetObjectField(TEXT("to"), ToObj) &&
+                (*ToObj)->TryGetStringField(TEXT("map"), LevelMap) &&
+                (*Entry)->TryGetStringField(TEXT("package"), LevelPkg))
+            {
+                FoundLevel = true;
+                break;
+            }
+        }
+    }
+    if (!TestTrue(TEXT("Manifest has the game map load entry"), FoundLevel))
         return false;
-    const auto Map = (*Maps)[0]->AsObject();
-    TestEqual(TEXT("Script sublevel loads into Cave000"), Map->GetStringField(TEXT("map")), FString(Cave000));
-    TestEqual(TEXT("Manifest names the creator level"), Map->GetArrayField(TEXT("levels"))[0]->AsString(), PackageName);
+    TestEqual(TEXT("Script sublevel loads into Cave000"), LevelMap, FString(Cave000));
+    TestEqual(TEXT("Manifest names the creator level"), LevelPkg, PackageName);
     const FString Readback = RequestData.WorkDirectory / TEXT("script-readback");
     if (!TestTrue(TEXT("Container level is extracted for bytecode readback"),
             P4ExtractExportReadback(RequestData.Tools, Folder / (Names.Container + TEXT("_P.utoc")),
@@ -469,13 +487,15 @@ bool FP4CreatorSoundBankTest::RunTest(const FString&)
     }
     const FString Folder = Exported.Directory / TEXT("romfs/tsuchi/mods") / RequestData.Mod.Id;
     const auto Manifest = ReadJson(Folder / TEXT("mod.json"));
-    const TSharedPtr<FJsonObject>* Content = nullptr;
-    const TSharedPtr<FJsonObject>* Banks = nullptr;
-    const bool Declared = Manifest && Manifest->TryGetObjectField(TEXT("content"), Content) &&
-        (*Content)->TryGetObjectField(TEXT("sound_banks"), Banks);
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    const TSharedPtr<FJsonObject>* BankObj = nullptr;
+    FString BankKind, BankFile;
+    const bool Declared = Manifest && Manifest->TryGetObjectField(TEXT("add"), AddObj) &&
+        (*AddObj)->TryGetObjectField(TEXT("sounds"), BankObj) &&
+        (*BankObj)->TryGetStringField(TEXT("kind"), BankKind) && BankKind == TEXT("sound_bank") &&
+        (*BankObj)->TryGetStringField(TEXT("file"), BankFile);
     if (TestTrue(TEXT("Tsuchi sound bank is declared"), Declared))
-        TestEqual(
-            TEXT("Declaration names bank file"), (*Banks)->GetStringField(TEXT("sounds")), FString(TEXT("sounds.bnk")));
+        TestEqual(TEXT("Declaration names bank file"), BankFile, FString(TEXT("sounds.bnk")));
     TArray<uint8> Data;
     if (!TestTrue(TEXT("Bank file is present"), FFileHelper::LoadFileToArray(Data, *(Folder / TEXT("sounds.bnk")))))
         return false;

@@ -296,14 +296,29 @@ bool FP4ExportNavigationTest::RunTest(const FString&)
     TestFalse(TEXT("a path out of the maps folder is refused"),
         P4WriteMapNavigation(Folder, TEXT("maps/../mod.json"), Made.Bytes, Error));
     TSharedPtr<FJsonObject> Manifest;
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    const TSharedPtr<FJsonObject>* Entry = nullptr;
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
     FString Named, Entered;
-    const bool Read = FJsonSerializer::Deserialize(
-                          TJsonReaderFactory<>::Create(UTF8_TO_TCHAR(Files["mod.json"].c_str())), Manifest) &&
-        Manifest.IsValid() && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1 &&
-        (*Maps)[0]->TryGetObject(Entry) && (*Entry)->TryGetStringField(TEXT("map"), Entered) &&
-        (*Entry)->TryGetStringField(TEXT("navigation"), Named);
+    bool Read = false;
+    if (FJsonSerializer::Deserialize(
+            TJsonReaderFactory<>::Create(UTF8_TO_TCHAR(Files["mod.json"].c_str())), Manifest) &&
+        Manifest.IsValid() && Manifest->TryGetObjectField(TEXT("add"), AddObj))
+    {
+        for (const auto& Pair : (*AddObj)->Values)
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* ToObj = nullptr;
+            FString Kind;
+            if (Pair.Value.IsValid() && Pair.Value->TryGetObject(Entry) &&
+                (*Entry)->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("navigation") &&
+                (*Entry)->TryGetObjectField(TEXT("to"), ToObj) &&
+                (*ToObj)->TryGetStringField(TEXT("map"), Entered) &&
+                (*Entry)->TryGetStringField(TEXT("file"), Named))
+            {
+                Read = true;
+                break;
+            }
+        }
+    }
     if (TestTrue(TEXT("mod.json names the navigation file for the map"), Read))
     {
         TestEqual(TEXT("the entry is the map"), Entered, FString(Map));

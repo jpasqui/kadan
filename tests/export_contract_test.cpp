@@ -42,16 +42,20 @@ int main(int Count, char** Args) {
     Map.Changes["Cave_GameArea"].Move["Wall_1"].Location = {{120,-40,0}};
     Map.Changes["Cave_GameArea"].Move["Wall_1"].Rotation = {{0,90,0}};
     std::map<std::string,std::string> Files;
-    CHECK(FrameworkFiles(Mod, Map, Files, Error)); CHECK(Files.size() == 2);
+    CHECK(FrameworkFiles(Mod, Map, Files, Error)); CHECK(Files.size() == 1);
     CHECK(Files["mod.json"].find("\"framework\":0,") != std::string::npos);
+    CHECK(Files["mod.json"].find("\"maps\":") == std::string::npos);
+    CHECK(Files["mod.json"].find("\"kind\":\"level\"") != std::string::npos);
+    CHECK(Files["mod.json"].find("\"kind\":\"navigation\"") != std::string::npos);
+    CHECK(Files["mod.json"].find("\"remove\":true") != std::string::npos);
+    CHECK(Files["mod.json"].find("\"RootComponent.RelativeLocation\":{\"X\":120,\"Y\":-40,\"Z\":0}") != std::string::npos);
     {
-        // A creator's level ships at its own path, in /Game/Mods too, as review accepts it. Kadan's live preview
-        // folder is refused, and so is a level named twice, which Tsuchi would refuse while loading the map.
         MapEdit Own; Own.Package = "/Game/Folder/Cave_P";
         Own.Levels = {"/Game/MyLevels/Mine", Naming.Root + "/Other"};
         std::map<std::string,std::string> Written;
         CHECK(FrameworkFiles(Mod, Own, Written, Error));
-        CHECK(Written["mod.json"].find("\"levels\":[\"/Game/MyLevels/Mine\",\"" + Naming.Root + "/Other\"]") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"package\":\"/Game/MyLevels/Mine\"") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"package\":\"" + Naming.Root + "/Other\"") != std::string::npos);
         Own.Levels = {Other.Root + "/Mine"};
         CHECK(FrameworkFiles(Mod, Own, Written, Error));
         Own.Levels = {Preview.Root + "/Mine"};
@@ -74,8 +78,10 @@ int main(int Count, char** Args) {
         Values.Changes["Cave_GameArea"].Set["MyWorldSettings"]["KillZ"] = Kill;
         std::map<std::string,std::string> Written;
         CHECK(FrameworkFiles(Mod, Values, Written, Error));
-        CHECK(Written["maps/Cave_P.json"] == "{\"levels\":{\"Cave_GameArea\":{\"set\":{\"Lamp_2\":{\"LightComponent.CastShadows\":false,\"Mobility\":2},"
-            "\"MyWorldSettings\":{\"KillZ\":-500.5},\"Rock_1\":{\"StaticMeshComponent.StaticMesh\":\"/Game/Meshes/Rock.Rock\"}}}}}\n");
+        CHECK(Written.size() == 1);
+        CHECK(Written["mod.json"].find("\"actor\":\"Lamp_2\"},\"set\":{\"LightComponent.CastShadows\":false,\"Mobility\":2}") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"actor\":\"MyWorldSettings\"},\"set\":{\"KillZ\":-500.5}") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"actor\":\"Rock_1\"},\"set\":{\"StaticMeshComponent.StaticMesh\":\"/Game/Meshes/Rock.Rock\"}") != std::string::npos);
         Values.Changes["Cave_GameArea"].Set["Lamp_2"]["Light..Bad"] = Hidden;
         CHECK(!FrameworkFiles(Mod, Values, Written, Error));
     }
@@ -84,12 +90,12 @@ int main(int Count, char** Args) {
         MapEdit Lists; Lists.Package = "/Game/Folder/Cave_P"; Lists.Placements = {Naming.Root + "/Placements/Cave_P_Objects"};
         std::map<std::string,std::string> Written;
         CHECK(FrameworkFiles(Mod, Lists, Written, Error)); CHECK(Written.size() == 1);
-        CHECK(Written["mod.json"].find("\"maps\":[{\"map\":\"/Game/Folder/Cave_P\",\"placements\":[\"" + Naming.Root + "/Placements/Cave_P_Objects\"]}]") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"kind\":\"placements\",\"to\":{\"map\":\"/Game/Folder/Cave_P\"},\"package\":\"" + Naming.Root + "/Placements/Cave_P_Objects\"") != std::string::npos);
         Lists.Placements.push_back(Lists.Placements[0]); CHECK(!FrameworkFiles(Mod, Lists, Written, Error));
         Lists.Placements = {"/Game/Carrot4/Maps/AP_Cave"}; CHECK(!FrameworkFiles(Mod, Lists, Written, Error));
     }
     {
-        // Moves and removals of the game's own placement rows go into the map entry, by list and number.
+        // Moves and removals of the game's own placement rows go into unified "change" entries.
         const std::string List = "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/ActorPlacementInfo/AP_Cave000_F00_P_Objects";
         MapEdit Rows; Rows.Package = "/Game/Carrot4/Maps/Madori/Cave/Cave000/Cave000_F00/Cave000_F00_P";
         Rows.PlacementChanges[List].Move[UINT64_C(17179869271)].Location = {{121, -49.5, 0}};
@@ -97,8 +103,8 @@ int main(int Count, char** Args) {
         Rows.PlacementChanges[List].Remove = {UINT64_C(17179869268)};
         std::map<std::string,std::string> Written;
         CHECK(FrameworkFiles(Mod, Rows, Written, Error)); CHECK(Written.size() == 1);
-        CHECK(Written["mod.json"].find("\"maps\":[{\"map\":\"" + Rows.Package + "\",\"placement_changes\":{\"" + List +
-            "\":{\"move\":{\"17179869271\":{\"location\":[121,-49.5,0],\"rotation\":[0,28.5,0],\"scale\":[1,1,1]}},\"remove\":[\"17179869268\"]}}}]") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"placements\":\"" + List + "\",\"row\":\"17179869268\"},\"remove\":true") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"placements\":\"" + List + "\",\"row\":\"17179869271\"},\"set\":{\"RelativeLocation\":{\"X\":121,\"Y\":-49.5,\"Z\":0},\"RelativeRotation\":{\"Pitch\":0,\"Yaw\":28.5,\"Roll\":0},\"RelativeScale3D\":{\"X\":1,\"Y\":1,\"Z\":1}}") != std::string::npos);
         const auto Saved = Written;
         Rows.PlacementChanges[List].Remove.push_back(UINT64_C(17179869271)); CHECK(!FrameworkFiles(Mod, Rows, Written, Error)); CHECK(Written == Saved);
         Rows.PlacementChanges[List].Remove = {0}; CHECK(!FrameworkFiles(Mod, Rows, Written, Error));
@@ -112,10 +118,11 @@ int main(int Count, char** Args) {
         Options.PlacementChanges[List].Move[UINT64_C(17179869300)].Location = {{1, 2, 3}};
         Options.PlacementChanges[List].Remove = {UINT64_C(17179869268)};
         CHECK(FrameworkFiles(Mod, Options, Written, Error));
-        CHECK(Written["mod.json"].find("\"remove\":[\"17179869268\"],\"set\":{\"17179869300\":{\"AI.Static\":\"0300ab\",\"ActorParameter.Static\":\"ff\"}}") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"row\":\"17179869268\"},\"remove\":true") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"AI.Static\":\"0300ab\",\"ActorParameter.Static\":\"ff\"") != std::string::npos);
         Options.PlacementChanges[List].Move.clear(); Options.PlacementChanges[List].Remove.clear();
         CHECK(FrameworkFiles(Mod, Options, Written, Error));
-        CHECK(Written["mod.json"].find("\"placement_changes\":{\"" + List + "\":{\"set\":{\"17179869300\":{") != std::string::npos);
+        CHECK(Written["mod.json"].find("\"row\":\"17179869300\"},\"set\":{\"AI.Static\":\"0300ab\",\"ActorParameter.Static\":\"ff\"}") != std::string::npos);
         const auto Given = Written;
         Options.PlacementChanges[List].Remove = {UINT64_C(17179869300)}; CHECK(!FrameworkFiles(Mod, Options, Written, Error));
         Options.PlacementChanges[List].Remove.clear();
@@ -133,10 +140,9 @@ int main(int Count, char** Args) {
         Second.Changes["Shared_Area"].Move["Rock_2"].Location = {{42,0,0}};
         std::map<std::string,std::string> Written;
         CHECK(FrameworkFiles(Mod, std::vector<MapEdit>{First, Second}, Written, Error));
-        CHECK(Written.size() == 3);
-        CHECK(Written.count("maps/1_Shared_P.json") && Written.count("maps/2_Shared_P.json"));
-        CHECK(Written["maps/1_Shared_P.json"].find("Rock_1") != std::string::npos);
-        CHECK(Written["maps/2_Shared_P.json"].find("Rock_2") != std::string::npos);
+        CHECK(Written.size() == 1);
+        CHECK(Written["mod.json"].find("Rock_1") != std::string::npos);
+        CHECK(Written["mod.json"].find("Rock_2") != std::string::npos);
         CHECK(Written["mod.json"].find(First.Package) != std::string::npos && Written["mod.json"].find(Second.Package) != std::string::npos);
         const auto Saved = Written;
         CHECK(!FrameworkFiles(Mod, std::vector<MapEdit>{First, First}, Written, Error)); CHECK(Written == Saved);
@@ -154,8 +160,8 @@ int main(int Count, char** Args) {
         CHECK(FrameworkFiles(Mod, std::vector<MapEdit>{Day, Night}, Written, Error));
         CHECK(Written.size() == 1);
         const std::string& Json = Written["mod.json"];
-        CHECK(Json.find("{\"map\":\"/Game/Folder/Area005_P\",\"placements\":[") != std::string::npos);
-        CHECK(Json.find("{\"map\":\"/Game/Folder/Area005_P\",\"mode\":\"night\",\"placements\":[") != std::string::npos);
+        CHECK(Json.find("\"to\":{\"map\":\"/Game/Folder/Area005_P\"},\"package\":\"" + Naming.Root + "/Placements/Area005_P_Objects_Day\"") != std::string::npos);
+        CHECK(Json.find("\"to\":{\"map\":\"/Game/Folder/Area005_P\",\"mode\":\"night\"},\"package\":\"" + Naming.Root + "/Placements/Area005_P_Objects_Night\"") != std::string::npos);
         const auto Saved = Written;
         CHECK(!FrameworkFiles(Mod, std::vector<MapEdit>{Night, Night}, Written, Error)); CHECK(Written == Saved);
         MapEdit Wrong = Night; Wrong.Mode = "dusk"; CHECK(!FrameworkFiles(Mod, Wrong, Written, Error));

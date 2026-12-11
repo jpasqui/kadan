@@ -544,75 +544,73 @@ bool FP4EveryMapImportExport::RunTest(const FString& Map)
     TestEqual(
         TEXT("The edited map contains one added enemy placement row"), Edited.PlacementRows.Num(), PlaceEnemy ? 1 : 0);
     const auto Manifest = ReadJson(Edited.Directory / TEXT("romfs/tsuchi/mods/native.sweep.test/mod.json"));
-    const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
-    if (!TestTrue(TEXT("The final manifest contains the selected map"),
-            Manifest && Manifest->TryGetArrayField(TEXT("maps"), Maps) && Maps->Num() == 1))
+    const TSharedPtr<FJsonObject>* AddObj = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* ChangeList = nullptr;
+    if (!TestTrue(TEXT("The final manifest has unified change[] entries"),
+            Manifest && Manifest->TryGetArrayField(TEXT("change"), ChangeList)))
         return false;
-    const auto Entry = (*Maps)[0]->AsObject();
-    FString Changes;
-    if (!TestTrue(TEXT("The manifest names placements"), Entry && (!PlaceEnemy || Entry->HasField(TEXT("placements")))))
+    bool HasPlacementsAdd = false;
+    if (Manifest->TryGetObjectField(TEXT("add"), AddObj))
+    {
+        for (const auto& Pair : (*AddObj)->Values)
+        {
+            const TSharedPtr<FJsonObject>* E = nullptr; FString Kind;
+            if (Pair.Value.IsValid() && Pair.Value->TryGetObject(E) && (*E)->TryGetStringField(TEXT("kind"), Kind) && Kind == TEXT("placements"))
+                HasPlacementsAdd = true;
+        }
+    }
+    if (!TestTrue(TEXT("The manifest names placements"), !PlaceEnemy || HasPlacementsAdd))
         return false;
-    // A gameplay object the game builds from a row of its placement lists is moved or removed through that row;
-    // anything else through the level changes file.
     const FP4GameRowEdit* MovedRow = Edited.GameRowEdits.FindByPredicate(
         [&](const FP4GameRowEdit& Row) { return Row.Actor == MovedName && !Row.Removed; });
     const FP4GameRowEdit* RemovedRow = Edited.GameRowEdits.FindByPredicate(
         [&](const FP4GameRowEdit& Row) { return Row.Actor == RemovedName && Row.Removed; });
     Report->SetNumberField(TEXT("game_row_edits"), Edited.GameRowEdits.Num());
-    const TSharedPtr<FJsonObject>* RowLists = nullptr;
-    if (MovedRow || RemovedRow)
-        TestTrue(TEXT("The manifest names the game's placement rows it changes"),
-            Entry->TryGetObjectField(TEXT("placement_changes"), RowLists));
     const auto RowListed = [&](const FP4GameRowEdit* Row)
     {
-        const TSharedPtr<FJsonObject>* One = nullptr;
-        const TSharedPtr<FJsonObject>* Moves = nullptr;
-        const TArray<TSharedPtr<FJsonValue>>* Gone = nullptr;
-        if (!RowLists || !(*RowLists)->TryGetObjectField(Row->List, One))
-            return false;
         const FString Id = FString::Printf(TEXT("%llu"), Row->Id);
-        if (!Row->Removed)
-            return (*One)->TryGetObjectField(TEXT("move"), Moves) && (*Moves)->HasField(Id);
-        bool Found = false;
-        if ((*One)->TryGetArrayField(TEXT("remove"), Gone))
-            for (const auto& Value : *Gone)
-                Found |= Value->AsString() == Id;
-        return Found;
+        for (const TSharedPtr<FJsonValue>& Val : *ChangeList)
+        {
+            const TSharedPtr<FJsonObject>* E = nullptr; const TSharedPtr<FJsonObject>* T = nullptr;
+            FString P, R;
+            if (!Val.IsValid() || !Val->TryGetObject(E) || !(*E)->TryGetObjectField(TEXT("target"), T) ||
+                !(*T)->TryGetStringField(TEXT("placements"), P) || P != Row->List ||
+                !(*T)->TryGetStringField(TEXT("row"), R) || R != Id)
+                continue;
+            if (!Row->Removed)
+            {
+                const TSharedPtr<FJsonObject>* Set = nullptr;
+                return (*E)->TryGetObjectField(TEXT("set"), Set) && (*Set)->HasField(TEXT("RelativeLocation"));
+            }
+            bool Rm = false;
+            return (*E)->TryGetBoolField(TEXT("remove"), Rm) && Rm;
+        }
+        return false;
     };
-    TSharedPtr<FJsonObject> Changed;
-    const TSharedPtr<FJsonObject>* LevelEdits = nullptr;
-    if (!MovedRow || !RemovedRow)
+    const auto ActorListed = [&](const FString& Lvl, const FString& Actor, bool WantRemove)
     {
-        if (!TestTrue(TEXT("The manifest names level changes"), Entry->TryGetStringField(TEXT("changes"), Changes)))
-            return false;
-        Changed = ReadJson(Edited.Directory / TEXT("romfs/tsuchi/mods/native.sweep.test") / Changes);
-        if (!TestTrue(TEXT("The final changes list levels"),
-                Changed && Changed->TryGetObjectField(TEXT("levels"), LevelEdits)))
-            return false;
-    }
+        for (const TSharedPtr<FJsonValue>& Val : *ChangeList)
+        {
+            const TSharedPtr<FJsonObject>* E = nullptr; const TSharedPtr<FJsonObject>* T = nullptr;
+            FString TLvl, TAct;
+            if (!Val.IsValid() || !Val->TryGetObject(E) || !(*E)->TryGetObjectField(TEXT("target"), T) ||
+                !(*T)->TryGetStringField(TEXT("level"), TLvl) || TLvl != Lvl ||
+                !(*T)->TryGetStringField(TEXT("actor"), TAct) || TAct != Actor)
+                continue;
+            if (WantRemove) { bool Rm = false; return (*E)->TryGetBoolField(TEXT("remove"), Rm) && Rm; }
+            const TSharedPtr<FJsonObject>* Set = nullptr;
+            return (*E)->TryGetObjectField(TEXT("set"), Set) && (*Set)->HasField(TEXT("RootComponent.RelativeLocation"));
+        }
+        return false;
+    };
     if (MovedRow)
         TestTrue(TEXT("The final placement changes move the selected original object's row"), RowListed(MovedRow));
     else
-    {
-        const TSharedPtr<FJsonObject>* MoveLevel = nullptr;
-        const TSharedPtr<FJsonObject>* Moves = nullptr;
-        TestTrue(TEXT("The final changes move the selected original actor"),
-            (*LevelEdits)->TryGetObjectField(MovedLevel, MoveLevel) &&
-                (*MoveLevel)->TryGetObjectField(TEXT("move"), Moves) && (*Moves)->HasField(MovedName));
-    }
+        TestTrue(TEXT("The final changes move the selected original actor"), ActorListed(MovedLevel, MovedName, false));
     if (RemovedRow)
         TestTrue(TEXT("The final placement changes remove the selected original object's row"), RowListed(RemovedRow));
     else
-    {
-        const TSharedPtr<FJsonObject>* RemoveLevel = nullptr;
-        const TArray<TSharedPtr<FJsonValue>>* RemovedActors = nullptr;
-        bool FoundRemoved = false;
-        if ((*LevelEdits)->TryGetObjectField(RemovedLevel, RemoveLevel) &&
-            (*RemoveLevel)->TryGetArrayField(TEXT("remove"), RemovedActors))
-            for (const auto& Actor : *RemovedActors)
-                FoundRemoved |= Actor->AsString() == RemovedName;
-        TestTrue(TEXT("The final changes remove the selected original actor"), FoundRemoved);
-    }
+        TestTrue(TEXT("The final changes remove the selected original actor"), ActorListed(RemovedLevel, RemovedName, true));
     if (!HasAnyErrors())
         Phase(TEXT("editor_verified"));
     return !HasAnyErrors();

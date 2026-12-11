@@ -231,6 +231,50 @@ class PreviewControllerTest(unittest.TestCase):
         self.game.world = 'Area005_P'
         self.assertIsNone(self.status().home)
 
+    def test_unified_changes_apply_withdraw_and_cleanup_on_stop(self):
+        self.assertIsNone(self.controller.ordinary_create)
+        self.assertIsNone(self.controller.ordinary_move)
+        self.assertIsNone(self.controller.ordinary_remove)
+        applied, withdrawn = [], []
+        counter = [0]
+
+        def fake_apply(definition, live):
+            counter[0] += 1
+            handle = f'@change_set:{counter[0]}'
+            applied.append((handle, definition, live))
+            return handle
+
+        def fake_withdraw(handle):
+            withdrawn.append(handle)
+            return True
+
+        def fake_summary(handle):
+            return self.lua.table_from({'added': 1, 'set': 2, 'removed': 0, 'skipped': 0, 'failed': 0})
+
+        wrap = self.lua.eval('function(f) return function(...) return f(...) end end')
+        self.lua.globals().changes = self.lua.table_from({
+            'apply': wrap(fake_apply),
+            'withdraw': wrap(fake_withdraw),
+            'summary': wrap(fake_summary),
+        })
+        who = 'f' * 32
+        r1 = self.controller.apply_changes(who, 'tx-1', '{"change":[]}')
+        self.assertEqual(r1.batch, '@change_set:1')
+        self.assertEqual(r1.summary.set, 2)
+        self.assertEqual(applied[0][2], True)
+        # Replacing the same tx_id (e.g. interactive drag preview) withdraws the prior batch
+        r2 = self.controller.apply_changes(who, 'tx-1', '{"change":[{"set":{}}]}')
+        self.assertEqual(r2.batch, '@change_set:2')
+        self.assertEqual(withdrawn, ['@change_set:1'])
+        # Explicit withdraw (Undo)
+        self.assertTrue(self.controller.withdraw_changes(who, 'tx-1'))
+        self.assertEqual(withdrawn, ['@change_set:1', '@change_set:2'])
+        self.assertFalse(self.controller.withdraw_changes(who, 'tx-1'))
+        # Active batch is automatically withdrawn on stop/release
+        self.controller.apply_changes(who, 'tx-2', '{"change":[]}')
+        self.controller.stop(who)
+        self.assertEqual(withdrawn, ['@change_set:1', '@change_set:2', '@change_set:3'])
+
 
 if __name__ == '__main__':
     unittest.main()

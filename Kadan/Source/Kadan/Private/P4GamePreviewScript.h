@@ -5,7 +5,7 @@ namespace P4Kadan
 static const TCHAR* GamePreviewScript = TEXT(R"KadanLua(
 -- Kadan's preview controller, installed in the Dev Server's persistent console.
 -- Uses only the public script API and the game's reflected functions.
-local P = {version = 12, state = "editing", paths = {}}
+local P = {version = 13, state = "editing", paths = {}}
 local owner, manager, instance, statics, pause, baseline
 -- The last of the game's own worlds seen loaded, where a preview area is left for.
 local home
@@ -18,8 +18,7 @@ local most_held = 36000
 -- A map load that never finishes must not leave the controller "starting" for good.
 local load_steps = 7200
 local subscription
-local ordinary = {}
-local ordinary_tokens = {}
+local live_batches = {}
 local save_fields = {"Story", "Quest", "Prepo", "FoW", "Gen", "Player"}
 
 local function invoke(object, name, args)
@@ -143,110 +142,58 @@ function P.status(who)
 end
 
 )KadanLua") TEXT(R"KadanLua(
-local function transform_args(name, pose)
-    local out = {}
-    for axis, value in pairs(pose.location) do out[name .. '.Translation.' .. axis:upper()] = value end
-    for axis, value in pairs(pose.quaternion) do out[name .. '.Rotation.' .. axis:upper()] = value end
-    for axis, value in pairs(pose.scale) do out[name .. '.Scale3D.' .. axis:upper()] = value end
-    return out
+local function clear_changes()
+    local old = live_batches
+    live_batches = {}
+    if type(changes) == "table" and type(changes.withdraw) == "function" then
+        for _, batch in pairs(old) do
+            pcall(changes.withdraw, batch)
+        end
+    end
 end
 
-function P.ordinary_remove(who, id)
+function P.apply_changes(who, tx_id, definition)
     claim(who)
-    local key = tostring(id)
-    local a = ordinary[key]
-    if not a then return false end
-    ordinary[key] = nil
-    for token, value in pairs(ordinary_tokens) do if value == a then ordinary_tokens[token] = nil end end
-    if actor.alive(a) then invoke(a, 'K2_DestroyActor') end
+    if type(changes) ~= "table" or type(changes.apply) ~= "function" then
+        error("Update Tsuchi to use the unified live change bridge.")
+    end
+    local previous = tx_id and live_batches[tx_id] or nil
+    local batch, why = changes.apply(definition, true)
+    if not batch then error("changes.apply failed: " .. tostring(why)) end
+    if previous and type(changes.withdraw) == "function" then
+        pcall(changes.withdraw, previous)
+    end
+    if tx_id then live_batches[tx_id] = batch end
+    local info = type(changes.summary) == "function" and changes.summary(batch) or nil
+    return {batch = batch, summary = info}
+end
+
+function P.withdraw_changes(who, tx_id)
+    claim(who)
+    if not tx_id then return false end
+    local batch = live_batches[tx_id]
+    if not batch then return false end
+    live_batches[tx_id] = nil
+    if type(changes) == "table" and type(changes.withdraw) == "function" then
+        local ok, why = changes.withdraw(batch)
+        if not ok and why ~= "not_found" then error("changes.withdraw failed: " .. tostring(why)) end
+    end
     return true
 end
 
-local function clear_ordinary()
-    local old = ordinary
-    ordinary = {}
-    ordinary_tokens = {}
-    for _, a in pairs(old) do if actor.alive(a) then pcall(invoke, a, 'K2_DestroyActor') end end
-end
-
-function P.ordinary_track(who, a, token)
+function P.clear_changes(who)
     claim(who)
-    ordinary[tostring(a)] = a
-    if token then ordinary_tokens[token] = a end
-    return a
-end
-
-function P.ordinary_create(who, spec)
-    claim(who)
-    local existing = spec.token and ordinary_tokens[spec.token]
-    if existing and actor.alive(existing) then return existing end
-    connect()
-    local held, made = {}, nil
-    local function load(path)
-        path = P.paths[path] or path
-        local value, why = asset.load(path)
-        if not value then error('Could not load preview asset ' .. path .. ': ' .. tostring(why)) end
-        held[#held + 1] = value
-        return value
-    end
-    local done, result = pcall(function()
-        local class = spec.class_path:sub(1, 8) == '/Script/' and reflection.find_class(spec.class_name) or load(spec.class_path)
-        assert(class, 'The preview actor class is unavailable.')
-        local mesh = spec.mesh and load(spec.mesh)
-        local materials = {}
-        for slot, path in pairs(spec.materials or {}) do materials[slot] = load(path) end
-        local args = transform_args('SpawnTransform', spec.pose)
-        args.WorldContextObject, args.ActorClass, args.CollisionHandlingOverride = player.captain(0), class, 1
-        made = assert(invoke(statics, 'BeginDeferredActorSpawnFromClass', args), 'The preview could not create this actor.')
-        if mesh then
-            local component = assert(reflection.get(made, 'StaticMeshComponent'), 'The preview actor has no static mesh component.')
-            invoke(component, 'SetMobility', {NewMobility = 2})
-            assert(invoke(component, 'SetStaticMesh', {NewMesh = mesh}), 'The preview refused this static mesh.')
-            for slot, material in pairs(materials) do invoke(component, 'SetMaterial', {ElementIndex = slot - 1, Material = material}) end
-        end
-        args = transform_args('SpawnTransform', spec.pose)
-        args.Actor = made
-        assert(invoke(statics, 'FinishSpawningActor', args), 'The preview could not finish this actor.')
-        -- Reflection returns an Object handle. The actor service requires its typed Actor handle.
-        local path, typed = reflection.path(made), nil
-        for _, candidate in ipairs(actor.list(class)) do
-            if reflection.path(candidate) == path then typed = candidate break end
-        end
-        made = assert(typed, 'The preview could not find its newly spawned actor.')
-        ordinary[tostring(made)] = made
-        if spec.token then ordinary_tokens[spec.token] = made end
-        return made
-    end)
-    for _, value in ipairs(held) do pcall(asset.release, value) end
-    if not done then
-        if made then pcall(invoke, made, 'K2_DestroyActor') end
-        error(result)
-    end
-    return result
-end
-
-function P.ordinary_move(who, id, pose)
-    claim(who)
-    local a = assert(ordinary[tostring(id)], 'This actor does not belong to the preview.')
-    local _, why = actor.set_transform(a, {location = pose.location, rotation = pose.rotation})
-    if why then error(why) end
-    invoke(a, 'SetActorScale3D', {['NewScale3D.X'] = pose.scale.x, ['NewScale3D.Y'] = pose.scale.y, ['NewScale3D.Z'] = pose.scale.z})
+    clear_changes()
     return true
 end
 
-function P.ordinary_rows(who)
+-- Runtime-observable verification helper: checks K2_GetActorLocation and GetActorBounds, not just memory fields.
+function P.inspect_actor(who, actor_handle)
     claim(who)
-    local out = {}
-    for key, a in pairs(ordinary) do
-        if actor.alive(a) then
-            local pose = actor.transform(a)
-            if pose then local l, r = pose.location, pose.rotation
-                local token = ''
-                for name, value in pairs(ordinary_tokens) do if value == a then token = name break end end
-                out[#out + 1] = {a, 'MESH', '0', l.x, l.y, l.z, r.pitch, r.yaw, r.roll, token} end
-        else ordinary[key] = nil end
-    end
-    return out
+    if not actor_handle or not actor.alive(actor_handle) then return nil end
+    local loc = invoke(actor_handle, "K2_GetActorLocation", {})
+    local _, bounds = reflection.call(actor_handle, "GetActorBounds", {bOnlyCollidingComponents = false, bIncludeFromChildActors = false})
+    return {location = loc, bounds = type(bounds) == "table" and bounds or nil}
 end
 
 )KadanLua") TEXT(R"KadanLua(
@@ -284,7 +231,7 @@ function P.play(who, map, number, fingerprint)
         if not ready then error('The new level could not prepare its starting state: ' .. tostring(why)) end
     end
     resume()
-    clear_ordinary()
+    clear_changes()
     previous_captain = tostring(player.captain(0))
     if not invoke(manager, "SceneReloadAll") then error("The game refused to restart its scene.") end
     -- SceneJump is a reflected void function. Success is the absence of a call error;
@@ -298,7 +245,7 @@ function P.stop(who)
     claim(who)
     expire_start()
     if P.state == "starting" then error("Wait for the map to finish loading before stopping the preview.") end
-    clear_ordinary()
+    clear_changes()
     hold()
     P.state = "stopped"
     -- The player's own save must never keep what happened in the preview.
@@ -340,7 +287,7 @@ function P.release(who)
     if not restored then mod.log("Kadan preview could not restore its starting state: " .. tostring(why)) end
     local resumed, failure = pcall(resume)
     if not resumed then mod.log("Kadan preview could not resume the game: " .. tostring(failure)) end
-    clear_ordinary()
+    clear_changes()
     discard_baseline()
     owner, target, previous_captain, request_number = nil, nil, nil, nil
     P.state = "editing"

@@ -444,25 +444,41 @@ bool FP4OriginalTableManifestExport::RunTest(const FString&)
         FFileHelper::LoadFileToString(
             Text, *(Exported.Directory / TEXT("romfs/tsuchi/mods/native.table.test/mod.json"))));
     auto Manifest = Parse(Text);
-    if (!Manifest || !Manifest->HasTypedField<EJson::Object>(TEXT("tables")))
+    if (!Manifest || !Manifest->HasTypedField<EJson::Array>(TEXT("change")) || !Manifest->HasTypedField<EJson::Object>(TEXT("add")))
         return false;
-    auto Changes = Manifest->GetObjectField(TEXT("tables"))->GetObjectField(Game.Asset);
-    TestEqual(TEXT("unchanged stock rows are absent"), Changes->Values.Num(), 1);
-    TestEqual(TEXT("only creator-set value is stored"),
-        Changes->GetObjectField(TEXT("OTADARTS"))->GetNumberField(TEXT("Kira")), 75.0);
-    auto TekiChanges = Manifest->GetObjectField(TEXT("tables"))->GetObjectField(Teki.Asset);
-    TestEqual(TEXT("only the changed creature row is stored"), TekiChanges->Values.Num(), 1);
-    auto DistanceChanges = TekiChanges->GetObjectField(TekiRow);
+    auto FindChangeSet = [&](const FString& TablePath, const FString& RowName) -> TSharedPtr<FJsonObject>
+    {
+        for (const TSharedPtr<FJsonValue>& Val : Manifest->GetArrayField(TEXT("change")))
+        {
+            const TSharedPtr<FJsonObject>* Entry = nullptr;
+            const TSharedPtr<FJsonObject>* Target = nullptr;
+            const TSharedPtr<FJsonObject>* SetObj = nullptr;
+            FString T, R;
+            if (Val.IsValid() && Val->TryGetObject(Entry) && (*Entry)->TryGetObjectField(TEXT("target"), Target) &&
+                (*Target)->TryGetStringField(TEXT("table"), T) && T == TablePath &&
+                (*Target)->TryGetStringField(TEXT("row"), R) && R == RowName &&
+                (*Entry)->TryGetObjectField(TEXT("set"), SetObj))
+                return *SetObj;
+        }
+        return nullptr;
+    };
+    TestEqual(TEXT("exactly two stock row changes are stored"), Manifest->GetArrayField(TEXT("change")).Num(), 2);
+    auto DartsSet = FindChangeSet(Game.Asset, TEXT("OTADARTS"));
+    if (!TestTrue(TEXT("OTADARTS change present"), DartsSet.IsValid())) return false;
+    TestEqual(TEXT("only creator-set value is stored"), DartsSet->GetNumberField(TEXT("Kira")), 75.0);
+    auto DistanceChanges = FindChangeSet(Teki.Asset, TekiRow);
+    if (!TestTrue(TEXT("creature row change present"), DistanceChanges.IsValid())) return false;
     TestEqual(TEXT("the array length is published"),
         DistanceChanges->GetObjectField(TEXT("URODistanceThesholds"))->GetNumberField(TEXT("length")),
         double(Array.Num()));
     TestEqual(TEXT("the new element is published separately from length"),
         DistanceChanges->GetNumberField(FString::Printf(TEXT("URODistanceThesholds[%d]"), AddedAt)), 1234.0);
-    auto PatternChanges = Manifest->GetObjectField(TEXT("tables"))->GetObjectField(Pattern.Asset);
-    TestEqual(TEXT("only the creator-owned added row is stored"), PatternChanges->Values.Num(), 1);
-    TestEqual(TEXT("the new row names its stock donor"),
-        PatternChanges->GetObjectField(NewRow)->GetStringField(TEXT("from")), PatternDonor);
-    TestEqual(TEXT("unchanged new-row values are not copied"), PatternChanges->GetObjectField(NewRow)->Values.Num(), 1);
+    auto AddObj = Manifest->GetObjectField(TEXT("add"));
+    TestEqual(TEXT("only the creator-owned added row is stored"), AddObj->Values.Num(), 1);
+    auto AddedRow = AddObj->GetObjectField(TEXT("row_") + NewRow);
+    TestEqual(TEXT("added entry has kind table_row"), AddedRow->GetStringField(TEXT("kind")), FString(TEXT("table_row")));
+    TestEqual(TEXT("the new row names its stock donor"), AddedRow->GetStringField(TEXT("from")), PatternDonor);
+    TestFalse(TEXT("unchanged new-row values are not copied"), AddedRow->HasField(TEXT("set")));
     return !HasAnyErrors();
 }
 #endif
