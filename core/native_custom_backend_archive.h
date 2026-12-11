@@ -4,7 +4,7 @@
 #include "custom_material_shader_set.h"
 namespace P4MapKit { namespace CustomMaterial { namespace NativeBackend {
 inline Bytes DecodeBlock(const Bytes& input,std::size_t expected) {
-    if(!expected||expected>(1u<<20))throw std::runtime_error("shader archive payload limit");
+    if(!expected||expected>(8u<<20))throw std::runtime_error("shader archive payload limit");
     Bytes out;out.reserve(expected);std::size_t at=0;
     auto length=[&](unsigned n){std::size_t value=n;if(n==15){unsigned x;do{if(at==input.size())throw std::runtime_error("shader archive truncated LZ4 length");x=input[at++];if(value>expected||x>expected-value)throw std::runtime_error("shader archive LZ4 length limit");value+=x;}while(x==255);}return value;};
     while(at<input.size()){
@@ -48,7 +48,7 @@ public:
     Bytes OriginalIdentity(unsigned index)const{auto at=entry(1,index);return Bytes(data.begin()+at,data.begin()+at+20);}
     Bytes Payload(unsigned index)const{
         auto at=entry(3,index);auto offset=word64(at);auto size=Read32(data,at+8),full=Read32(data,at+12);
-        if(!size||!full||size>(1u<<20)||full>(1u<<20)||offset>data.size()-payload_at||size>data.size()-payload_at-offset)throw std::runtime_error("shader archive payload bounds");
+        if(!size||!full||size>(8u<<20)||full>(8u<<20)||offset>data.size()-payload_at||size>data.size()-payload_at-offset)throw std::runtime_error("shader archive payload bounds");
         at=payload_at+std::size_t(offset);Bytes raw(data.begin()+at,data.begin()+at+size);
         Bytes out=size==full?std::move(raw):DecodeBlock(raw,full);
         // Archive ShaderHashes are UE compiler identities, not SHA1(payload).

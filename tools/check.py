@@ -23,7 +23,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE_TESTS = (
-    'authoring_definitions_test.cpp', 'blueprint_graph_signatures_test.cpp', 'blueprint_import_identities_test.cpp', 'creator_lighting_recipe_test.cpp',
+    'asset_registry_v8_test.cpp', 'authoring_definitions_test.cpp', 'blueprint_graph_signatures_test.cpp', 'blueprint_import_identities_test.cpp', 'creator_lighting_recipe_test.cpp',
     'creator_mesh_geometry_test.cpp', 'dandori_stage_test.cpp', 'new_area_test.cpp', 'new_cave_test.cpp', 'cave_info_test.cpp', 'explore_counts_test.cpp',
     'new_level_test.cpp', 'level_template_test.cpp',
     'cooked_name_sort_test.cpp', 'export_container_test.cpp', 'export_contract_test.cpp', 'export_package_test.cpp',
@@ -36,10 +36,10 @@ CORE_TESTS = (
     'ampere_encode_test.cpp', 'own_sage_payload_test.cpp',
     'package_compare_test.cpp', 'package_index_test.cpp', 'physics_body_test.cpp', 'placement_params_test.cpp', 'quality_test.cpp', 'gate_wall_test.cpp', 'build_wall_test.cpp',
     'geyser_link_test.cpp', 'placeable_preview_test.cpp', 'navigation_link_match_test.cpp',
-    'static_mesh_facts_test.cpp', 'table_edit_export_test.cpp', 'terrain_tags_test.cpp',
+    'static_mesh_facts_test.cpp', 'table_edit_export_test.cpp', 'terrain_tags_test.cpp', 'ue427_cook_translate_test.cpp',
 )
 # Tests that link the compiler, staged as the plugin builds it (tools/native_custom_backend_sources.py).
-STAGED_TESTS = ('sage_convert_test.cpp', 'maxwell_schedule_test.cpp', 'own_switch_layout_test.cpp')
+STAGED_TESTS = ('sage_convert_test.cpp', 'sage_decompile_test.cpp', 'maxwell_schedule_test.cpp', 'own_switch_layout_test.cpp')
 # Host tests that need only authored inputs, run after CORE_TESTS. They predate the check for unlisted tests.
 MORE_CORE_TESTS = (
     'custom_material_archive_test.cpp', 'custom_material_opaque_test.cpp', 'light_function_export_test.cpp',

@@ -34,6 +34,7 @@ struct LightRecord {
     std::array<float,16> WorldToLight{};
     std::vector<std::uint16_t> Depth; // complete serialized half-float bit patterns
 };
+enum class Format { UE426, UE427 };
 struct Registry {
     std::map<Guid,Mesh> Meshes;
     std::map<Guid,LightRecord> LightRecords;
@@ -42,6 +43,8 @@ struct Registry {
     // Exact positions produced by this parser, for scoped stationary-light edits.
     // Static lightmap GUIDs and mesh/volume keys are deliberately not included.
     std::map<Guid,std::vector<std::size_t>> StationaryGuidOffsets;
+    // Exact byte positions in Body right after FLightMap2D's UE 4.26 VirtualTexture word (where UE 4.27 stores an extra 4-byte word).
+    std::vector<std::size_t> LightMapVirtualTailOffsets;
     std::set<std::pair<std::string,std::string>> Textures; // exact object and class
     std::size_t LightVolumes=0, VolumetricLightmaps=0, Lights=0, Reflections=0, Skies=0;
     Bytes Canonical; // full native content; no source storage offsets/indices
@@ -57,11 +60,12 @@ inline void Text(Bytes& Out,const std::string& S) {
 }
 class In {
     const Bytes& Data; FByteReader R; const ResolveTexture& Resolve; Registry& Result;
+    Format LayoutFormat = Format::UE426;
     std::size_t GuidReads=0;
 public:
     Bytes Canonical;
-    In(const Bytes& B,std::size_t Start,std::size_t Stop,const ResolveTexture& ResolveIn,Registry& Out)
-        : Data(B),R(B,Start,Stop),Resolve(ResolveIn),Result(Out) {}
+    In(const Bytes& B,std::size_t Start,std::size_t Stop,const ResolveTexture& ResolveIn,Registry& Out,Format Fmt=Format::UE426)
+        : Data(B),R(B,Start,Stop),Resolve(ResolveIn),Result(Out),LayoutFormat(Fmt) {}
     FReadError Error() const {return R.Error;}
     bool Reject(const char* Why) {return R.Reject(Why);}
     bool Room(std::size_t Size) {
@@ -128,7 +132,14 @@ public:
         if(!Reals(V.CoordinateScale)||!Reals(V.CoordinateBias)) return false;
         for(auto& C:V.Channels) if(!Bool(C)) return false;
         std::int32_t Virtual=0;
-        return Reals(V.Penumbra)&&I32(Virtual)&&(Virtual==0 || Reject("lighting-virtual-lightmap-unqualified"));
+        if(!Reals(V.Penumbra)||!I32(Virtual)||(Virtual!=0 && !Reject("lighting-virtual-lightmap-unqualified"))) return false;
+        Result.LightMapVirtualTailOffsets.push_back(R.Tell());
+        if(LayoutFormat==Format::UE427) {
+            std::int32_t Virtual2=0;
+            if(!R.I32(Virtual2)) return false;
+            if(Virtual2!=0) return Reject("lighting-virtual-lightmap-unqualified");
+        }
+        return true;
     }
     bool Shadow(ShadowMap& V) {
         std::uint32_t Kind=0;if(!U32(Kind)) return false;if(!Kind) return true;
@@ -227,12 +238,59 @@ public:
 };
 }
 inline bool Read(const Bytes& Body,std::size_t Start,std::size_t End,const ResolveTexture& Resolve,
-    Registry& Out,FReadError& Error) {
+    Registry& Out,FReadError& Error,Format Fmt=Format::UE426) {
     if(End<Start || End>Body.size() || End-Start>64*1024*1024) {
         Error={Start,"lighting-native-span-bound"};return false;
     }
-    Registry Pending;Detail::In Reader(Body,Start,End,Resolve,Pending);
+    Registry Pending;Detail::In Reader(Body,Start,End,Resolve,Pending,Fmt);
     if(!Reader.Run()) {Error=Reader.Error();return false;}
     Pending.Canonical=std::move(Reader.Canonical);Out=std::move(Pending);Error={};return true;
+}
+
+// Translates a UE 4.27 MapBuildDataRegistry native tail to UE 4.26 by removing each FLightMap2D's
+// verified zero UE 4.27 trailing word, and verifies canonical equality on readback.
+inline bool TranslateTailToUE426(const Bytes& Body,std::size_t Start,std::size_t End,const ResolveTexture& Resolve,
+    Bytes& OutTail,FReadError& Error) {
+    Registry Before;
+    if(!Read(Body,Start,End,Resolve,Before,Error,Format::UE427)) return false;
+    Bytes Translated;
+    Translated.reserve((End-Start) - Before.LightMapVirtualTailOffsets.size()*4);
+    std::size_t Cursor=Start;
+    for(const std::size_t At : Before.LightMapVirtualTailOffsets) {
+        if(At<Cursor || At+4>End) { Error={At,"lighting-translate-offset-bounds"}; return false; }
+        Translated.insert(Translated.end(),Body.begin()+Cursor,Body.begin()+At);
+        Cursor=At+4;
+    }
+    Translated.insert(Translated.end(),Body.begin()+Cursor,Body.begin()+End);
+    Registry After;
+    if(!Read(Translated,0,Translated.size(),Resolve,After,Error,Format::UE426)) return false;
+    if(After.Canonical!=Before.Canonical) { Error={Start,"lighting-translate-canonical-mismatch"}; return false; }
+    OutTail=std::move(Translated);
+    Error={};
+    return true;
+}
+
+// Translates a UE 4.26 MapBuildDataRegistry native tail to UE 4.27 by inserting each FLightMap2D's
+// zero UE 4.27 trailing word, and verifies canonical equality on readback.
+inline bool TranslateTailToUE427(const Bytes& Body,std::size_t Start,std::size_t End,const ResolveTexture& Resolve,
+    Bytes& OutTail,FReadError& Error) {
+    Registry Before;
+    if(!Read(Body,Start,End,Resolve,Before,Error,Format::UE426)) return false;
+    Bytes Translated;
+    Translated.reserve((End-Start) + Before.LightMapVirtualTailOffsets.size()*4);
+    std::size_t Cursor=Start;
+    for(const std::size_t At : Before.LightMapVirtualTailOffsets) {
+        if(At<Cursor || At>End) { Error={At,"lighting-translate-offset-bounds"}; return false; }
+        Translated.insert(Translated.end(),Body.begin()+Cursor,Body.begin()+At);
+        Translated.insert(Translated.end(),4,0);
+        Cursor=At;
+    }
+    Translated.insert(Translated.end(),Body.begin()+Cursor,Body.begin()+End);
+    Registry After;
+    if(!Read(Translated,0,Translated.size(),Resolve,After,Error,Format::UE427)) return false;
+    if(After.Canonical!=Before.Canonical) { Error={Start,"lighting-translate-canonical-mismatch"}; return false; }
+    OutTail=std::move(Translated);
+    Error={};
+    return true;
 }
 }}

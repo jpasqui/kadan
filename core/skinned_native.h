@@ -65,6 +65,9 @@ struct FSkinnedLOD
     std::uint32_t ColorStride = 0, ColorVertices = 0;
     // How many bytes of the file the buffers take, and how many of them the adjacency indices.
     std::size_t StreamBytes = 0, AdjacencyBytes = 0;
+    // Exact byte offsets in Body for UE 4.26 <-> UE 4.27 RayTracingData tail translation.
+    std::size_t BuffersSizeOffset = 0, StreamEndOffset = 0;
+    bool HasUE427RayTracingTail = false;
 };
 struct FSkeletalMeshNative
 {
@@ -308,7 +311,9 @@ inline bool ReadSkeletalMeshNative(const std::vector<std::uint8_t>& Body, std::s
             if (S.DuplicateIndex.Count != std::uint32_t(S.Vertices) || !S.DuplicateVertices.Count) return Refuse("skinned-section-duplicate-table");
             if (!A.Bool(S.Disabled)) return Fail();
         }
-        if (!A.Words(L.ActiveBones) || !A.R.U32(L.BuffersSize)) return Fail();
+        if (!A.Words(L.ActiveBones)) return Fail();
+        L.BuffersSizeOffset = A.R.Tell();
+        if (!A.R.U32(L.BuffersSize)) return Fail();
         const auto StreamAt = A.R.Tell();
         if (!A.Strip(L.StreamStrip) || !A.Byte(L.IndexSize)) return Fail();
         if (L.StreamStrip[0] != 1 || L.StreamStrip[1] != L.Strip[1] || (L.IndexSize != 2 && L.IndexSize != 4)) return Refuse("skinned-buffer-layout");
@@ -348,8 +353,16 @@ inline bool ReadSkeletalMeshNative(const std::vector<std::uint8_t>& Body, std::s
         }
         std::size_t Profiles = 0;
         if (!A.R.Count(Profiles, 0)) return Fail();
+        L.StreamEndOffset = A.R.Tell();
         L.StreamBytes = A.R.Tell() - StreamAt;
-        if (L.BuffersSize != L.StreamBytes) return Refuse("skinned-buffer-size");
+        if (L.BuffersSize == L.StreamBytes + 4)
+        {
+            std::uint32_t RayTracingCount = 0;
+            if (!A.R.U32(RayTracingCount)) return Fail();
+            if (RayTracingCount != 0) return Refuse("skinned-raytracing-data-unqualified");
+            L.HasUE427RayTracingTail = true;
+        }
+        if (L.BuffersSize != L.StreamBytes + (L.HasUE427RayTracingTail ? 4u : 0u)) return Refuse("skinned-buffer-size");
         // Every index names a vertex, and the sections lie one after another in both buffers.
         const std::size_t Indices = L.Indices.Count; std::uint64_t IndexEnd = 0, VertexEnd = 0;
         for (const auto& S : L.Sections)

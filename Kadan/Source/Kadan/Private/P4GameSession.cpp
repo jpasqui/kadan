@@ -135,8 +135,23 @@ FGameSession::FGameSession()
     P4KadanSettings::Read(P4KadanSettings::GamePort, PortText);
     P4KadanSettings::Read(P4KadanSettings::GameLog, LogPath);
     if (LogPath.IsEmpty())
-        LogPath = FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA")) /
-            TEXT("eden/sdmc/atmosphere/contents/0100B7C00933A000/tsuchi.log");
+    {
+        const FString AppData = FPlatformMisc::GetEnvironmentVariable(TEXT("APPDATA"));
+        const TArray<FString> Candidates = {
+            AppData / TEXT("lichii/sdmc/atmosphere/contents/0400B7C00933A000/tsuchi.log"),
+            AppData / TEXT("lichii/sdmc/atmosphere/contents/0100B7C00933A000/tsuchi.log"),
+            AppData / TEXT("eden/sdmc/atmosphere/contents/0100B7C00933A000/tsuchi.log"),
+        };
+        for (const FString& Candidate : Candidates)
+            if (IFileManager::Get().FileExists(*Candidate) ||
+                IFileManager::Get().DirectoryExists(*FPaths::GetPath(Candidate)))
+            {
+                LogPath = Candidate;
+                break;
+            }
+        if (LogPath.IsEmpty())
+            LogPath = Candidates.Last();
+    }
     for (const TCHAR* Name : EventNames)
         Watched.Add(Name, false);
     Watched[TEXT("entity.spawned")] = Watched[TEXT("entity.destroyed")] = Watched[TEXT("combat.defeated")] = true;

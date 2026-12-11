@@ -4,9 +4,10 @@ Kadan uses retoc 0.1.5 (https://github.com/trumank/retoc, MIT licence, commit 88
 `kadan-retoc.patch`. They make `to-zen` pack a game package the way UE 4.26's own IoStore utility packed the game, so
 an exported game package is byte for byte the game's:
 
-- With `--version UE4_26`, a package's exports stay in one export bundle. UE 4.26 starts a new bundle only where the
-  load order moves to another package (`BuildBundles` in `IoStoreUtilities.cpp`); unpatched retoc closes one after each
-  public export, as later engines do, which added 8 bytes per extra bundle.
+- With `--version UE4_26` or `--version UE4_27`, a package's exports stay in one export bundle. UE 4.26/4.27 starts a
+  new bundle only where the load order moves to another package (`BuildBundles` in `IoStoreUtilities.cpp`); unpatched
+  retoc closes one after each public export, as later engines do, which added extra bundles and broke UE 4.27's
+  external bundle arcs to bundle 0.
 - `to-zen --reference <utoc or folder>`: a UE4 dependency arc to a package that is not in the container being made, but
   is in the reference containers (the game's, for a mod), names the export bundle that package's own header gives the
   export. Unpatched retoc writes -1 ("the last bundle"). Kadan's export passes the game's Paks folder.

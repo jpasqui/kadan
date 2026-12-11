@@ -7,6 +7,7 @@
 #include "material_graph.h"
 #include "material_shader_parameters.h"
 #include "custom_material_bindings.h"
+#include "sage_decompile.h"
 #include <sstream>
 #include <iomanip>
 namespace P4MapKit
@@ -147,9 +148,13 @@ inline MaterialPreparedProgram PrepareOriginalMaterialPixelProgram(const FMateri
     MaterialPreparedProgram result;
     result.Reference = reference;
     std::string failure;
+    const bool isSage = SageDecompile::IsSagePayload(payload);
     try
     {
-        result.Header = CustomMaterial::ReadPixelBindings(payload);
+        if (isSage)
+            SageDecompile::LiftPixelPayload(payload, result.Header, result.Lines);
+        else
+            result.Header = CustomMaterial::ReadPixelBindings(payload);
     }
     catch (const std::exception& e)
     {
@@ -157,7 +162,8 @@ inline MaterialPreparedProgram PrepareOriginalMaterialPixelProgram(const FMateri
     }
     if (!failure.empty())
         throw Refused(failure, "material program payload");
-    result.Lines = MaterialInstructionLines(ReadOriginalMaterialProgramText(payload, result.Header));
+    if (!isSage)
+        result.Lines = MaterialInstructionLines(ReadOriginalMaterialProgramText(payload, result.Header));
     auto& context = result.BaseBinding;
     context.Uniforms = map.Uniforms;
     for (const auto& buffer : reference.UniformBufferHashes)

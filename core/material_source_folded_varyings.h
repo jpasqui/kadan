@@ -137,6 +137,23 @@ inline MaterialFoldedEngineVaryings PrepareOriginalFoldedEngineVaryings(const Ma
     {
         const auto payload = archive.Payload(pairing.VertexIndex);
         const auto digest = PayloadDigest(payload);
+        if (SageDecompile::IsSagePayload(payload))
+        {
+            try
+            {
+                namespace Own = CustomMaterial::OwnSage;
+                const auto sp = Own::ReadPayload(payload);
+                if (sp.bindings.stage != Own::Stage::Vertex)
+                    throw Refused("engine varying vertex payload has wrong stage", "folded engine varyings");
+                (void)Own::ReadNativeProgram(sp.code, sp.bindings.stage);
+            }
+            catch (const std::exception&)
+            {
+                throw Refused("engine varying original native payload is malformed", "folded engine varyings");
+            }
+            result.VertexDigests.push_back(digest);
+            continue;
+        }
         CustomMaterial::ShaderBindings header;
         std::string failure;
         try

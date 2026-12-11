@@ -103,6 +103,11 @@ inline std::vector<const FGameBuild*> BuildsWithContainer(const std::vector<std:
     return Out;
 }
 
+inline bool IsSupportedGameBuild(const FGameBuild& Build)
+{
+    return std::string(Build.Id) != "demo-switch2";
+}
+
 // The build a Paks folder holds: its own container is there and its global container is that build's, byte for
 // byte. Null when no known build matches; Error then says what differed.
 inline const FGameBuild* IdentifyGameBuild(const std::vector<std::string>& Names, std::uint64_t TocSize,
@@ -114,6 +119,13 @@ inline const FGameBuild* IdentifyGameBuild(const std::vector<std::string>& Names
         Error = "game-build-container-not-found";
         return nullptr;
     }
+    const std::string FirstContainer = Candidates.front()->Container;
+    for (const FGameBuild* Build : Candidates)
+        if (FirstContainer != Build->Container)
+        {
+            Error = "game-build-multiple-containers";
+            return nullptr;
+        }
     for (const FGameBuild* Build : Candidates)
         if (Build->GlobalTocSize == TocSize && Build->GlobalCasSize == CasSize && TocSha256 == Build->GlobalTocSha256 &&
             CasSha256 == Build->GlobalCasSha256)
@@ -123,16 +135,18 @@ inline const FGameBuild* IdentifyGameBuild(const std::vector<std::string>& Names
 }
 
 // The family of the containers in a folder from its own container's name alone, for folders whose global container
-// is not there (a mod's output, a test fixture). Null when no known container is present, or names disagree.
+// is not there (a mod's output, a test fixture). Null when no known container is present, or container stems disagree.
 inline const FGameFamily* FamilyOfContainers(const std::vector<std::string>& Names)
 {
     const FGameFamily* Found = nullptr;
+    std::string Container;
     for (const FGameBuild* Build : BuildsWithContainer(Names))
     {
         const FGameFamily* Family = FindGameFamily(Build->Family);
-        if (Found && Found != Family)
+        if (Found && (Found != Family || Container != Build->Container))
             return nullptr;
         Found = Family;
+        Container = Build->Container;
     }
     return Found;
 }

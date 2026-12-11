@@ -30,12 +30,13 @@ public:
     // payload writer (its headers) change: a cached program is never one of an older compiler.
     virtual uint32 Version() const override { return FCrc::StrCrc32(TEXT(__DATE__ " " __TIME__)); }
 
-    virtual bool Translate(const TArray<uint32>& Spirv, FKadanSwitchProgram& Out, FString& Error) const override
+    virtual bool Translate(const TArray<uint32>& Spirv, FKadanSwitchProgram& Out, FString& Error,
+        bool bSplitLooseIntegers = true) const override
     {
         try
         {
             const std::vector<std::uint32_t> Words(Spirv.GetData(), Spirv.GetData() + Spirv.Num());
-            const Own::OwnSwitch::Program P = Own::OwnSwitch::Translate(Words);
+            const Own::OwnSwitch::Program P = Own::OwnSwitch::Translate(Words, bSplitLooseIntegers);
             Out.Assembly = Text(P.assembly);
             Out.Stage = P.stage == Own::OwnPayload::Stage::Vertex ? 0
                 : P.stage == Own::OwnPayload::Stage::Pixel        ? 1

@@ -106,6 +106,9 @@ class IKadanSwitchCompileContext : public IModularFeature
 public:
     static FName FeatureName() { return TEXT("KadanSwitchCompileContext"); }
     virtual void SetMaterialSSR(bool bMaterialSSR) = 0;
+    // Switch 2 (SF_GLSL_SAGE) keeps all loose parameters in one $Globals buffer at BufferIndex 0 instead of splitting
+    // Switch 1's 'h'/'u' packed arrays. Stamped into Input.Environment so DDC and shader cache keys stay separate.
+    virtual void SetSwitch2Target(bool bSwitch2) = 0;
     // The built-in source patches (KadanSwitchSourcePatches.inl) in their order, each by its name with the number of
     // compile jobs it changed since the last reset. Every job of the format compiles in this process (UE's shader
     // compile workers cannot load it), so these count them all. A patch file (KADAN_SWITCH_PATCHES) is not counted.
@@ -120,7 +123,8 @@ public:
     // The format's version, part of UE's Derived Data Cache key: changes when the compiler's output changes.
     virtual uint32 Version() const = 0;
     // SPIR-V to the program and what it reads. False with an error the material editor shows.
-    virtual bool Translate(const TArray<uint32>& Spirv, FKadanSwitchProgram& Out, FString& Error) const = 0;
+    virtual bool Translate(const TArray<uint32>& Spirv, FKadanSwitchProgram& Out, FString& Error,
+        bool bSplitLooseIntegers = true) const = 0;
     // The program compiled by our Maxwell compiler, as the game's payload with its binding header.
     virtual bool Payload(const FKadanSwitchProgram& Program, const FKadanSwitchBindings& Bindings, TArray<uint8>& Out,
         FString& Error) const = 0;

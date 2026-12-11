@@ -1,5 +1,6 @@
 #include "P4OriginalBuiltLighting.h"
 #include "P4GameLighting.h"
+#include "P4MapKitCore/lighting_registry.h"
 #include "P4KadanReadOnly.h"
 #include "P4NativeConstructionPreview.h"
 #include "P4OriginalRecord.h"
@@ -266,6 +267,39 @@ FP4OriginalBuiltLightingResult P4ImportOriginalBuiltLighting(
     if (RegistryExport.Offset > Body.size() || RegistryExport.Size > Body.size() - RegistryExport.Offset)
         return Fail(TEXT("built-lighting-registry-outside-the-package"));
     TArray<uint8> Bytes(Body.data() + RegistryExport.Offset, int32(RegistryExport.Size));
+    // Switch 2 (UE 4.27) MapBuildDataRegistry adds one 4-byte zero word per FLightMap2D after VirtualTexture;
+    // translate UE 4.27 tails to UE 4.26 so the 4.26 editor's UMapBuildDataRegistry::Serialize reads them cleanly.
+    {
+        const P4MapKit::FPropertyInventory Props = P4MapKit::ReadPropertyEnvelopes(
+            Body, Package.Names, RegistryExport.Offset, RegistryExport.Offset + RegistryExport.Size);
+        if (Props.Error.Code.empty())
+        {
+            auto Resolve = [&](std::int32_t Idx, std::string& Obj, std::string& Cls) -> bool
+            {
+                if (Idx <= 0 || std::size_t(Idx) > Package.Exports.size())
+                    return false;
+                Obj = Package.Package + "." + Package.Exports[std::size_t(Idx - 1)].Name;
+                return Package.Reference(Package.Exports[std::size_t(Idx - 1)].Class, Cls);
+            };
+            P4MapKit::LightingRegistry::Registry Probe;
+            P4MapKit::FReadError ProbeErr;
+            if (!P4MapKit::LightingRegistry::Read(Body, Props.End, RegistryExport.Offset + RegistryExport.Size, Resolve,
+                    Probe, ProbeErr, P4MapKit::LightingRegistry::Format::UE426))
+            {
+                P4MapKit::LightingRegistry::Bytes TranslatedTail;
+                if (P4MapKit::LightingRegistry::TranslateTailToUE426(Body, Props.End,
+                        RegistryExport.Offset + RegistryExport.Size, Resolve, TranslatedTail, ProbeErr))
+                {
+                    const int32 PrefixBytes = int32(Props.End - RegistryExport.Offset);
+                    TArray<uint8> Adapted;
+                    Adapted.Reserve(PrefixBytes + int32(TranslatedTail.size()));
+                    Adapted.Append(Body.data() + RegistryExport.Offset, PrefixBytes);
+                    Adapted.Append(TranslatedTail.data(), int32(TranslatedTail.size()));
+                    Bytes = MoveTemp(Adapted);
+                }
+            }
+        }
+    }
     if (!MeshCountFits(Bytes, Package))
         return Fail(TEXT("built-lighting-registry-layout-unknown"));
     FExportReader Reader(Bytes, Package, Objects);

@@ -28,6 +28,9 @@ KADAN_API bool P4IsKnownGlobalContainer(int64 TocSize, const FString& TocSha256,
 KADAN_API FString P4GameShaderArchiveFor(const FString& Paks);
 // Whether Folder holds all three files of a known build's own container.
 KADAN_API bool P4HasKnownGameContainer(const FString& Folder);
-// Why Kadan cannot import from or export for the game build in Paks, or empty when it can. The Switch 2 family is
-// refused: its levels' lighting data and its shaders are UE 4.27 and native code that this version does not read.
+// Whether the game build in Paks is a Nintendo Switch 2 Edition build.
+KADAN_API bool P4IsSwitch2Build(const FString& Paks);
+// Why Kadan cannot import from or export for the game build in Paks, or empty when it can. Pikmin 4 on Nintendo
+// Switch (1.1.1, 2.0.0) and Nintendo Switch 2 Edition (2.0.0) are supported; the Switch 2 demo and unknown Switch 2
+// builds are refused.
 KADAN_API FString P4GameBuildUnsupported(const FString& Paks);

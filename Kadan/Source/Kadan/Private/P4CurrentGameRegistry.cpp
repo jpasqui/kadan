@@ -6,6 +6,7 @@
 #include "P4ExportProcess.h"
 #include "P4NativeHash.h"
 #include "P4KadanImportSources.h"
+#include "P4MapKitCore/asset_registry_v8.h"
 #include "P4MapKitCore/export_registry.h"
 #include "P4MapKitCore/material_family_registry.h"
 #include "HAL/FileManager.h"
@@ -302,7 +303,7 @@ FP4CurrentGameRegistry::FP4CurrentGameRegistry(TUniquePtr<FImpl>&& In) : Impl(Mo
 FP4CurrentGameRegistry::~FP4CurrentGameRegistry() = default;
 const TCHAR* FP4CurrentGameRegistry::MaterialSchema()
 {
-    return TEXT("p4-retoc-added-dependency-flags-material-parents/1");
+    return TEXT("p4-retoc-added-dependency-flags-fixed-tags-material-parents/2");
 }
 const FString& FP4CurrentGameRegistry::RegistrySha256() const
 {
@@ -619,8 +620,47 @@ bool P4ReadCurrentGameRegistryImpl(const FP4ExportContainerTools& Tools, const F
             MaterialOkay = Result->Materials.Feed(Part, Size);
         return true;
     };
-    if (!P4RunExportToolStream(Result->Tools.Retoc, {TEXT("asset-registry"), File}, Tools.TimeoutSeconds, Decode,
-            int64(1024) * 1024 * 1024, Error) ||
+    TArray<uint8> RawBytes;
+    bool UseDirectV8 = false;
+    {
+        uint8 Probe[20] = {};
+        if (TUniquePtr<FArchive> Reader = TUniquePtr<FArchive>(IFileManager::Get().CreateFileReader(*File)))
+        {
+            if (Reader->TotalSize() >= 20)
+            {
+                Reader->Serialize(Probe, 20);
+                UseDirectV8 = !Reader->IsError() && P4MapKit::AssetRegistryV8::IsVersion8(Probe, 20);
+            }
+        }
+    }
+    if (UseDirectV8)
+    {
+        if (!FFileHelper::LoadFileToArray(RawBytes, *File))
+        {
+            Error = TEXT("Cannot read actual UE 4.27 game registry bytes");
+            return false;
+        }
+        std::string DecodeError;
+        const auto Emit = [&](const std::uint8_t* Part, std::size_t Size, std::string& Why) -> bool
+        {
+            FString ChunkError;
+            if (!Decode(Part, int32(Size), ChunkError))
+            {
+                Why = TCHAR_TO_UTF8(*ChunkError);
+                return false;
+            }
+            return true;
+        };
+        if (!P4MapKit::AssetRegistryV8::DecodeToText(RawBytes.GetData(), std::size_t(RawBytes.Num()), Emit, DecodeError) ||
+            !Names.Finish())
+        {
+            Error = !DecodeError.empty() ? UTF8_TO_TCHAR(DecodeError.c_str())
+                                         : UTF8_TO_TCHAR(Names.Error.c_str());
+            return false;
+        }
+    }
+    else if (!P4RunExportToolStream(Result->Tools.Retoc, {TEXT("asset-registry"), File}, Tools.TimeoutSeconds, Decode,
+                 int64(1024) * 1024 * 1024, Error) ||
         !Names.Finish())
     {
         if (Error.IsEmpty())

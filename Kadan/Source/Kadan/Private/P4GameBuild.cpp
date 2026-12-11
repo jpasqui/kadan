@@ -20,14 +20,18 @@ std::vector<std::string> ContainerNames(const FString& Paks)
 }
 
 void Fill(FP4GameBuildInfo& Out, const P4MapKit::FGameFamily* Family, const P4MapKit::FGameBuild* Build,
-    const FString& Container)
+    const FString& Container, const FString& FallbackShaderArchive = FString())
 {
     Out.Family = Family;
     Out.Build = Build;
     Out.Container = Container;
     Out.Engine = UTF8_TO_TCHAR(Family->Engine);
-    Out.ShaderArchive = Build ? FString(UTF8_TO_TCHAR(Build->ShaderArchive))
-                              : FString(TEXT("ShaderArchive-Carrot4-")) + UTF8_TO_TCHAR(Family->ShaderFormat) +
+    if (Build)
+        Out.ShaderArchive = UTF8_TO_TCHAR(Build->ShaderArchive);
+    else if (!FallbackShaderArchive.IsEmpty())
+        Out.ShaderArchive = FallbackShaderArchive;
+    else
+        Out.ShaderArchive = FString(TEXT("ShaderArchive-Carrot4-")) + UTF8_TO_TCHAR(Family->ShaderFormat) +
             TEXT(".ushaderbytecode");
 }
 
@@ -101,7 +105,8 @@ bool P4ResolveGameBuild(const FString& Paks, FP4GameBuildInfo& Out, FString& Err
         }
     }
     // A known container with an unknown global container: a build of a known family Kadan has not been told about.
-    Fill(Out, Family, nullptr, UTF8_TO_TCHAR(Candidates.front()->Container));
+    Fill(Out, Family, nullptr, UTF8_TO_TCHAR(Candidates.front()->Container),
+        UTF8_TO_TCHAR(Candidates.front()->ShaderArchive));
     return true;
 }
 
@@ -152,15 +157,34 @@ bool P4HasKnownGameContainer(const FString& Folder)
     return false;
 }
 
+bool P4IsSwitch2Build(const FString& Paks)
+{
+    FP4GameBuildInfo Info;
+    FString Error;
+    return P4ResolveGameBuild(Paks, Info, Error) && Info.Family &&
+        FString(UTF8_TO_TCHAR(Info.Family->Id)) == TEXT("switch2");
+}
+
 FString P4GameBuildUnsupported(const FString& Paks)
 {
     FP4GameBuildInfo Info;
     FString Error;
     if (!P4ResolveGameBuild(Paks, Info, Error))
         return Error;
+    if (Info.Build && !P4MapKit::IsSupportedGameBuild(*Info.Build))
+        return TEXT("These are the game files of the Pikmin 4 Nintendo Switch 2 Edition demo, which Kadan does not "
+                    "support. Choose the Paks folder of Pikmin 4 Nintendo Switch 2 Edition (2.0.0) or Pikmin 4 on "
+                    "Nintendo Switch (1.1.1 or 2.0.0).");
     if (Info.Family && FString(UTF8_TO_TCHAR(Info.Family->Id)) == TEXT("switch2"))
-        return TEXT("These are the game files of Pikmin 4 for Nintendo Switch 2 (the Nintendo Switch 2 Edition or its "
-                    "demo). This version of Kadan imports from and exports for Pikmin 4 on Nintendo Switch (1.1.1 and "
-                    "2.0.0). Choose the Paks folder of the Nintendo Switch version.");
+    {
+        if (Info.Container.Equals(TEXT("Carrot4-Sage"), ESearchCase::IgnoreCase))
+            return TEXT("These are the game files of the Pikmin 4 Nintendo Switch 2 Edition demo, which Kadan does not "
+                        "support. Choose the Paks folder of Pikmin 4 Nintendo Switch 2 Edition (2.0.0) or Pikmin 4 on "
+                        "Nintendo Switch (1.1.1 or 2.0.0).");
+        if (!Info.Build)
+            return TEXT("These Switch 2 game files do not match a known Pikmin 4 Nintendo Switch 2 Edition build "
+                        "(global.utoc and global.ucas are missing or unrecognized). Choose the full Paks folder of "
+                        "Pikmin 4 2.0.0 (Nintendo Switch 2 Edition).");
+    }
     return FString();
 }

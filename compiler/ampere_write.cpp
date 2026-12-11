@@ -152,15 +152,23 @@ private:
             uint32_t bank = o.bank, off = o.off;
             if (bank == 2) {   // Switch 1's texture handle words (c[2][32 + program.buffer[14] offset])
                 const auto it = o_.handles.find(off >= 32 ? off - 32 : ~0u);
-                if (it == o_.handles.end()) refuse("a constant in bank 2 that is no mapped texture handle word");
+                if (it == o_.handles.end())
+                    refuse("a constant in bank 2 that is no mapped texture handle word (off " + std::to_string(off) + ")");
                 if (it->second == AmpereOptions::ZeroHandle) return A::Src::I(0);
                 bank = 0x10, off = it->second;
             } else if (bank == 0) {   // the driver's bank: only the storage buffer addresses move
                 const auto it = o_.storage.find(off);
-                if (it == o_.storage.end()) refuse("a constant in bank 0 that is no mapped storage buffer address");
+                if (it == o_.storage.end())
+                    refuse("a constant in bank 0 that is no mapped storage buffer address (off " + std::to_string(off) + ")");
                 bank = 0x10, off = it->second;
-            } else if (o_.moved.count(bank)) {
-                off = moved(bank, off);
+            } else {
+                const auto br = o_.bank_remap.find(bank);
+                if (br != o_.bank_remap.end()) {
+                    bank = br->second.new_bank;
+                    off += br->second.offset_add;
+                } else if (o_.moved.count(bank)) {
+                    off = moved(bank, off);
+                }
             }
             return A::Src::C(bank, off, o.neg, o.abs);
         }
@@ -424,9 +432,28 @@ private:
         case MOp::TEX: {
             if (i.a.k != Opnd::R || i.b.k != Opnd::R) refuse("texture operands must be registers");
             const int coords = reg(i.a.v), meta = reg(i.b.v);
-            for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
-            for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
-            ai.w = TexB(unsigned(reg(i.d)), unsigned(coords), unsigned(meta), i.sub, i.aux, i.flags, g, gn);
+            unsigned ra = unsigned(coords), rb = unsigned(meta);
+            bool split = false;
+            if (i.a.n <= 2 && i.b.n <= 2) {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                split = true;
+            } else if (i.a.n == 3 && i.b.n == 1) {
+                // SM86 .SCR (bit 60 = 1) packs 3 coords + 1 handle as Ra = (c0, c1), Rb = (c2, handle), matching
+                // 100% of 3D/Cube .LZ lookups in 2.0.0 shaders.
+                const unsigned off = unsigned(std::max(a_.registers, 1)) & 1u;
+                const unsigned s0 = scratch(off), s1 = scratch(off + 1);
+                alu(i, A::Mov(s0, A::Src::R(unsigned(coords + 2)), {}, g, gn), {coords + 2}, int(s0), "TEX.SCR: c2");
+                alu(i, A::Mov(s1, A::Src::R(unsigned(meta)), {}, g, gn), {meta}, int(s1), "TEX.SCR: handle");
+                rb = s0;
+                ai.reads = {coords, coords + 1, int(s0), int(s1)};
+                split = true;
+            } else {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                split = false;
+            }
+            ai.w = TexB(unsigned(reg(i.d)), ra, rb, i.sub, i.aux, i.flags, g, gn, split);
             push(i, ai, i.d, i.dn, true, "TEX.B");
             return;
         }
@@ -479,21 +506,51 @@ private:
             const int index = i.a.k == Opnd::R ? reg(i.a.v) : 255;
             if (index != 255) ai.reads.push_back(index);
             if (i.b.bank == 2) refuse("LDC of a texture handle word");
-            uint32_t off = i.b.off;
-            if (o_.moved.count(i.b.bank)) {
+            uint32_t bank = i.b.bank, off = i.b.off;
+            const auto br = o_.bank_remap.find(bank);
+            if (br != o_.bank_remap.end()) {
+                bank = br->second.new_bank;
+                off += br->second.offset_add;
+            } else if (o_.moved.count(bank)) {
                 if (index != 255) refuse("a dynamic index into a uniform buffer whose members moved");
-                off = moved(i.b.bank, off);
+                off = moved(bank, off);
             }
-            ai.w = A::Ldc(unsigned(reg(i.d)), i.b.bank, off, unsigned(index), A::MemType::B32, {}, g, gn);
+            ai.w = A::Ldc(unsigned(reg(i.d)), bank, off, unsigned(index), A::MemType::B32, {}, g, gn);
             push(i, ai, i.d, 1, true, "LDC");
+            return;
+        }
+        case MOp::LDL: {
+            const int addr = i.a.k == Opnd::R ? reg(i.a.v) : 255;
+            if (addr != 255) ai.reads.push_back(addr);
+            ai.w = A::Ldl(unsigned(reg(i.d)), unsigned(addr), int32_t(i.aux), A::MemType::B32, 1, {}, g, gn);
+            push(i, ai, i.d, 1, true, "LDL");
+            return;
+        }
+        case MOp::STL: {
+            if (i.b.k != Opnd::R) refuse("STL of a non-register");
+            const int addr = i.a.k == Opnd::R ? reg(i.a.v) : 255;
+            const int data = reg(i.b.v);
+            if (addr != 255) ai.reads.push_back(addr);
+            ai.reads.push_back(data);
+            ai.w = A::Stl(unsigned(addr), int32_t(i.aux), unsigned(data), A::MemType::B32, {}, g, gn);
+            push(i, ai, -1, 0, true, "STL");
+            return;
+        }
+        case MOp::PSETP: {
+            const unsigned lut = i.sub == 0 ? 0x80u : i.sub == 1 ? 0xa8u : 0x28u;
+            const A::PSrc pa = {pred(i.pb), i.pb_neg, false};
+            const A::PSrc pb = {pred(i.pa), i.pa_neg, false};
+            const A::PSrc pc = {A::PT, false, false};
+            if (i.pb != maxwell::kPT) ai.pred_reads.push_back(int(pa.p));
+            if (i.pa != maxwell::kPT) ai.pred_reads.push_back(int(pb.p));
+            ai.pred_writes.push_back(int(pred(i.pd)));
+            ai.w = A::PLop3(pred(i.pd), pa, pb, pc, lut, A::PT, 0, {}, g, gn);
+            push(i, ai, -1, 0, false, "PLOP3 (PSETP)");
             return;
         }
         case MOp::TLD: {   // texel fetch, bindless: a the coordinates, b the handle (then LOD, offset, sample)
             if (i.a.k != Opnd::R || i.b.k != Opnd::R) refuse("texture operands must be registers");
-            if (i.flags & (maxwell::kOffset | maxwell::kMultisample)) refuse("TLD with offsets or samples");
             const int coords = reg(i.a.v), meta = reg(i.b.v);
-            for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
-            for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
             static const A::TexDim dims[8] = {A::TexDim::D1, A::TexDim::Array1D, A::TexDim::D2, A::TexDim::Array2D,
                                               A::TexDim::D3, A::TexDim::D1, A::TexDim::Cube, A::TexDim::ArrayCube};
             if (i.sub > 7 || i.sub == 5) refuse("texture type");
@@ -506,18 +563,117 @@ private:
             A::TexOpts opts;
             opts.mask = i.aux & 15;
             opts.lod = (i.flags & maxwell::kLod) ? A::TexLod::Lod : A::TexLod::Zero;
+            opts.aoffi = (i.flags & maxwell::kOffset) != 0;
+            opts.ms = (i.flags & maxwell::kMultisample) != 0;
+            if (i.a.n <= 2 && i.b.n <= 2) {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                opts.split = true;
+            } else if (i.a.n == 3 && i.b.n == 1) {
+                const unsigned off = unsigned(std::max(a_.registers, 1)) & 1u;
+                const unsigned s0 = scratch(off), s1 = scratch(off + 1);
+                alu(i, A::Mov(s0, A::Src::R(unsigned(coords + 2)), {}, g, gn), {coords + 2}, int(s0), "TLD.SCR: c2");
+                alu(i, A::Mov(s1, A::Src::R(unsigned(meta)), {}, g, gn), {meta}, int(s1), "TLD.SCR: handle");
+                regs.b = s0;
+                ai.reads = {coords, coords + 1, int(s0), int(s1)};
+                opts.split = true;
+            } else {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                opts.split = false;
+            }
             ai.w = A::Tld(regs, A::TexHandle::Bindless(), dims[i.sub], opts, {}, g, gn);
             push(i, ai, i.d, i.dn, true, "TLD.B");
+            return;
+        }
+        case MOp::TLD4: {   // texture gather, bindless
+            if (i.a.k != Opnd::R || i.b.k != Opnd::R) refuse("texture operands must be registers");
+            const int coords = reg(i.a.v), meta = reg(i.b.v);
+            static const A::TexDim dims[8] = {A::TexDim::D1, A::TexDim::Array1D, A::TexDim::D2, A::TexDim::Array2D,
+                                              A::TexDim::D3, A::TexDim::D1, A::TexDim::Cube, A::TexDim::ArrayCube};
+            if (i.sub > 7 || i.sub == 5) refuse("texture type");
+            const unsigned d = unsigned(reg(i.d));
+            A::TexRegs regs;
+            regs.dst0 = d;
+            regs.dst1 = i.dn > 2 ? d + 2 : A::RZ;
+            regs.a = unsigned(coords);
+            regs.b = unsigned(meta);
+            A::TexOpts opts;
+            opts.mask = i.aux & 15;
+            opts.aoffi = (i.flags & maxwell::kOffset) != 0;
+            opts.dc = (i.flags & maxwell::kDepthCompare) != 0;
+            opts.comp = i.aux2 & 3;
+            if (i.a.n <= 2 && i.b.n <= 2) {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                opts.split = true;
+            } else if (i.a.n == 3 && i.b.n == 1) {
+                const unsigned off = unsigned(std::max(a_.registers, 1)) & 1u;
+                const unsigned s0 = scratch(off), s1 = scratch(off + 1);
+                alu(i, A::Mov(s0, A::Src::R(unsigned(coords + 2)), {}, g, gn), {coords + 2}, int(s0), "TLD4.SCR: c2");
+                alu(i, A::Mov(s1, A::Src::R(unsigned(meta)), {}, g, gn), {meta}, int(s1), "TLD4.SCR: handle");
+                regs.b = s0;
+                ai.reads = {coords, coords + 1, int(s0), int(s1)};
+                opts.split = true;
+            } else {
+                for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(coords + k);
+                for (int k = 0; k < i.b.n; ++k) ai.reads.push_back(meta + k);
+                opts.split = false;
+            }
+            ai.w = A::Tld4(regs, A::TexHandle::Bindless(), dims[i.sub], opts, {}, g, gn);
+            push(i, ai, i.d, i.dn, true, "TLD4.B");
+            return;
+        }
+        case MOp::TXQ: {   // texture dimension query
+            if (i.a.k != Opnd::R) refuse("TXQ without register A");
+            const int ra = reg(i.a.v);
+            for (int k = 0; k < i.a.n; ++k) ai.reads.push_back(ra + k);
+            const unsigned d = unsigned(reg(i.d));
+            A::TexRegs regs;
+            regs.dst0 = d;
+            regs.dst1 = i.dn > 2 ? d + 2 : A::RZ;
+            regs.a = unsigned(ra);
+            regs.b = A::RZ;
+            if (i.b.k == Opnd::Cb) {
+                if (i.b.bank != 2) refuse("bound TXQ outside bank 2");
+                const auto it = o_.handles.find(i.b.off >= 32 ? i.b.off - 32 : ~0u);
+                if (it == o_.handles.end() || it->second == AmpereOptions::ZeroHandle || (it->second % 4) != 0)
+                    refuse("bound TXQ of unmapped texture handle");
+                ai.w = A::Txq(regs, A::TexHandle::C(0x10, it->second / 4), A::TexQuery::Dimension, i.aux & 15,
+                              false, {}, g, gn);
+                push(i, ai, i.d, i.dn, true, "TXQ");
+                return;
+            }
+            ai.w = A::Txq(regs, A::TexHandle::Bindless(), A::TexQuery::Dimension, i.aux & 15, false, {}, g, gn);
+            push(i, ai, i.d, i.dn, true, "TXQ.B");
             return;
         }
         case MOp::SHL: case MOp::SHR: {   // Maxwell's .W shifts (amount modulo 32) as funnel shifts, as the game writes them
             const A::Src a = src(i.a, ai), b = src(i.b, ai);
             const bool right = i.op == MOp::SHR, sign = (i.flags & maxwell::kSigned) != 0;
-            if (right)   // SHF.R.{U32,S32}.HI d, RZ, b, a
-                ai.w = A::Shf(unsigned(reg(i.d)), A::Src::Zero(), b, a, true, sign ? A::ShfType::S32 : A::ShfType::U32, true,
-                              true, {}, g, gn);
-            else         // SHF.L.U32 d, a, b, RZ
-                ai.w = A::Shf(unsigned(reg(i.d)), a, b, A::Src::Zero(), false, A::ShfType::U32, false, true, {}, g, gn);
+            // Clamp-mode SHF (wrap = false), matching 2.0.0 shaders (which never set .W on immediate SHF);
+            // mask shift count to 0..31 so Maxwell .W modulo-32 semantics hold without bit 75.
+            A::Src shift = b;
+            if (shift.kind == A::Src::Kind::Imm) {
+                shift.imm &= 31u;
+            } else {
+                const unsigned s0 = scratch(0);
+                if (shift.kind == A::Src::Kind::Reg) {
+                    alu(i, A::Lop3(s0, shift, A::Src::I(31u), A::Src::Zero(), 0xc0, {}, g, gn), {int(shift.reg)},
+                        int(s0), "SHF: & 31");
+                } else {
+                    alu(i, A::Mov(s0, shift, {}, g, gn), {}, int(s0), "SHF: load shift");
+                    alu(i, A::Lop3(s0, A::Src::R(s0), A::Src::I(31u), A::Src::Zero(), 0xc0, {}, g, gn), {int(s0)},
+                        int(s0), "SHF: & 31");
+                }
+                shift = A::Src::R(s0);
+                ai.reads.push_back(int(s0));
+            }
+            if (right)   // SHF.R.{U32,S32}.HI d, RZ, shift, a
+                ai.w = A::Shf(unsigned(reg(i.d)), A::Src::Zero(), shift, a, true, sign ? A::ShfType::S32 : A::ShfType::U32, true,
+                              false, {}, g, gn);
+            else         // SHF.L.U32 d, a, shift, RZ
+                ai.w = A::Shf(unsigned(reg(i.d)), a, shift, A::Src::Zero(), false, A::ShfType::U32, false, false, {}, g, gn);
             push(i, ai, i.d, 1, false, right ? "SHF.R" : "SHF.L");
             return;
         }
@@ -585,8 +741,45 @@ private:
         case MOp::F2I: {   // float to integer: 32-bit (or 16-bit with kHalf), signed or not, the MIR's rounding
             const A::Src b = fsrc(i.b, ai);
             const bool half = (i.flags & maxwell::kHalf) != 0, sign = (i.flags & maxwell::kSignedDst) != 0;
-            const A::IntType to = half ? (sign ? A::IntType::S16 : A::IntType::U16) : (sign ? A::IntType::S32 : A::IntType::U32);
-            ai.w = A::F2I(unsigned(reg(i.d)), b, to, A::Round(i.sub & 3), ftz, 32, true, {}, g, gn);
+            const A::Round rnd = A::Round(i.sub & 3);
+            if (half || rnd != A::Round::Zero) {
+                // Lower 16-bit and non-truncating F2I via clamp + FRND + F2I.{U32,S32}.TRUNC.NTZ, matching the
+                // 32-bit truncating F2I form accepted across 2.0.0 shaders.
+                const unsigned s0 = scratch(0);
+                A::Src cur = b;
+                std::vector<int> cur_reads = ai.reads;
+                if (half) {
+                    if (cur.kind != A::Src::Kind::Reg) {
+                        alu(i, A::FAdd(s0, A::Src::Zero(), cur, false, ftz, A::Round::Nearest, {}, g, gn), cur_reads,
+                            int(s0), "F2I16: load");
+                        cur = A::Src::R(s0);
+                        cur_reads = {int(s0)};
+                    }
+                    const uint32_t lo = sign ? 0xc7000000u /* -32768.0f */ : 0x00000000u /* 0.0f */;
+                    const uint32_t hi = sign ? 0x46fffe00u /*  32767.0f */ : 0x477fff00u /* 65535.0f */;
+                    alu(i, A::FMnMx(s0, cur, A::Src::I(lo), false, ftz, {}, g, gn), cur_reads, int(s0), "F2I16: lo");
+                    alu(i, A::FMnMx(s0, A::Src::R(s0), A::Src::I(hi), true, ftz, {}, g, gn), {int(s0)}, int(s0),
+                        "F2I16: hi");
+                    cur = A::Src::R(s0);
+                    cur_reads = {int(s0)};
+                }
+                if (rnd != A::Round::Zero) {
+                    AInst r;
+                    r.reads = cur_reads;
+                    r.writes.push_back(int(s0));
+                    r.w = Frnd(s0, cur, unsigned(rnd), ftz, g, gn);
+                    push(i, r, -1, 0, true, "F2I: FRND");
+                    cur = A::Src::R(s0);
+                    cur_reads = {int(s0)};
+                }
+                ai.reads = cur_reads;
+                ai.w = A::F2I(unsigned(reg(i.d)), cur, sign ? A::IntType::S32 : A::IntType::U32, A::Round::Zero, ftz,
+                              32, true, {}, g, gn);
+                push(i, ai, i.d, 1, true, "F2I");
+                return;
+            }
+            ai.w = A::F2I(unsigned(reg(i.d)), b, sign ? A::IntType::S32 : A::IntType::U32, A::Round::Zero, ftz, 32,
+                          true, {}, g, gn);
             push(i, ai, i.d, 1, true, "F2I");
             return;
         }
@@ -737,24 +930,23 @@ private:
         e.w.Set(87, 3, p); e.w.Bit(90, pn);
         return A::Finish(e, {}, g, gn);
     }
-    // TEX.B, the non-split form: Rd..Rd+n-1 (mask), coordinates from Ra, handle (then LOD/bias, offset, reference)
-    // from Rb. Maxwell texture types to Ampere dimensions; LOD modes as NAK's set_tex_lod_mode.
+    // TEX.B: Rd..Rd+n-1 (mask), coordinates from Ra, handle (then LOD/bias, offset, reference) from Rb.
+    // Maxwell texture types to Ampere dimensions; LOD modes as NAK's set_tex_lod_mode.
     static A::Word TexB(unsigned d, unsigned a, unsigned b, uint8_t type, uint32_t mask, uint32_t flags, unsigned g,
-                        bool gn) {
+                        bool gn, bool split) {
         static const unsigned dim[8] = {0 /*1D*/, 4 /*ARRAY1D*/, 1 /*2D*/, 5 /*ARRAY2D*/, 2 /*3D*/, 0, 3 /*CUBE*/, 7};
         if (type == 5 || type > 7) refuse("texture type");
         A::Encoder e;
         e.w.Set(0, 12, 0x361);
         e.w.Bit(59, true);   // .B
         e.w.Set(16, 8, d);
-        // The split (.SCR) form the game uses for every 2D lookup: dst0 gets the first two components, dst1 the
-        // next two; dst1 = dst0 + 2 keeps them consecutive, as the Maxwell destination group expects.
+        // dst0 gets the first two components, dst1 the next two; dst1 = dst0 + 2 keeps them consecutive.
         const unsigned n = (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
         e.w.Set(64, 8, n > 2 ? d + 2 : 255);
         e.w.Set(24, 8, a);
         e.w.Set(32, 8, b);
         e.w.Set(81, 3, A::PT);
-        e.w.Bit(60, true);
+        e.w.Bit(60, split);
         e.w.Set(61, 3, dim[type]);
         e.w.Set(72, 4, mask & 15);
         e.w.Bit(76, (flags & maxwell::kOffset) != 0);
@@ -939,7 +1131,7 @@ std::array<uint32_t, 32> header(const Function& f, uint32_t local_bytes) {
         return w;
     }
     if (f.stage != Stage::Fragment) refuse("program headers for compute programs are not written yet");
-    w[0] = 0x000c5482u | (f.kills ? 1u << 15 : 0u) | (local_bytes ? 1u << 26 : 0u);   // as 2.0.0's pixel programs
+    w[0] = 0x000c5482u | (f.kills ? 1u << 15 : 0u);   // as 2.0.0's pixel programs (including local-memory shaders)
     b[0x17] = 0x80;   // position w
     if (f.builtin_used[size_t(Builtin::FragCoord)]) b[0x17] |= 0x70;
     for (const auto& in : f.inputs) {
@@ -961,7 +1153,7 @@ void write_ampere(const Function& f, AmpereResult& r, const AmpereOptions& o) {
     bool memory = false;
     uint32_t local_bytes = 0;
     maxwell::Program p = select_maxwell(f, memory, local_bytes);
-    if (local_bytes) refuse("local memory");
+    local_bytes = (local_bytes + 15u) & ~15u;
     const bool geometry = f.stage == Stage::Geometry;
     if (geometry)   // the selector names the output handle current at EXIT (aux2 = vreg + 1); EXIT reads it here
         for (Inst& i : p.code)
@@ -1017,6 +1209,7 @@ void write_ampere(const Function& f, AmpereResult& r, const AmpereOptions& o) {
     r.code = std::move(bytes);
     r.table_offset = uint32_t(r.code.size() - 128);
     r.registers = t.registers();
+    r.local_bytes = local_bytes;
     r.instructions = uint32_t(code.size());
     r.listing = listing(code);
 }

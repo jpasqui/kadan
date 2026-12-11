@@ -68,6 +68,15 @@ int main()
     for (const std::string& Name : Folder("pakchunk0-Sage", false))
         Mixed.push_back(Name);
     Check(FamilyOfContainers(Mixed) == nullptr, "two families in one folder is no family");
+    std::vector<std::string> MixedSwitch2 = Folder("Carrot4-Sage", true);
+    for (const std::string& Name : Folder("pakchunk0-Sage", false))
+        MixedSwitch2.push_back(Name);
+    Check(FamilyOfContainers(MixedSwitch2) == nullptr, "two Switch 2 containers in one folder is no family");
+    Check(!Identify(MixedSwitch2, Named("2.0.0-switch2"), Error) && Error == "game-build-multiple-containers",
+        "two Switch 2 containers in one folder are refused");
+    Check(IsSupportedGameBuild(Named("1.1.1")) && IsSupportedGameBuild(Named("2.0.0-switch")) &&
+            IsSupportedGameBuild(Named("2.0.0-switch2")) && !IsSupportedGameBuild(Named("demo-switch2")),
+        "Switch 2 Edition is supported and the demo is refused");
     Check(FamilyOfContainers({"mod_P.utoc"}) == nullptr, "a mod's container names no family");
     Check(std::string(FindGameFamily("switch")->Engine) == "UE4_26" && FindGameFamily("switch")->TocVersion == 2,
         "Switch is UE 4.26");

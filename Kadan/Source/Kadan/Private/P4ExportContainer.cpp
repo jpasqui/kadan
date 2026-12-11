@@ -707,6 +707,33 @@ bool P4ReadExportGameInventory(const FP4ExportContainerTools& Tools, const FStri
     for (const auto& Redirect : Actual.CultureRedirects)
         if (!Result.Ids.Contains(Redirect.first))
             Result.Ids.Add(Redirect.first, NAME_None);
+    // Include any sibling chunk containers (e.g., pakchunk1-Sage.utoc on Switch 2 physical/AoC builds).
+    {
+        TArray<FString> AllUtocs;
+        IFileManager::Get().FindFiles(AllUtocs, *(Paks / TEXT("*.utoc")), true, false);
+        AllUtocs.Sort();
+        const FString PrimaryName = FPaths::GetCleanFilename(Utoc);
+        for (const FString& ExtraName : AllUtocs)
+        {
+            if (ExtraName.Equals(PrimaryName, ESearchCase::IgnoreCase) ||
+                ExtraName.Equals(TEXT("global.utoc"), ESearchCase::IgnoreCase))
+                continue;
+            P4MapKit::Export::ContainerHeader ExtraHeader;
+            FString ExtraError;
+            if (Header(Tools, FPaths::Combine(Paks, ExtraName), Work, ExtraHeader, ExtraError))
+            {
+                for (uint64 Id : ExtraHeader.Packages)
+                    if (!Result.Ids.Contains(Id))
+                        Result.Ids.Add(Id, NAME_None);
+                for (const auto& Redirect : ExtraHeader.Redirects)
+                    if (!Result.Ids.Contains(Redirect.first))
+                        Result.Ids.Add(Redirect.first, NAME_None);
+                for (const auto& Redirect : ExtraHeader.CultureRedirects)
+                    if (!Result.Ids.Contains(Redirect.first))
+                        Result.Ids.Add(Redirect.first, NAME_None);
+            }
+        }
+    }
     if (!Registry->IsCurrent(Tools, Paks, Error))
         return false;
     Result.Valid = true;

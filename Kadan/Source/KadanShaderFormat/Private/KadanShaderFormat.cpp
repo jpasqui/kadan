@@ -22,6 +22,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "ShaderCompilerCommon.h"
+#include "Templates/Atomic.h"
 #include "ShaderCore.h"
 #include "ShaderPreprocessor.h"
 #include "hlslcc.h"
@@ -41,20 +42,19 @@ namespace
 const FName NAME_GLSL_SWITCH(TEXT("GLSL_SWITCH"));
 
 // Bumped when this file's output changes; the compiler's own version is added to it.
-constexpr uint32 FormatVersion = 30; // Round of a vector constant rounded as UE's CPU rounds it too; an instruction's
-                                     // read barrier no longer releases the write barrier it just took; a map keeps
-                                     // the engine values its programs read that the game's layout does not list.
+constexpr uint32 FormatVersion = 34; // Switch 2 SM86 backend: 2+2 .SCR packing for 3-coord 1-meta TEX/TLD/TLD4.
 
 // The uniform buffer slot the game's renderer keeps for its own handles (textures, samplers): never a program's.
 constexpr int32 DriverBufferSlot = 14;
 
-// Loose parameters: one packed array of type 'h' (32-bit words; the renderer copies bytes), packed array index 0,
-// and the integer ones in an array of type 'u', index 4 ("$Globals.u"), as the game's compiler packs them: the 'u'
-// array in the first slot after the struct buffers, the 'h' array in the next.
+// Loose parameters: Switch 1 packs floats in type 'h' (index 0) and uints in type 'u' (index 4, "$Globals.u").
+// Switch 2 (SF_GLSL_SAGE) keeps all loose parameters in one $Globals buffer at BufferIndex 0 (checked on 2.0.0 maps).
 constexpr uint8 LoosePackedType = 'h';
 constexpr uint8 LoosePackedIndex = 0;
 constexpr uint8 LooseIntegerType = 'u';
 constexpr uint8 LooseIntegerIndex = 4;
+
+TAtomic<bool> GSwitch2Target(false);
 
 const IKadanSwitchShaderCompiler* FindCompiler()
 {
@@ -359,6 +359,7 @@ struct FCachedSwitchShader
 struct FSwitchShaderCache
 {
     FRWLock Lock;
+    FCriticalSection DiskWriteLock;
     TMap<FString, FCachedSwitchShader> Entries;
     bool bPrunedDiskCache = false;
     uint32 PrunedVersion = 0;
@@ -457,8 +458,11 @@ struct FSwitchShaderCache
         return !Reader.IsError() && Reader.AtEnd();
     }
 
-    static void SaveToDisk(uint32 Version, const FString& Key, const FCachedSwitchShader& Entry)
+    void SaveToDisk(uint32 Version, const FString& Key, const FCachedSwitchShader& Entry)
     {
+        const FString Path = DiskPath(Version, Key);
+        if (IFileManager::Get().FileExists(*Path))
+            return;
         TArray<uint8> Body;
         FMemoryWriter Writer(Body, true);
         uint32 NumSamplers = Entry.NumTextureSamplers;
@@ -488,10 +492,12 @@ struct FSwitchShaderCache
         FMemory::Memcpy(Bytes.GetData() + 8, Hash, 20);
         if (Body.Num() > 0)
             FMemory::Memcpy(Bytes.GetData() + EnvelopeBytes, Body.GetData(), Body.Num());
-        const FString Path = DiskPath(Version, Key);
+        FScopeLock DiskScope(&DiskWriteLock);
+        if (IFileManager::Get().FileExists(*Path))
+            return;
         const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
         IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
-        if (FFileHelper::SaveArrayToFile(Bytes, *Temp) && !IFileManager::Get().Move(*Path, *Temp, true, true))
+        if (FFileHelper::SaveArrayToFile(Bytes, *Temp) && !IFileManager::Get().Move(*Path, *Temp, false, true))
             IFileManager::Get().Delete(*Temp, false, true, true);
     }
 
@@ -626,6 +632,8 @@ public:
     // them to wherever it compiles. Changing one changes the material's id, so its programs are compiled again.
     virtual void ModifyShaderCompilerInput(FShaderCompilerInput& Input) const override
     {
+        if (GSwitch2Target.Load())
+            Input.Environment.SetDefine(TEXT("KADAN_SAGE_LOOSE_GLOBALS"), 1);
         IModularFeatures& Features = IModularFeatures::Get();
         if (!Features.IsModularFeatureAvailable(IKadanMaterialSettings::FeatureName()))
             return;
@@ -914,9 +922,12 @@ private:
                 TArrayView<const uint8>(reinterpret_cast<const uint8*>(Spirv.GetData()), Spirv.Num() * sizeof(uint32)),
                 *(OwnDumpBase + TEXT(".spv")));
 
+        const FString* SageGlobalsDefine = Input.Environment.GetDefinitions().Find(TEXT("KADAN_SAGE_LOOSE_GLOBALS"));
+        const bool bSageGlobals = SageGlobalsDefine && *SageGlobalsDefine == TEXT("1");
+
         FKadanSwitchProgram Program;
         FString Error;
-        if (!Compiler->Translate(Spirv, Program, Error))
+        if (!Compiler->Translate(Spirv, Program, Error, !bSageGlobals))
         {
             AddError(Output, Error);
             return;
@@ -926,7 +937,7 @@ private:
         if (!OwnDumpBase.IsEmpty())
             FFileHelper::SaveStringToFile(Program.Assembly, *(OwnDumpBase + TEXT(".nvasm")));
 
-        // The parameter map, as UE's OpenGL format writes it from the same facts.
+        // The parameter map, as UE's OpenGL format writes it from the same facts (or unified BufferIndex 0 for Switch 2).
         FShaderParameterMap& ParameterMap = Output.ParameterMap;
         TBitArray<> UsedSlots(false, 32);
         UsedSlots[DriverBufferSlot] = true;
@@ -954,10 +965,11 @@ private:
             else if (Buffer.Name == TEXT("$Globals"))
             {
                 GlobalsSlot = Buffer.Slot;
+                const uint16 LooseBufIndex = bSageGlobals ? uint16(0) : uint16(LoosePackedType);
                 for (const FKadanSwitchMember& Member : Buffer.Members)
                 {
                     ParameterMap.AddParameterAllocation(
-                        *Member.Name, LoosePackedType, Member.Offset, Member.Size, EShaderParameterType::LooseData);
+                        *Member.Name, LooseBufIndex, Member.Offset, Member.Size, EShaderParameterType::LooseData);
                     GlobalsSize = FMath::Max(GlobalsSize, Member.Offset + Member.Size);
                 }
             }
@@ -1015,6 +1027,42 @@ private:
             if (Pair.Value.Type == EShaderParameterType::UniformBuffer && Pair.Value.BufferIndex < 32)
                 SlotNames[Pair.Value.BufferIndex] = Pair.Key;
         CullGlobalUniformBuffers(Input.Environment.ResourceTableLayoutSlots, ParameterMap);
+        // Switch 2 (SF_GLSL_SAGE) numbers every texture/SRV, sampler and storage buffer in one c[0x10] handle table
+        // starting at slot 2 (textures 2..2+T-1, samplers 2+T..2+T+S-1, storage 2+T+S..). Resource-table rows are
+        // remapped by ConvertSwitchPayloadToSage; loose parameters stay in ParameterMap and are frozen directly into
+        // each shader's FShaderResourceParameter/FShaderSamplerParameter and FShaderParameterMapInfo, so give them
+        // their Switch 2 slots here.
+        if (bSageGlobals)
+        {
+            const uint16 SageTextures = uint16(Program.Textures.Num());
+            const uint16 SageSamplers = uint16(Program.Samplers.Num());
+            const uint16 SageStorageBase = uint16(2u + SageTextures + SageSamplers);
+            TMap<FString, uint16> LooseTexSlots, LooseSampSlots;
+            for (const FKadanSwitchResource& Texture : Program.Textures)
+                LooseTexSlots.Add(Texture.Name, uint16(2u + Texture.Slot));
+            for (const FKadanSwitchResource& Sampler : Program.Samplers)
+                LooseSampSlots.Add(Sampler.Name, uint16(2u + SageTextures + Sampler.Slot));
+            for (const FKadanSwitchResource& Buffer : Program.Storage)
+                LooseTexSlots.Add(Buffer.Name, uint16(SageStorageBase + Buffer.Slot));
+            FShaderParameterMap Remapped;
+            for (const auto& Pair : ParameterMap.GetParameterMap())
+            {
+                uint16 BaseIndex = Pair.Value.BaseIndex;
+                if (Pair.Value.Type == EShaderParameterType::SRV)
+                {
+                    if (const uint16* SageSlot = LooseTexSlots.Find(Pair.Key))
+                        BaseIndex = *SageSlot;
+                }
+                else if (Pair.Value.Type == EShaderParameterType::Sampler)
+                {
+                    if (const uint16* SageSlot = LooseSampSlots.Find(Pair.Key))
+                        BaseIndex = *SageSlot;
+                }
+                Remapped.AddParameterAllocation(
+                    *Pair.Key, Pair.Value.BufferIndex, BaseIndex, Pair.Value.Size, Pair.Value.Type);
+            }
+            ParameterMap = MoveTemp(Remapped);
+        }
         // A base pass reads these only through its own pass buffer: UE's base pass shaders assert (a crash, not a
         // compile error) on a program that binds them itself, as a material's custom code naming them does.
         if (Input.VirtualSourceFilePath.EndsWith(TEXT("BasePassPixelShader.usf")))
@@ -1054,8 +1102,8 @@ private:
         if (GlobalsSlot != INDEX_NONE)
         {
             FKadanSwitchPackedArray Array;
-            Array.Size = uint16(Align(GlobalsSize, 16u));
-            Array.TypeName = LoosePackedType;
+            Array.Size = uint16(bSageGlobals ? Align(GlobalsSize, 4u) : Align(GlobalsSize, 16u));
+            Array.TypeName = bSageGlobals ? uint8(0) : LoosePackedType;
             Array.TypeIndex = LoosePackedIndex;
             Bindings.GlobalArrays.Add(Array);
             Bindings.PackedGlobalSlots.Add(TPair<uint8, int32>(LoosePackedIndex, GlobalsSlot));
@@ -1109,6 +1157,7 @@ class FKadanSwitchCompileContext : public IKadanSwitchCompileContext
 {
 public:
     virtual void SetMaterialSSR(bool bMaterialSSR) override { KadanSetMaterialSSR(bMaterialSSR); }
+    virtual void SetSwitch2Target(bool bSwitch2) override { GSwitch2Target.Store(bSwitch2); }
 
     virtual TArray<TPair<FString, int32>> SourcePatchUses() const override
     {

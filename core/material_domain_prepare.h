@@ -38,7 +38,13 @@ inline MaterialDomainPreparedProgram PrepareOriginalMaterialDomainPixelProgram(
         std::string failure;
         try
         {
-            header = CustomMaterial::ReadPixelBindings(payload);
+            if (SageDecompile::IsSagePayload(payload))
+            {
+                std::vector<std::string> unusedLines;
+                SageDecompile::LiftPixelPayload(payload, header, unusedLines);
+            }
+            else
+                header = CustomMaterial::ReadPixelBindings(payload);
         }
         catch (const std::exception& error)
         {

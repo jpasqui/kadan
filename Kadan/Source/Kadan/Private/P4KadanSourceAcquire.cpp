@@ -162,7 +162,7 @@ bool ArchiveReady(const FString& File)
         uint64 Offset = 0;
         *Reader << Offset;
         const uint32 Size = Word(), Full = Word();
-        if (Reader->IsError() || !Size || !Full || Size > (1u << 20) || Full > (1u << 20) ||
+        if (Reader->IsError() || !Size || !Full || Size > (8u << 20) || Full > (8u << 20) ||
             Offset > uint64(PayloadBytes) || Size > uint64(PayloadBytes) - Offset)
             return false;
     }
@@ -275,7 +275,7 @@ bool ShaderArchive(const FP4KadanImportSettings& Settings, const FString& Root, 
     {
         IFileManager::Get().Delete(*Partial, false, false);
         if (Error.IsEmpty())
-            Error = TEXT("The game's raw Switch shader archive is incomplete or unreadable.");
+            Error = TEXT("The game's raw shader archive is incomplete or unreadable.");
         return false;
     }
     if (!IFileManager::Get().Move(*Archive, *Partial, false, false, false, true))
@@ -343,6 +343,17 @@ bool P4KadanAcquireSourceClosure(
     }
     const FString Cache = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Kadan/SourceGame"));
     const FString Root = Cache / TEXT("Packages");
+    const FString StampFile = Cache / TEXT("source-build.txt");
+    const FString WantStamp = P4GameEngineFor(Configured.GamePaks) + TEXT("|") +
+        P4GameContainerIn(Configured.GamePaks) + TEXT("|") + FPaths::ConvertRelativePathToFull(Configured.GamePaks);
+    FString ExistingStamp;
+    if (!FFileHelper::LoadFileToString(ExistingStamp, *StampFile) || ExistingStamp != WantStamp)
+    {
+        if (IFileManager::Get().DirectoryExists(*Root))
+            IFileManager::Get().DeleteDirectory(*Root, false, true);
+        IFileManager::Get().MakeDirectory(*Cache, true);
+        FFileHelper::SaveStringToFile(WantStamp, *StampFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    }
     if (!IFileManager::Get().MakeDirectory(*Root, true))
     {
         Error = TEXT("Cannot create the game source cache.");

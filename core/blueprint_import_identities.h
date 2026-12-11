@@ -198,7 +198,9 @@ inline FLegacyZenCorrespondence ReadLegacyZenCorrespondence(const FImportIdentit
     Need(Legacy.Error.Code.empty(), "legacy-invalid");
     Need(Legacy.Package == Name, "package-identity");
     const auto Metadata = J::Parse(std::string(MetadataBytes.begin(), MetadataBytes.end()), 1024u * 1024u, 400000, 64);
-    Need(Metadata["toc_version"].S() == "DirectoryIndex" && Metadata["container_header_version"].S() == "Initial",
+    const auto& TocVersion = Metadata["toc_version"].S();
+    Need((TocVersion == "DirectoryIndex" || TocVersion == "PartitionSize") &&
+             Metadata["container_header_version"].S() == "Initial",
          "original-version");
     const auto& Store = Metadata["store_entry"];
     const auto Bundles = Store["export_bundle_count"].U();

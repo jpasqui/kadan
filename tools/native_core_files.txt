@@ -1,6 +1,7 @@
 # The portable files the plugin compiles (tools/native_core_sources.py stages them).
 # A file the plugin includes that is not named here stops the build.
 core/animation_asset_native.h
+core/asset_registry_v8.h
 core/authoring_definitions.h
 core/blueprint_anim.h
 core/blueprint_builder.h
@@ -66,6 +67,7 @@ core/placeable_preview.h
 core/landscape_color_preview.h
 core/level_native.h
 core/light_function_export.h
+core/lighting_registry.h
 core/material_anchor.h
 core/material_anchor_lighting.h
 core/material_anisotropy_contract.h
@@ -292,6 +294,7 @@ core/own_sage_payload.h
 core/own_game_layouts_sage.h
 core/sage_varyings.h
 core/sage_convert.h
+core/sage_decompile.h
 core/sage_own_map.h
 compiler/spirv_front.h
 core/dandori_stage.h
@@ -302,3 +305,4 @@ core/explore_counts.h
 core/new_level.h
 core/level_template.h
 core/terrain_tags.h
+core/ue427_cook_translate.h

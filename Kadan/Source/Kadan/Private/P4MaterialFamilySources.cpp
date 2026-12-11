@@ -156,6 +156,62 @@ EP4MaterialFamilySourceRead P4ReadMaterialFamilySources(const FP4KadanImportSett
     for (const auto& Source : RegisteredSources)
         if (Source.IsValid() && Source->Package.Len() > 0 && Source->Package.Len() <= 1023)
             RegisteredByPackage.FindOrAdd(FName(*Source->Package)).Add(Source);
+    // Switch 2's AssetRegistry.bin includes DLC/AOC material instances (such as /Game/Carrot4/Salad/...) whose
+    // containers are separate from the base game Paks. Skip absent non-required descendants so base-game masters
+    // still recover from every present member while keeping Selection, Master, and their ancestor chain required.
+    if (CachePaths)
+    {
+        TMap<FName, FName> ParentByPkg;
+        for (const auto& Member : Family.Members)
+            if (!Member.ParentPackage.empty())
+                ParentByPkg.Add(FName(*FamilySourceWide(Member.Package)),
+                    FName(*FamilySourceWide(Member.ParentPackage)));
+        TSet<FName> Required;
+        Required.Add(FName(*FamilySourceWide(Family.Master.Package)));
+        FName Cursor(*Selection);
+        for (int32 Guard = 0; Guard < 64 && !Cursor.IsNone(); ++Guard)
+        {
+            Required.Add(Cursor);
+            const FName* Parent = ParentByPkg.Find(Cursor);
+            Cursor = Parent ? *Parent : NAME_None;
+        }
+        TSet<FName> Absent;
+        for (const auto& Member : Family.Members)
+        {
+            const FString Package = FamilySourceWide(Member.Package);
+            const FName Key(*Package);
+            if (Required.Contains(Key) || RegisteredByPackage.Contains(Key))
+                continue;
+            FString Relative, ResolveError;
+            if (!CachePaths->Resolve(Package, Relative, ResolveError) &&
+                ResolveError == TEXT("This package is absent from the game's container index."))
+                Absent.Add(Key);
+        }
+        if (Absent.Num())
+        {
+            bool Added = true;
+            while (Added)
+            {
+                Added = false;
+                for (const auto& Member : Family.Members)
+                {
+                    const FName Key(*FamilySourceWide(Member.Package));
+                    if (Absent.Contains(Key) || Required.Contains(Key) || Member.ParentPackage.empty())
+                        continue;
+                    if (Absent.Contains(FName(*FamilySourceWide(Member.ParentPackage))))
+                    {
+                        Absent.Add(Key);
+                        Added = true;
+                    }
+                }
+            }
+            Family.Members.erase(
+                std::remove_if(Family.Members.begin(), Family.Members.end(),
+                    [&](const FamilySource::FMaterialParentRow& Member)
+                    { return Absent.Contains(FName(*FamilySourceWide(Member.Package))); }),
+                Family.Members.end());
+        }
+    }
     TArray<TSharedPtr<FP4KadanSourceAsset>> Rows;
     FString Cache;
     bool CacheChecked = false, CacheReady = false, UsedCache = false;

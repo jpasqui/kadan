@@ -848,7 +848,16 @@ bool FP4ExportRun::StageMaterials()
         UObject* Loaded = LoadObject<UObject>(nullptr, *P4ObjectPathOf(Package));
         Assets.Add(Loaded);
     }
-    if (!Materials->Prepare(Names.PackageRoot, Assets, Error))
+    TArray<UObject*> Consumers;
+    for (const FString& Package : WholeLevels)
+        if (UWorld* World = LoadObject<UWorld>(nullptr, *P4ObjectPathOf(Package)))
+            Consumers.Add(World);
+    for (const FLevelEdit& Edit : Edits)
+        if (Edit.World && Edit.World->PersistentLevel)
+            for (const FString& Name : Edit.Added)
+                if (AActor* Actor = FindObject<AActor>(Edit.World->PersistentLevel, *Name))
+                    Consumers.Add(Actor);
+    if (!Materials->Prepare(Names.PackageRoot, Assets, Error, Consumers))
         return Fail(Error);
     Result.Told.Append(Materials->Told());
     for (UObject* Asset : Assets)

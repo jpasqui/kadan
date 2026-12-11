@@ -1210,8 +1210,11 @@ Selector::Val Selector::texture(const Node& n) {
         std::vector<int32_t> meta{handle};
         uint32_t flags = kLodZero;
         if (t != "BUFFER" && tx.func == TexOp::Fetch && tx.lod >= 0 && !is_zero(tx.lod)) {
-            meta.push_back(value(tx.lod).r[0]);
-            flags = kLod;
+            const int32_t lod_r = value(tx.lod).r[0];
+            if (lod_r != kRZ) {
+                meta.push_back(lod_r);
+                flags = kLod;
+            }
         }
         if (tx.func == TexOp::Fetch && tx.has_offset && t != "BUFFER") meta.push_back(offsets(4)), flags |= kOffset;
         if (tx.func == TexOp::FetchMs) meta.push_back(value(tx.lod).r[0]), flags |= kMultisample;
@@ -1341,7 +1344,7 @@ Selector::Val Selector::texture(const Node& n) {
     uint32_t flags = 0;
     if (tx.func == TexOp::SampleBias) meta.push_back(value(tx.lod).r[0]), flags |= kBias;
     else if (tx.func == TexOp::SampleLod) {
-        if (is_zero(tx.lod)) flags |= kLodZero;
+        if (is_zero(tx.lod) || value(tx.lod).r[0] == kRZ) flags |= kLodZero;
         else meta.push_back(value(tx.lod).r[0]), flags |= kLod;
     } else if (f_.stage != Stage::Fragment) {
         flags |= kLodZero;   // no derivatives outside fragment programs
